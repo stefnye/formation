@@ -43,7 +43,7 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Logs sans données personnelles.
 
 ## Conformité RGPD / CNIL
-- Données collectées : nom, prénom, signature, date et présence. Aucun autre champ.
+- Données collectées : nom, prénom, signature, date et heure de signature, présence. Aucun autre champ.
 - Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (commande de purge planifiée).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 
