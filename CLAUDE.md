@@ -1,0 +1,69 @@
+# Application d'émargement et d'évaluation de formation
+
+## Contexte
+Application web pour un formateur indépendant qui forme plusieurs personnes.
+- Les candidats émargent par demi-journée, en signant manuellement sur leur propre appareil, après avoir scanné un QR code.
+- Le formateur gère les sessions, les candidats et les émargements, et exporte les feuilles en PDF.
+- L'évaluation de la formation est prévue pour une version ultérieure (le formateur dispose déjà d'un fichier d'évaluation).
+- Application locale pour le moment, destinée à être accessible depuis Internet plus tard.
+- Interface uniquement en français, style sobre.
+
+## Périmètre actuel (version 1)
+1. Authentification du formateur (compte unique, identifiant et mot de passe).
+2. Gestion des formations : nom, dates précises, sauvegardées.
+3. Gestion des demi-journées par formation : date, matin ou après-midi, heure de début.
+4. Gestion des candidats : saisie manuelle (nom, prénom), rattachés à une formation.
+5. Génération d'un QR code unique par demi-journée.
+6. Émargement candidat : après scan, le candidat choisit son nom dans la liste, puis signe à la main (canvas tactile ou souris).
+7. Modification des émargements par le formateur, sans historique des modifications.
+8. Export PDF des feuilles d'émargement (par formation et par demi-journée).
+9. Purge automatique des données 5 ans après la fin de la formation.
+
+Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, signature électronique qualifiée.
+
+## Règles métier
+- Un candidat ne peut émarger qu'une seule fois par demi-journée.
+- La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
+- Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée. Après ce délai, il n'est plus accepté. (Hypothèse à confirmer : la fenêtre commence à l'heure de début.)
+- Une absence reste une case vide sur la feuille, jamais barrée ni signée à la place du candidat.
+
+## Sécurité (prioritaire, à relire avant chaque modification de l'authentification ou des routes)
+- Mots de passe formateur hachés avec argon2 ou bcrypt. Jamais en clair, jamais dans le code ni dans les logs.
+- Limitation des tentatives de connexion (par exemple 5 échecs puis blocage temporaire).
+- Sessions : cookie HttpOnly, Secure, SameSite=Strict, expiration automatique.
+- Protection CSRF sur toutes les routes qui modifient des données.
+- Jetons QR : aléatoires (au moins 128 bits, module `secrets`), uniques par demi-journée, vérifiés côté serveur à chaque signature.
+- Contrôle serveur : un candidat ne peut pas signer hors fenêtre temporelle, ni deux fois pour la même demi-journée.
+- Les listes publiques n'affichent que les noms, jamais les signatures des autres candidats.
+- Toutes les entrées sont validées et les requêtes SQL sont paramétrées (aucune concaténation).
+- Les signatures sont des images PNG contrôlées en taille et en format, stockées en base, jamais exécutées.
+- Échappement systématique des données affichées (prévention XSS).
+- Secrets (clé de session, mot de passe initial) uniquement dans des variables d'environnement, jamais dans le dépôt.
+- HTTPS obligatoire dès la mise en ligne.
+- Logs sans données personnelles.
+
+## Conformité RGPD / CNIL
+- Données collectées : nom, prénom, signature, date et présence. Aucun autre champ.
+- Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (commande de purge planifiée).
+- La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
+
+## Stack technique proposée
+- Backend : Python 3 et FastAPI.
+- Base de données : SQLite (fichier local), avec un accès via SQLAlchemy ou sqlite3 paramétré.
+- Templates : Jinja2, HTML et CSS simple, JavaScript minimal (canvas de signature).
+- PDF : WeasyPrint ou ReportLab.
+- QR codes : bibliothèque `qrcode`.
+- Tests : pytest, avec au moins des tests de sécurité (accès non autorisé, QR expiré, double signature, CSRF).
+
+## Répartition des modèles (agents)
+- **Opus** : conception, modèle de menaces, revue de sécurité avant chaque mise en ligne, validation des règles RGPD.
+- **Sonnet** : développement principal (modèles de données, routes, logique d'émargement, pages, signature, export PDF, purge).
+- **Haiku** : CSS sobre, textes français, tests unitaires simples, documentation d'installation (README).
+
+Règle de travail : Opus valide la conception avant que Sonnet ne code la partie authentification et émargement. Haiku ne touche pas aux fichiers de sécurité sans relecture d'Opus.
+
+## Conventions de code
+- Code et commentaires en français pour les noms métier, en anglais pour les noms techniques courants.
+- Un fichier de tests par module, aucune dépendance non justifiée.
+- Pas de fonctionnalité hors périmètre v1 sans accord explicite du formateur.
+- Avant de terminer une tâche : lancer les tests, vérifier la liste des routes protégées, mettre à jour le README si l'installation change.
