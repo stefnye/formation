@@ -1,0 +1,13 @@
+# Blocages
+
+Journal des blocages rencontrés par les agents.
+
+Format d'une entrée :
+- **Tâche** : …
+- **Agent bloqué** : haiku-assistant / sonnet-developpeur
+- **Essais** : …
+- **Erreur exacte** : …
+- **Question précise** : …
+- **Résolu par** : (Sonnet ou Opus), avec la réponse. Une entrée non résolue reste sans réponse.
+
+---

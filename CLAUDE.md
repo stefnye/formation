@@ -67,3 +67,5 @@ Règle de travail : Opus valide la conception avant que Sonnet ne code la partie
 - Un fichier de tests par module, aucune dépendance non justifiée.
 - Pas de fonctionnalité hors périmètre v1 sans accord explicite du formateur.
 - Avant de terminer une tâche : lancer les tests, vérifier la liste des routes protégées, mettre à jour le README si l'installation change.
+
+Organisation des agents, escalade et journal : voir docs/organisation.md.
