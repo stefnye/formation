@@ -9,22 +9,23 @@ Application web pour un formateur indépendant qui forme plusieurs personnes.
 - Interface uniquement en français, style sobre.
 
 ## Périmètre actuel (version 1)
-1. Authentification du formateur (compte unique, identifiant et mot de passe).
+1. Authentification du formateur (compte unique, identifiant et mot de passe), avec page de changement du mot de passe dans l'application.
 2. Gestion des formations : nom, dates précises, sauvegardées.
 3. Gestion des demi-journées par formation : date, matin ou après-midi, heure de début.
 4. Gestion des candidats : saisie manuelle (nom, prénom), rattachés à une formation.
 5. Génération d'un QR code unique par demi-journée.
-6. Émargement candidat : après scan, le candidat choisit son nom dans la liste, puis signe à la main (canvas tactile ou souris).
+6. Émargement candidat : après scan, le candidat choisit son nom dans la liste, puis signe à la main (canvas tactile ou souris). Signature assistée : un candidat sans téléphone ou retardataire signe lui-même sur l'appareil du formateur authentifié (mode verrouillé « kiosque »).
 7. Modification des émargements par le formateur, sans historique des modifications.
-8. Export PDF des feuilles d'émargement (par formation et par demi-journée).
-9. Purge automatique des données 5 ans après la fin de la formation.
+8. Export PDF des feuilles d'émargement (par formation et par demi-journée), avec en-tête paramétrable depuis l'application (nom du formateur, organisme, case de signature du formateur).
+9. Purge automatique des données 5 ans après la fin de la formation, par une tâche interne à l'application (au démarrage puis chaque jour).
 
 Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, signature électronique qualifiée.
 
 ## Règles métier
 - Un candidat ne peut émarger qu'une seule fois par demi-journée.
 - La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
-- Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée. Après ce délai, il n'est plus accepté. (Hypothèse à confirmer : la fenêtre commence à l'heure de début.)
+- Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée, prolongées d'une tolérance configurable (0 à 30 minutes, 0 par défaut). Après ce délai, il n'est plus accepté.
+- Signature assistée : possible de l'heure de début de la demi-journée jusqu'à la fin du dernier jour de la formation, sur l'appareil du formateur authentifié ; le candidat signe lui-même. Le mode (QR ou assisté) et l'heure réelle de signature figurent sur la feuille.
 - Une absence reste une case vide sur la feuille, jamais barrée ni signée à la place du candidat.
 
 ## Sécurité (prioritaire, à relire avant chaque modification de l'authentification ou des routes)
@@ -33,7 +34,7 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Sessions : cookie HttpOnly, Secure, SameSite=Strict, expiration automatique.
 - Protection CSRF sur toutes les routes qui modifient des données.
 - Jetons QR : aléatoires (au moins 128 bits, module `secrets`), uniques par demi-journée, vérifiés côté serveur à chaque signature.
-- Contrôle serveur : un candidat ne peut pas signer hors fenêtre temporelle, ni deux fois pour la même demi-journée.
+- Contrôle serveur : un candidat ne peut pas signer hors fenêtre temporelle du QR (seule exception : la signature assistée, dans sa plage définie dans les règles métier), ni deux fois pour la même demi-journée, quel que soit le mode.
 - Les listes publiques n'affichent que les noms, jamais les signatures des autres candidats.
 - Toutes les entrées sont validées et les requêtes SQL sont paramétrées (aucune concaténation).
 - Les signatures sont des images PNG contrôlées en taille et en format, stockées en base, jamais exécutées.
@@ -43,8 +44,8 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Logs sans données personnelles.
 
 ## Conformité RGPD / CNIL
-- Données collectées : nom, prénom, signature, date et heure de signature, présence. Aucun autre champ.
-- Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (commande de purge planifiée).
+- Données collectées : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ.
+- Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (tâche de purge interne à l'application, au démarrage puis chaque jour).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 
 ## Stack technique proposée
