@@ -4,7 +4,8 @@ Rédigé par opus-architecte (étape 1 : conception, aucun code).
 Référence : `CLAUDE.md`, `docs/organisation.md`.
 Révision 2 (2026-12-05) : intègre les réponses du formateur aux questions Q1 à Q13 et aux points de clarification A, C, D, G (poste de test : macOS ; production : VPS Linux sans terminal).
 Révision 3 (2026-12-05) : intègre les réponses Q14 (réinitialisation par l'environnement), Q15 (signature assistée jusqu'à la fin de la formation), Q16 (allongement du prénom en cas d'homonymie), Q17 (CLAUDE.md mis à jour avec l'accord du formateur), Q18 (en-tête PDF paramétrable depuis l'application), Q19 (phase de test sur réseau privé).
-Statut : **validé pour l'étape 2** ; seule la question Q8 (sauvegardes) reste ouverte et ne bloque pas l'étape 2.
+Révision 4 (2026-12-06) : découpage de l'étape 3 (section 11) ; modules `services/saisie.py` et `services/conservation.py` ajoutés à l'architecture ; questions Q20 et Q21.
+Statut : **validé pour l'étape 2**, étape 2 close ; découpage de l'étape 3 en section 11 ; seule la question Q8 (sauvegardes) reste ouverte et ne bloque pas l'étape 2.
 
 Convention : chaque décision est suivie de « → » et de sa justification en une ligne.
 
@@ -69,6 +70,8 @@ formation/
 │   │   ├── fenetre.py            # fenêtre QR (60 min + tolérance) et plage du mode assisté (jusqu'à la fin de la formation)
 │   │   ├── emargement.py         # contrôles + enregistrement, pour les deux modes (QR, assisté)
 │   │   ├── affichage.py          # libellés publics « NOM P. » avec allongement du prénom en cas d'homonymie (5.3)
+│   │   ├── saisie.py             # validation et normalisation des entrées des formulaires (textes, dates, heures, créneau) (11)
+│   │   ├── conservation.py       # seuil de conservation de 5 ans (source unique pour la saisie et la purge) (11)
 │   │   ├── signatures.py         # validation et ré-encodage PNG
 │   │   ├── qr.py                 # génération du jeton et de l'image QR (SVG)
 │   │   ├── pdf.py                # construction des feuilles PDF avec ReportLab (tableau, images de signature)
@@ -112,6 +115,7 @@ formation/
     ├── services/
     │   ├── test_fenetre.py  test_emargement.py  test_affichage.py  test_signatures.py
     │   ├── test_qr.py       test_pdf.py         test_purge.py
+    │   ├── test_saisie.py   test_conservation.py
     └── routes/
         ├── test_auth.py  test_tableau_de_bord.py  test_formations.py  test_demi_journees.py
         ├── test_candidats.py  test_emargements.py  test_kiosque.py  test_exports.py  test_public.py
@@ -772,6 +776,8 @@ Validés par les réponses du formateur ou découlant de la conception. Les anci
 ### 10.2 Questions encore ouvertes pour le formateur
 Aucune ne bloque l'étape 2.
 - **Q8 — Sauvegardes** : reportées ; à concevoir avant la mise en ligne, avec une rotation bornée pour respecter la purge à 5 ans.
+- **Q20 — Durée maximale d'une formation** (posée avec l'étape 3, ne la bloque pas) : faut-il plafonner l'écart entre `date_debut` et `date_fin` (par exemple 1 an) ? Une `date_fin` lointaine prolonge la plage du mode assisté (M22) et retarde la purge. Décision provisoire (11.1, D10) : pas de plafond, seulement les bornes 2000–2099 et le seuil de conservation.
+- **Q21 — Cohérence créneau / heure de début** (posée avec l'étape 3, ne la bloque pas) : faut-il refuser un « matin » commençant à 13:00 ou plus, ou un « après-midi » commençant avant 12:00 ? Décision provisoire (11.1, D11) : aucun contrôle, l'heure saisie fait foi pour la fenêtre QR et elle est affichée en clair sur la page QR.
 
 ### 10.3 Questions tranchées en révision 3 (rappel)
 - Q14 : réinitialisation par `FORMATEUR_REINITIALISER=1` + nouveau mot de passe, une seule fois (4.2, M25), dans S2.
@@ -780,3 +786,192 @@ Aucune ne bloque l'étape 2.
 - Q17 : CLAUDE.md mis à jour (périmètre 1, 6, 8, 9 ; règles métier ; sécurité « contrôle serveur » ; RGPD données collectées et purge).
 - Q18 : table `parametres` dans le schéma dès S1, page à l'étape 5, case de signature vide à signer à la main (2.5, 6.2).
 - Q19 : phase de test sur réseau privé, M16 accepté pour cette phase uniquement (4.3).
+
+---
+
+## 11. Découpage de l'étape 3 (formations, demi-journées, candidats, QR, libellés)
+
+Rédigé par opus-architecte (2026-12-06), après validation de l'étape 2 par le formateur.
+Périmètre : routes 7 à 24 (section 3), jetons QR et fenêtre (5.1, **affichage seulement**), libellés « NOM P. » avec allongement (5.3), correction de la course connexion / changement de mot de passe (`docs/retours.md`).
+Hors étape 3 : routes `/e/...` (émargement candidat), kiosque et plage du mode assisté, signatures, image de signature (route 26), marquer absent, PDF, paramètres, purge et bandeau de rappel. Un QR scanné à l'étape 3 mène donc à une 404 : c'est attendu.
+
+### 11.1 Décisions prises pour l'étape 3 (non tranchées jusqu'ici)
+
+| # | Décision | Justification |
+|---|---|---|
+| D1 | **Dates affichées `JJ/MM/AAAA`** ; demi-journées précédées du jour en toutes lettres (« lundi 11/01/2027 ») ; heures `HH:MM` sur 24 h ; créneaux « Matin » / « Après-midi ». Noms des jours **en dur** dans `services/affichage.py`, jamais via `locale`. | Format attendu en France ; `locale` dépend du système (macOS en test, VPS en production) et n'est pas fiable. |
+| D2 | **Saisie** : `<input type="date">` (`AAAA-MM-JJ`) et `<input type="time">` (`HH:MM`) ; le serveur valide par expression régulière **ASCII** stricte (`[0-9]`, jamais `\d`) **avant** `date.fromisoformat`. | `\d` accepte les chiffres non ASCII et `fromisoformat` (Python ≥ 3.11) accepte aussi `20270111` : sans regex stricte, deux écritures d'une même date passeraient. |
+| D3 | **Textes (nom de formation, nom, prénom)** : NFC, `strip()`, suites d'espaces réduites à une espace, puis **refus de tout caractère de catégorie Unicode `C*`** (contrôle, format dont U+202E, privé, non attribué) ; longueur après normalisation : formation 1–200, nom et prénom 1–100. Aucun autre caractère refusé (`<`, `'`, `"` permis : l'échappement est le rôle des gabarits). | Les caractères de format (inversion bidirectionnelle) permettent de maquiller un libellé public ; `O'Brien` doit rester saisissable ; bornes identiques aux `CHECK` SQL. |
+| D4 | **Bornes de dates** : toute date entre 2000-01-01 et 2099-12-31 ; `date_fin ≥ date_debut` ; **`date_fin ≥ seuil de purge`** (`services/conservation.seuil_de_purge(aujourd_hui)`, aujourd'hui en Europe/Paris), sinon refus « Cette formation serait supprimée immédiatement (conservation de 5 ans dépassée). » | Une formation plus ancienne serait effacée par la purge de l'étape 6 dès le démarrage suivant ; la fonction de seuil est la source unique que la purge réutilisera (2.4 : saisie et purge ne peuvent pas diverger). |
+| D5 | **Date d'une demi-journée dans `[date_debut, date_fin]` de sa formation**, contrôlée à l'ajout et à la modification de la demi-journée, et à la modification des dates de la formation, **dans la même instruction SQL que l'écriture** (`INSERT … SELECT … WHERE …`, `UPDATE … WHERE NOT EXISTS (…)`), jamais par une lecture préalable. | Décision 2.2 (contrôle applicatif) rendue atomique selon la convention « vérifier puis écrire » : deux onglets ne peuvent pas créer une incohérence. |
+| D6 | **Modification des dates d'une formation ayant des demi-journées** : permise si toutes ses demi-journées restent dans les nouvelles bornes, refusée (409, message listant le nombre de demi-journées hors bornes, sans modification) sinon. Permise aussi si des émargements existent. | Conforme à 5.2 (« permise tant qu'elle reste ≥ la dernière demi-journée ») ; le prolongement de la plage assistée est le risque déjà accepté M22. |
+| D7 | **Ordre des listes** : tableau de bord : formations par `date_debut` décroissante puis `id` décroissant ; demi-journées : `date` croissante, matin avant après-midi (`CASE`, car `'apres_midi' < 'matin'` en ordre alphabétique), puis `id` ; candidats : clé `affichage.cle_de_tri` (nom puis prénom normalisés comme en 5.3, puis `id`), triés en Python, pas en SQL. | Formation en cours en tête ; ordre chronologique des séances ; un seul ordre des candidats pour l'interface, les listes publique et kiosque (étape 4) et le PDF, insensible aux accents (`COLLATE NOCASE` ne l'est pas). |
+| D8 | **Verrouillage après émargement, atomique** : suppression d'une demi-journée ou d'un candidat = `DELETE … WHERE id = ? AND NOT EXISTS (SELECT 1 FROM emargements WHERE …)` ; modification de date, créneau ou heure d'une demi-journée = `UPDATE … WHERE … AND NOT EXISTS (…)` ; `rowcount = 0` → relecture dans la même transaction pour distinguer 404 (absent) et 409 (verrouillé). Valeurs identiques soumises sur une demi-journée verrouillée → 303 sans écriture. Le nom et le prénom d'un candidat restent modifiables. | Les cascades `ON DELETE` effaceraient des signatures : une lecture « aucun émargement » suivie d'un `DELETE` séparé laisserait une signature de l'étape 4 disparaître entre les deux. |
+| D9 | **Suppression avec case de confirmation** : les formulaires de suppression (routes 17, 24) portent une case obligatoire `confirmation=oui` ; absente ou autre valeur → 400 sans suppression. Aucune page de confirmation, aucun JavaScript. | Évite la suppression par clic involontaire sans route supplémentaire ni script (CSP). |
+| D10 | **Pas de plafond de durée** d'une formation en v1 (question Q20 au formateur). | Aucune règle ne l'exige ; c'est un choix métier. |
+| D11 | **Pas de contrôle de cohérence créneau / heure** (question Q21 au formateur). | Aucune règle ne l'exige ; une formation à horaires décalés est possible. |
+| D12 | **Avertissement d'homonymie complète calculé à l'affichage** : la page de la formation affiche l'avertissement de 5.3 tant qu'au moins deux candidats sont homonymes complets ; aucun message « flash », aucun paramètre dans l'URL. | Pas d'état de présentation à stocker ; l'avertissement reste visible tant que la situation dure. |
+| D13 | **Colonne « Libellé affiché aux candidats »** (résultat de `libelles_publics`) dans la liste des candidats de la page formation, à côté du nom complet et du numéro d'homonyme. | Le formateur voit avant l'étape 4 ce que verront les candidats ; l'échappement des libellés allongés est testable dès l'étape 3. Pas une fonctionnalité nouvelle : un affichage de 5.3. |
+| D14 | **Le jeton QR n'apparaît que sur la page QR (route 18) et dans le SVG (route 19)** : jamais sur la page formation, la page demi-journée ni dans un journal. | Moins d'exposition (écran partagé, capture) ; la page QR est la seule faite pour être projetée. |
+| D15 | **Régénération du QR sans confirmation**, permise même si des émargements existent, redirection vers la page QR. | Un jeton compromis doit pouvoir être remplacé à tout moment ; l'action ne détruit aucune donnée. |
+| D16 | **Paramètres de chemin nommés** `{formation_id}`, `{demi_journee_id}`, `{candidat_id}` (au lieu de `{id}` dans le tableau de la section 3), typés `int` avec `Path(ge=1, le=2**63 - 1)` ; non numérique ou hors bornes → 422 (page générique existante), identifiant valide inexistant → 404 générique. | Le parcours générique des routes sait quel objet substituer ; sans borne haute, SQLite lève `OverflowError` (500). |
+| D17 | **Après un POST réussi** : 303 vers la page de l'objet (Post/Redirect/Get) ; **erreur de saisie** : formulaire réaffiché, statut 400, valeurs saisies réaffichées (échappées), message en français ; **conflit** (verrouillage, doublon `UNIQUE (formation_id, date, creneau)`, bornes D5/D6) : statut 409, même page avec message explicite. Jamais de 500 sur une `IntegrityError` prévisible. | Comportement uniforme et testable ; pas de double soumission par rechargement. |
+| D18 | **Ajout de demi-journée et de candidat** : formulaires sur la page formation (route 10) ; les routes 13 et 21 vivent dans `routes/formations.py` (chemin `/formateur/formations/{formation_id}/…`). | Pas de nouvelle route GET de formulaire ; un fichier de routes par préfixe de chemin. |
+| D19 | **Fenêtre QR affichée** sur la page QR : « Ouverture : lundi 11/01/2027 à 09:00 — Fermeture : 10:00 (tolérance : 0 min) », calculée par `services/fenetre.fenetre_qr` (seule fonction, réutilisée telle quelle au POST de l'étape 4). `plage_assistee_ouverte` est écrite à l'étape 4. | Une seule définition de la fenêtre pour l'affichage et pour le contrôle ; la plage assistée relève du kiosque. |
+| D20 | **Hygiène des journaux renforcée** : `hygiene_sortie` refuse en plus, dans les enregistrements des journaux `emargement*` et `uvicorn*`, toute chaîne de 43 caractères de l'alphabet `[A-Za-z0-9_-]` (format des jetons QR, de session et CSRF) ; `INTERDITS_DANS_LES_JOURNAUX` reçoit les noms de formation et de candidats des tests. | Les jetons QR sont aléatoires (pas de liste fixe possible) ; le journal `httpx` des tests (URL des requêtes) est exclu car il n'existe pas en production. |
+
+### 11.2 Ordonnancement
+
+| Tâche | Agent | Dépend de | En parallèle de | Relecture Opus |
+|---|---|---|---|---|
+| C1 — course connexion / changement de mot de passe | sonnet-developpeur | — | D1, D2, H2 | oui (R3a) |
+| D1 — saisie, conservation, modèles, jetons QR, fenêtre, image QR | sonnet-developpeur | — | C1, D2, H2 | oui (R3a) |
+| D2 — libellés « NOM P. », tri, formats d'affichage | sonnet-developpeur | — | C1, D1, H2 | non (pas de sécurité ; R3c la couvre) |
+| H2 — CSS des nouvelles pages | haiku-assistant | — | C1, D1, D2, D3, D4 | non |
+| R3a — relecture C1 et D1 | opus-architecte | C1, D1 | D3 | — |
+| D3 — routes et pages formations et candidats (7–13, 21–24) | sonnet-developpeur | D1, D2 (tests verts) | R3a, H2 | dans R3c |
+| D4 — routes et pages demi-journées et QR (14–20) | sonnet-developpeur | D3, R3a acceptée | H2 | dans R3c |
+| H3 — textes français des nouvelles pages, README | haiku-assistant | D4 | — | relecture du diff (R3c) |
+| T3 — tests fonctionnels navigateur et régression | sonnet-testeur | H3 | — | — |
+| R3c — revue de fin d'étape | opus-architecte | T3 | — | — |
+
+- **Phase A, en parallèle** (worktrees séparés recommandés) : C1, D1, D2, H2. Fichiers disjoints (listes ci-dessous). Ordre de fusion : D1, D2, puis C1 ; C1 relance `python3 -m pytest` après fusion de D1 (D1 modifie `hygiene_sortie`).
+- **Phase B, séquentielle** : D3 puis D4. → Fichiers communs : `app/routes/__init__.py`, `tests/test_main.py`, `tests/conftest.py`, `app/templates/formateur/formation.html`. R3a se déroule pendant D3 (aucun fichier commun) ; une correction demandée par R3a sur C1 ou D1 ne touche que les fichiers de C1 ou D1 et doit être fusionnée **avant** D4 (D4 utilise les jetons).
+- **Phase C, séquentielle** : H3 → T3 → R3c. → H3 modifie des gabarits que T3 parcourt ; T3 doit tester les textes définitifs.
+- H2 n'a aucun fichier commun avec les autres tâches et peut courir pendant les phases A et B ; il doit être fusionné avant T3.
+- Chaque tâche se termine par `python3 -m pytest -rs` vert (nombre de tests sautés indiqué dans le rapport) ; les tâches qui touchent un formulaire (C1, D3, D4) lancent aussi `python3 -m pytest -m navigateur` (convention CLAUDE.md ; dans cet environnement `playwright==1.63.*`, voir `docs/retours.md`). Un blocage suit `docs/organisation.md` §3.
+- Aucune dépendance nouvelle : `qrcode` figure déjà dans `pyproject.toml` et est installé dans `.venv` ; les commandes de test s'exécutent avec l'interpréteur de `.venv` (le `python3` système n'a pas les dépendances).
+
+### C1 — Course connexion / changement de mot de passe (sonnet-developpeur, phase A)
+Fichiers exclusifs : `app/routes/auth.py`, `app/modeles/formateur.py`, `tests/routes/test_auth.py`, `tests/modeles/test_formateur.py`.
+Origine : `docs/retours.md`, entrée « symétrique de C7 côté connexion » (opus-architecte, relecture de 7aa7985).
+Critères d'acceptation :
+- Dans la transaction de succès de `POST /connexion` (`BEGIN IMMEDIATE`), **avant** toute création de session : relecture du compte ; si `mot_de_passe_hash` en base diffère de celui qui a été vérifié (`compte.mot_de_passe_hash` lu avant argon2), la transaction est annulée et la réponse est l'échec générique (401, `MESSAGE_ECHEC_CONNEXION`, aucun cookie `__Host-session`). La réservation de tentative (déjà validée hors de cette transaction) reste comptée comme un échec.
+- Rehachage : écriture conditionnelle `UPDATE formateur SET mot_de_passe_hash = ? WHERE id = 1 AND mot_de_passe_hash = ?` (nouvelle fonction de `modeles/formateur.py`, par exemple `remplacer_mot_de_passe_si_inchange`, qui renvoie le nombre de lignes modifiées) ; `mettre_a_jour_mot_de_passe` sans condition n'est plus appelé par `connexion`.
+- La destination (`/formateur/mot-de-passe` ou `/formateur`) est calculée à partir du compte relu dans la transaction.
+- Journal : « Connexion abandonnée : mot de passe modifié entre-temps » (niveau `warning`), sans aucune donnée.
+Tests attendus (`tests/routes/test_auth.py`) :
+1. `mots_de_passe.verifier` remplacé par une fonction qui, par une **autre connexion SQLite**, remplace le hash en base par `hacher(MDP_AUTRE_TEST)` puis renvoie `True` → 401, corps contenant le message générique, aucun cookie `__Host-session`, table `sessions` vide, hash en base = celui de `MDP_AUTRE_TEST`, une ligne `compte:` dans `tentatives_connexion`.
+2. Même scénario avec `mots_de_passe.a_rehacher` forcé à `True` → hash en base toujours celui de `MDP_AUTRE_TEST` (pas le rehachage de l'ancien), 401.
+3. Rehachage sans course (`a_rehacher` forcé à `True`) → connexion réussie, nouveau hash vérifie le mot de passe saisi.
+4. Mutation à vérifier par l'agent et citée dans le rapport : retirer la relecture → les tests 1 et 2 échouent.
+Tests `tests/modeles/test_formateur.py` : la fonction conditionnelle renvoie 1 si le hash attendu est en base, 0 sinon (et n'écrit rien).
+
+### D1 — Saisie, conservation, modèles, jetons QR, fenêtre, image QR (sonnet-developpeur, phase A)
+Fichiers exclusifs : `app/services/__init__.py`, `app/services/saisie.py`, `app/services/conservation.py`, `app/services/fenetre.py`, `app/services/qr.py`, `app/modeles/formations.py`, `app/modeles/demi_journees.py`, `app/modeles/candidats.py`, `app/modeles/jetons_qr.py`, `tests/conftest.py`, `tests/modeles/conftest.py` (nouveau, `hygiene_sortie` autouse), `tests/services/conftest.py` (nouveau, idem), `tests/services/test_saisie.py`, `tests/services/test_conservation.py`, `tests/services/test_fenetre.py`, `tests/services/test_qr.py`, `tests/modeles/test_formations.py`, `tests/modeles/test_demi_journees.py`, `tests/modeles/test_candidats.py`, `tests/modeles/test_jetons_qr.py`, `tests/securite/test_aleatoire.py` (nouveau, garde AST).
+Critères d'acceptation :
+- `services/saisie.py` : `ErreurSaisie(champ, message)` (message français fixe, sans reprendre la valeur) ; `texte(valeur, champ, maximum)` (D3) ; `date_iso(valeur, champ)` (D2, bornes D4) ; `heure(valeur)` (`^([01][0-9]|2[0-3]):[0-5][0-9]$`) ; `creneau(valeur)` (`matin` ou `apres_midi` exactement) ; `formation(nom, date_debut, date_fin, aujourd_hui)` qui applique D3 et D4 et renvoie un objet validé ; `confirmation(valeur)` (D9). Aucune entrée non validée n'atteint un modèle.
+- `services/conservation.py` : `DUREE_CONSERVATION_ANS = 5` (constante), `seuil_de_purge(aujourd_hui) -> date` (aujourd'hui − 5 ans, 29 février → 28 février) ; une formation est conservée si `date_fin >= seuil`.
+- `services/fenetre.py` : `DUREE_QR = timedelta(minutes=60)` (constante) ; `fenetre_qr(date, heure_debut, tolerance_minutes) -> (debut_utc, fin_utc)` : heure murale Europe/Paris, `fold=0`, fin = début + 60 min + tolérance ; `qr_ouvert(…, maintenant) -> bool` sur `[début, fin[` ; tolérance hors 0–30 → `ValueError` (défense en profondeur, la configuration la borne déjà).
+- `services/qr.py` : `nouveau_jeton()` = `secrets.token_urlsafe(32)` ; `url_emargement(url_publique, jeton)` = `f"{url_publique}/e/{jeton}"` ; `svg(url) -> bytes` avec `qrcode` (`ERROR_CORRECT_M`, fabrique `SvgPathImage`), sans script, sans lien externe.
+- Modèles (SQL paramétré uniquement, `dataclass` avec `repr=False` sur `nom`, `prenom` et `jeton`) :
+  - `formations` : `creer`, `lire`, `lister` (D7), `modifier` (D5/D6 atomique ; renvoie `MODIFIEE`, `ABSENTE` ou `HORS_BORNES` avec le nombre de demi-journées hors bornes).
+  - `demi_journees` : `creer(connexion, formation_id, date, creneau, heure, generer_jeton)` : **une** transaction `BEGIN IMMEDIATE` pour la demi-journée (`INSERT … SELECT … FROM formations WHERE id = ? AND ? BETWEEN date_debut AND date_fin`) **et** son jeton ; `lire`, `lister_par_formation` (D7), `modifier` (D5 + D8), `supprimer` (D8), `a_des_emargements`, `emargements` (lecture des présents : `candidat_id`, `signe_le`, `mode`, **jamais** `signature_png`) ; résultats `ABSENTE`, `HORS_BORNES`, `DOUBLON`, `VERROUILLEE`, `OK`.
+  - `candidats` : `creer` (refus si la formation n'existe pas), `lire`, `lister_par_formation`, `modifier` (nom, prénom seulement : aucun `formation_id` modifiable), `supprimer` (D8).
+  - `jetons_qr` : `creer` (dans la transaction de l'appelant), `regenerer(connexion, demi_journee_id, generer_jeton)` (**`UPDATE`** de la ligne existante, nouveau `cree_le`), `lire_par_demi_journee`, `trouver(jeton)` (utilisé à l'étape 4 ; ici pour prouver l'invalidation). Collision `UNIQUE (jeton)` → nouvelle génération, 3 essais au plus, puis exception (aucune écriture partielle).
+- `tests/conftest.py` : D20 (`hygiene_sortie` : motif de 43 caractères refusé dans les journaux `emargement*` et `uvicorn*` ; nouveaux noms de test ajoutés à `INTERDITS_DANS_LES_JOURNAUX`) ; constantes de données de test distinctives (formation « Formation-Journal-Test », candidats « Testnom-Candidat » / « Prenomtest ») ; `PNG_TEST` (PNG valide 100 × 50 produit par Pillow) ; fixture `donnees` qui crée par les modèles une formation, deux demi-journées, deux candidats, et une aide `emarger(candidat_id, demi_journee_id, mode, signe_le)` qui **insère directement en base** un émargement (seul moyen à l'étape 3).
+Tests attendus :
+1. `test_saisie` : chaque borne des deux côtés (200/201, 100/101 caractères après normalisation ; chaîne vide, espaces seuls ; `\x00`, `\x7f`, `‮`, `​` refusés ; `"  Jean   Pierre "` → `"Jean Pierre"` ; `"<script>"` et `"O'Brien"` acceptés tels quels) ; dates `2027-01-11` acceptée, `2027-1-11`, `20270111`, `2027-02-30`, `٢٠٢٧-٠١-١١`, `2027-01-11T00:00`, `1999-12-31`, `2100-01-01` refusées ; heures `00:00`, `23:59` acceptées, `24:00`, `9:00`, `09:60`, `09:00:00`, `０９:００` refusées ; créneau `Matin`, `après-midi`, `""` refusés ; `date_fin < date_debut` refusée ; seuil D4 : `date_fin = seuil` acceptée, `seuil − 1 jour` refusée (horloge figée) ; confirmation absente ou `"1"` refusée. Les messages d'erreur ne contiennent pas la valeur saisie.
+2. `test_conservation` : 2026-12-06 → 2021-12-06 ; 2028-02-29 → 2023-02-28 ; 2025-03-01 → 2020-03-01.
+3. `test_fenetre` (M7, déterministe) : tolérance 0, 15, 30 : début − 1 s → fermé ; début → ouvert ; fin − 1 s → ouvert ; fin → fermé ; conversion Europe/Paris en hiver et en été ; 2027-03-28 02:30 (heure inexistante) et 2027-10-31 02:30 (ambiguë, `fold=0` → première occurrence, +02:00) donnent un instant UTC précis attendu ; tolérance −1 et 31 → `ValueError`.
+4. `test_qr` : `secrets.token_urlsafe` espionné → appelé avec 32 ; jeton de 43 caractères de `[A-Za-z0-9_-]` ; 1 000 jetons distincts ; `url_emargement("https://emargement.example", j)` exact, et pour `URL_PUBLIQUE_TEST` ; `svg` : `QRCode.add_data` espionné reçoit exactement l'URL, correction `M` ; SVG analysable par `xml.etree`, sans `<script`, `href`, ni attribut `on…` ; deux URL différentes → deux SVG différents.
+5. `test_aleatoire` (garde AST sur `app/`) : aucun `import random` ni `from random`, aucun appel `uuid.uuid1`, aucun `token_hex`/`token_urlsafe`/`token_bytes` avec un argument < 16. Affirmer d'abord que la liste des fichiers parcourus n'est pas vide.
+6. `test_jetons_qr` : création de deux demi-journées → deux jetons distincts ; insertion SQL directe d'un jeton déjà utilisé → `IntegrityError` ; second jeton pour la même demi-journée → `IntegrityError` ; collision simulée (générateur qui renvoie d'abord un jeton existant) → succès avec un nouveau jeton ; collision permanente → exception, **ni demi-journée ni jeton** créés ; `regenerer` → nouveau jeton différent, une seule ligne pour la demi-journée, `trouver(ancien)` → `None`, `trouver(nouveau)` → la demi-journée ; suppression de la demi-journée → jeton supprimé (cascade).
+7. `test_demi_journees` : création hors bornes de la formation (veille de `date_debut`, lendemain de `date_fin`) → `HORS_BORNES`, aucune ligne, aucun jeton ; bornes exactes acceptées ; doublon (même date, même créneau) → `DOUBLON` ; échec simulé à l'insertion du jeton → aucune demi-journée (transaction) ; ordre D7 (« apres_midi » d'un jour placé après le « matin » du même jour) ; avec un émargement inséré directement : `supprimer` → `VERROUILLEE`, la demi-journée, le jeton et l'émargement sont toujours là ; `modifier` (date, créneau ou heure différents) → `VERROUILLEE`, rien n'a changé ; valeurs identiques → `OK` sans écriture. **Atomicité** : `a_des_emargements` remplacé par une fonction qui renvoie toujours faux → `supprimer` et `modifier` refusent quand même (l'écriture est conditionnelle, pas précédée d'une lecture) ; `emargements()` ne renvoie aucun champ `signature_png`.
+8. `test_formations` : création, lecture, ordre D7 ; `modifier` vers des bornes qui excluent une demi-journée → `HORS_BORNES` (avec le nombre), rien n'a changé ; bornes qui les incluent toutes → `MODIFIEE` ; même contrôle d'atomicité que le point 7 (aucune lecture préalable décisive) ; `repr` d'une formation sans son nom.
+9. `test_candidats` : création, modification (nom, prénom), refus de créer pour une formation inexistante ; `Robert'); DROP TABLE candidats;--` stocké tel quel ; suppression avec émargement inséré directement → `VERROUILLEE` et tout est conservé ; contrôle d'atomicité ; `repr` sans nom ni prénom.
+
+### D2 — Libellés « NOM P. », tri, formats d'affichage (sonnet-developpeur, phase A)
+Fichiers exclusifs : `app/services/affichage.py`, `tests/services/test_affichage.py`.
+`app/services/__init__.py` et `tests/services/conftest.py` appartiennent à D1 : en worktree séparé, D2 ne les crée pas (le dossier sans `__init__.py` reste importable comme paquet de namespace) ; la fusion de D1 les apporte.
+Critères d'acceptation :
+- `libelles_publics(candidats) -> dict[int, str]` : algorithme 5.3 **à la lettre** (normalisation de comparaison, `S(c)`, `k(c)`, saut des espaces, tirets et apostrophes, prénom complet sans point si `k ≥ longueur`), calculé sur la liste complète reçue.
+- `numeros_homonymes(candidats) -> dict[int, int]` : numéro d'ordre « (1) », « (2) »… par `id` croissant pour chaque groupe d'homonymes complets, absent sinon ; les libellés publics des homonymes complets sont « NOM Prénom (n) ».
+- `cle_de_tri(candidat)` (D7) ; fonctions de format D1 : `date_courte(date_iso)`, `date_avec_jour(date_iso)`, `creneau(code)`, `heure(datetime_paris)`, `date_heure(horodatage_utc)` (Europe/Paris via `horloge.vers_paris`).
+- Fonctions pures, chaînes brutes : **aucun échappement HTML** dans ce module (Jinja2 s'en charge ; un double échappement afficherait `&amp;lt;`). Aucun accès base, aucun journal.
+Tests attendus (`tests/services/test_affichage.py`) :
+1. Les exemples de 5.3 exactement : Jean / Jacques DUPONT → « DUPONT Je. » / « DUPONT Ja. » ; Jean / Jeanne → « DUPONT Jean » / « DUPONT Jeann. » ; Jean-Pierre / Jean-Paul → « DUPONT Jean-Pi. » / « DUPONT Jean-Pa. » ; sans homonyme → « MARTIN C. ».
+2. Comparaison sans accents ni casse : « Dupont Émile » et « DUPONT emma » sont homonymes de nom ; « Élise » / « Elisa » → allongés jusqu'à la lettre qui diffère ; « Jean » / « jean » / « Jéan » = homonymes complets → numérotés (1), (2), (3) par `id`, prénom affiché dans sa casse saisie.
+3. Mélange : Jean (id 1), Jean (id 2), Jacques (id 3) DUPONT → « DUPONT Jean (1) », « DUPONT Jean (2) », « DUPONT Ja. ».
+4. Saut de séparateur : « Jean Marc » / « Jean-Luc » / « Jean'Ann » / « Jeanne » ; `k` qui tomberait sur l'espace, le tiret ou l'apostrophe avance d'une position ; prénom d'une lettre ; prénom plus court que `k` → complet sans point.
+5. Le libellé dépend de tous les candidats passés (ajout de Jacques allonge Jean) ; un candidat d'un autre nom n'influe pas.
+6. `<script>` dans le nom → libellé contenant `<SCRIPT>` brut (pas d'entité HTML) ; nom avec `ß` → `upper()` documenté.
+7. Formats : `2027-01-11` → « 11/01/2027 » et « lundi 11/01/2027 » (les sept jours vérifiés) ; `apres_midi` → « Après-midi » ; horodatage d'hiver et d'été → heure de Paris correcte ; aucune dépendance à `locale` (test avec `locale.setlocale` modifié si disponible, sinon garde AST : pas d'`import locale`).
+8. Mutation à vérifier par l'agent : comparer sans normalisation (casse ou accents) ou ignorer l'étape 4 → au moins un test échoue.
+
+### H2 — CSS des nouvelles pages (haiku-assistant, phases A et B)
+Fichier exclusif : `app/static/css/style.css`.
+Contrat de classes (les gabarits de D3 et D4 n'utilisent que celles-ci en plus des éléments déjà stylés) : `.tableau` (tableaux de listes, défilement horizontal sur mobile), `.actions` (groupe de boutons ou de petits formulaires en ligne), `.formulaire-en-ligne`, `.message-erreur`, `.message-avertissement`, `.message-info`, `.bouton-secondaire`, `.bouton-danger`, `.verrouille` (mention « modification impossible : émargements enregistrés »), `.libelle-public` (police à chasse fixe facultative), `.case-vide` (cellule d'absence : vide, jamais barrée), `.qr` (conteneur de la page QR : image carrée grande, `width: min(80vmin, 32rem)`, fond blanc, marge blanche ≥ 4 modules), `.qr-url` (URL lisible, coupure de ligne autorisée `overflow-wrap: anywhere`), `.fenetre-qr` (heures d'ouverture et de fermeture en gros caractères).
+Critères d'acceptation : aucune ressource externe, aucun `@import` distant, aucun style en ligne ; contraste AA ; cibles tactiles ≥ 44 px ; page QR lisible projetée (aucune navigation masquant le QR : `header` peut rester, le QR reste entièrement visible à 1280 × 720) ; impression non requise.
+Interdit : tout autre fichier. Besoin d'une classe non listée → `docs/blocages.md`.
+
+### R3a — Relecture Opus de C1 et D1 (pendant D3)
+Relecture de `app/routes/auth.py`, `app/modeles/formateur.py`, `services/qr.py`, `modeles/jetons_qr.py`, `services/fenetre.py`, des écritures conditionnelles D5/D8, et de `hygiene_sortie`. Mutations rejouées sur une copie, chacune doit faire échouer au moins un test : relecture C1 retirée ; `secrets.token_urlsafe(32)` → `token_urlsafe(8)` et → `random` ; `regenerer` en `INSERT` ; jeton non lié à la transaction de la demi-journée ; `NOT EXISTS` retiré d'un `DELETE` ou d'un `UPDATE` ; borne `[début, fin[` changée en `]début, fin]` ; tolérance ignorée ; `fold=1` ; motif D20 retiré de `hygiene_sortie`. Entrée de `docs/retours.md` (course connexion) cochée si acceptée.
+
+### D3 — Routes et pages formations et candidats, routes 7 à 13 et 21 à 24 (sonnet-developpeur, phase B)
+Fichiers exclusifs : `app/routes/__init__.py`, `app/routes/tableau_de_bord.py`, `app/routes/formations.py` (8–13, 21), `app/routes/candidats.py` (22–24), `app/main.py` (filtres Jinja2 de D2 uniquement), `app/templates/base.html` (lien éventuel), `app/templates/formateur/tableau_de_bord.html`, `app/templates/formateur/formation.html` (détail : demi-journées avec liens vers les routes 14 et 18, candidats, formulaires d'ajout), `app/templates/formateur/formation_formulaire.html` (création et modification), `app/templates/formateur/candidat_formulaire.html`, `tests/conftest.py`, `tests/test_main.py`, `tests/routes/test_tableau_de_bord.py`, `tests/routes/test_formations.py`, `tests/routes/test_candidats.py`, `tests/securite/test_gabarits_formulaires.py` (nouveau).
+Critères d'acceptation :
+- Toutes les routes : dépendance `formateur_requis` (F) ; chaque POST avec `verifier_csrf` placé après elle ; routes `def` (pas `async def`) ; entrées validées par `services/saisie.py` ; aucune donnée personnelle ni jeton journalisé ; décisions D7, D9, D12, D13, D16, D17, D18 appliquées.
+- Tableau de bord : liste des formations (nom, dates D1) avec lien, lien « Nouvelle formation » ; pas de bandeau de purge (étape 6).
+- Page formation : nom, dates, demi-journées (D1, D7 ; mention « verrouillée » si émargements), candidats (nom complet, numéro d'homonyme, libellé public D13, D7), avertissement D12, formulaires d'ajout de demi-journée (route 13) et de candidat (route 21), lien de modification de chaque candidat. Aucun jeton QR (D14), aucune signature.
+- Route 13 : `demi_journees.creer` ; erreurs → page formation réaffichée (400 ou 409, D17).
+- Champs inattendus ignorés (`formation_id` envoyé à la route 23 n'a aucun effet).
+- `tests/conftest.py` : la fabrique `client_dans_l_etat` crée une **vraie** formation et une vraie demi-journée pour l'état kiosque (plus de `PRAGMA foreign_keys = OFF`) ; aide `outils.chemin_concret(route, ids)` qui remplace chaque `{…_id}` par l'identifiant voulu.
+- `tests/test_main.py` : `ROUTES_ATTENDUES` complété avec les routes 8 à 13 et 21 à 24 (accès F, CSRF synchroniseur sur chaque POST).
+Tests attendus :
+1. Liste exacte des routes et de leur protection (`ROUTES_ATTENDUES`).
+2. **Parcours générique dans les quatre états** (`outils.routes`, liste affirmée non vide) : pour chaque route F, chemin concret avec un identifiant **existant** puis **inexistant** (999999) : sans session → GET 303 `/connexion`, POST 403 ; mot de passe à changer → GET 303 `/formateur/mot-de-passe`, POST 403 ; kiosque → GET 303 `/formateur/kiosque`, POST 403 (même réponse pour un identifiant existant ou non : aucun oracle) ; normal → GET existant 200, GET inexistant 404.
+3. **CSRF générique** : pour chaque POST F en état normal, avec des données de formulaire valides : sans champ `csrf`, jeton faux, jeton d'une autre session ouverte, `Origin: https://evil.example` → 403, et **instantané de la base identique** (contenu de `formations`, `demi_journees`, `candidats`, `jetons_qr`, `emargements`) avant et après.
+4. **Identifiants (IDOR)** générique en état normal : chaque route à paramètre, identifiant inexistant → 404 en GET et en POST avec CSRF valide et données valides, instantané inchangé ; `abc`, `0`, `-1` et `9223372036854775808` → 422, jamais 500.
+5. Formations : création nominale (303 vers la page, valeurs normalisées en base) ; chaque refus de `test_saisie` rejoué au moins une fois par la route (400, rien écrit, valeur réaffichée échappée) ; modification D6 : bornes qui excluent une demi-journée → 409, rien changé ; formation à émargements : dates modifiables tant que D5 est respectée.
+6. Ajout de demi-journée (route 13) : nominale → ligne et jeton de 43 caractères ; hors bornes → 409 ; doublon → 409 ; heure ou créneau invalides → 400 ; aucune écriture dans les cas de refus.
+7. Candidats : ajout nominal, bornes 100/101, modification avec émargement inséré directement → permise ; suppression sans `confirmation` → 400, avec → 303 et supprimé ; suppression avec émargement inséré directement → 409, candidat et émargement conservés ; `formation_id` parasite ignoré.
+8. Homonymes : deux « Jean DUPONT » → avertissement D12 présent, numéros (1) et (2) affichés ; un seul → pas d'avertissement.
+9. **XSS** : formation `<script>alert(1)</script>`, candidats `"><img src=x onerror=alert(1)>` et deux DUPONT de prénoms `<b>a` / `<b>c` (libellés allongés) : sur le tableau de bord, la page formation, les formulaires de modification (attribut `value`) et dans les réponses 400 : la chaîne brute absente, la forme échappée présente.
+10. Ordre D7 (formations ; demi-journées ; candidats saisis (nom, prénom) = (« Éluard », « Paul »), (« dupont », « Zoé »), (« Eluard », « Anne ») → affichés dans l'ordre dupont Zoé, Eluard Anne, Éluard Paul : accents et casse sans effet) et formats D1 sur les pages.
+11. Le jeton QR de la demi-journée n'apparaît pas dans la page formation (D14).
+12. `test_gabarits_formulaires.py` (garde, tous les fichiers de `app/templates/`, liste affirmée non vide) : chaque `<form` a `method="post"`, une `action` qui commence par `/` (jamais absolue, conforme à `form-action 'self'`) et un champ `name="csrf"` ; aucun `|safe`, `Markup`, `autoescape false`. Test de cohérence associé : pour chaque page F rendue par le parcours générique, chaque `action` de formulaire correspond à une route POST déclarée dans `ROUTES_ATTENDUES`.
+13. `hygiene_sortie` active sur tous ces fichiers (autouse des `conftest.py` de `tests/routes` et `tests/securite`).
+14. `python3 -m pytest -m navigateur` vert (tests existants : formulaires de connexion et de déconnexion inchangés).
+
+### D4 — Routes et pages demi-journées et QR, routes 14 à 20 (sonnet-developpeur, phase B, après D3)
+Fichiers exclusifs : `app/routes/__init__.py` (enregistrement du routeur), `app/routes/demi_journees.py`, `app/templates/formateur/demi_journee.html`, `app/templates/formateur/demi_journee_formulaire.html`, `app/templates/formateur/qr.html`, `app/templates/formateur/formation.html` (ajustements de liens seulement), `tests/test_main.py`, `tests/conftest.py` (si compléments), `tests/routes/test_demi_journees.py`.
+Critères d'acceptation :
+- Mêmes règles générales que D3.
+- Route 14 : tous les candidats de la formation (D7) avec, pour les présents, date et heure de signature (`date_heure`, Europe/Paris) et mode « QR » / « Assisté » ; absents : cellule vide (`.case-vide`) ; jamais d'image ni d'octets de signature, aucun lien `signature.png` (étape 5), aucun jeton.
+- Routes 15–17 : D5, D8, D9, D17 ; formulaire de modification indiquant le verrouillage s'il y a des émargements.
+- Route 18 : nom de la formation, demi-journée (D1), image `<img src="/formateur/demi-journees/{id}/qr.svg" alt="…">`, URL complète `url_emargement(configuration.url_publique, jeton)` en texte, fenêtre D19 avec la tolérance de la configuration, bouton « Régénérer le QR code » (POST, CSRF) avec une phrase : « L'ancien QR code ne fonctionnera plus. »
+- Route 19 : `Content-Type: image/svg+xml`, corps = `services/qr.svg(url)`, `Cache-Control: no-store` (préfixe `/formateur`), `X-Content-Type-Options: nosniff`.
+- Route 20 : `jetons_qr.regenerer`, 303 vers la page QR ; journal « QR régénéré » sans jeton.
+- `ROUTES_ATTENDUES` complété (14 à 20) : la liste couvre alors exactement les routes 1 à 24.
+Tests attendus :
+1. Les tests génériques de D3 (états, CSRF, IDOR, liste des routes) couvrent automatiquement les routes 14 à 20 : vérifier qu'elles y figurent (nombre de routes parcourues indiqué dans le rapport).
+2. Route 14 : émargements insérés directement (un `qr`, un `assiste` un autre jour) → heures et modes exacts affichés ; absent → cellule vide ; réponse sans `data:image`, sans octets `\x89PNG`, sans `signature`.
+3. Routes 15–17 : avec émargement inséré directement, modification de la date, du créneau ou de l'heure → 409 et rien changé ; valeurs identiques → 303 sans écriture ; suppression → 409, demi-journée, jeton et émargement conservés ; sans émargement : modification hors bornes de la formation → 409, doublon → 409, suppression sans confirmation → 400, avec confirmation → 303, demi-journée **et jeton** supprimés.
+4. Route 18 avec deux configurations (`URL_PUBLIQUE_TEST` et `https://emargement.example`) : URL affichée exacte avec le jeton de la base ; fenêtre affichée pour une tolérance de 0 puis de 15 min (heure de fermeture différente).
+5. Route 19 : statut, en-têtes ci-dessus ; corps **identique** à `qr.svg(url_emargement(url_publique, jeton_en_base))` et différent du SVG d'un autre jeton.
+6. Route 20 : nouveau jeton différent de l'ancien, `jetons_qr.trouver(ancien)` → `None`, une seule ligne pour la demi-journée, page QR et SVG mis à jour ; permise avec émargements ; sans CSRF → 403 et jeton inchangé.
+7. Le jeton n'apparaît ni dans la page formation, ni dans la page demi-journée, ni dans aucun journal (D20 : motif de 43 caractères).
+8. XSS : nom de formation piégé échappé sur les pages 14, 15 et 18.
+9. `python3 -m pytest -m navigateur` vert.
+
+### H3 — Textes français et README (haiku-assistant, phase C, après D4)
+Fichiers exclusifs : `app/templates/formateur/tableau_de_bord.html`, `formation.html`, `formation_formulaire.html`, `candidat_formulaire.html`, `demi_journee.html`, `demi_journee_formulaire.html`, `qr.html` (**texte visible uniquement**), `README.md` (section « Utilisation : formations, demi-journées, candidats et QR code » : créer une formation, ajouter les demi-journées et les candidats, projeter la page QR, régénérer un QR divulgué ; rappel que l'émargement par QR arrive à l'étape suivante ; rappel D4 sur les formations de plus de 5 ans).
+Critères d'acceptation : orthographe, typographie française (espaces insécables avant `:` `?` `!` facultatives mais cohérentes), libellés de champs explicites, messages d'erreur compréhensibles ; **aucune** modification des balises `form`, `input`, `button`, des attributs `name`, `action`, `method`, `value`, des expressions `{{ … }}` et `{% … %}`, ni des classes ; suite de tests verte. Le diff est relu par opus-architecte en R3c (fichiers de gabarits = surface XSS).
+Interdit : `app/routes/`, `app/services/`, `app/modeles/`, `app/securite/`, `tests/`, autres gabarits.
+
+### T3 — Tests fonctionnels en navigateur réel et régression (sonnet-testeur, phase C, après H3)
+Fichiers exclusifs : `tests/e2e/conftest.py` (compléments : aide de connexion en mode normal), `tests/e2e/test_gestion_formations_navigateur.py` (nouveau). Aucun fichier de `app/`.
+Parcours (Chromium, WebKit et Firefox paramétrés et sautés s'ils ne se lancent pas) :
+1. Connexion, changement obligatoire du mot de passe, création d'une formation, ajout de deux demi-journées et de trois candidats dont deux DUPONT (Jean, Jacques) : la colonne des libellés affiche « DUPONT Je. » et « DUPONT Ja. ».
+2. Chaque POST de formulaire observé (`page.on("request")`) porte l'`Origin` exact du serveur ; aucune réponse 403 sur le parcours nominal.
+3. Page QR : l'image est chargée (`naturalWidth > 0` : la CSP n'empêche pas le SVG) ; l'URL affichée commence par `url_publique` du site de test ; « Régénérer » → URL et image changent.
+4. Suppression d'un candidat : case non cochée → refus (message) ; cochée → disparu. Émargement inséré directement en base par le test → suppression refusée avec message.
+5. Nom piégé `<img src=x onerror=alert(1)>` : aucun dialogue (`page.on("dialog")` jamais appelé), texte littéral visible.
+6. Formulaires de création en largeur mobile (390 × 844) : champs et boutons utilisables, aucune erreur console CSP (`page.on("console")`).
+7. Régression : `python3 -m pytest -rs` et `python3 -m pytest -m navigateur -rs` ; nombre de tests exécutés et sautés dans le rapport ; défauts remontés selon `.claude/agents/sonnet-testeur.md` (défaut de sécurité → `docs/blocages.md`).
+
+### R3c — Revue de fin d'étape (opus-architecte)
+- Relecture des routes 7 à 24 contre la section 3 et le tableau 11.1 ; liste des routes protégées (`ROUTES_ATTENDUES`) ; diff de H3 (aucun attribut, aucune expression modifiés).
+- Mutations sur une copie, chacune doit faire échouer au moins un test : `formateur_requis` retiré d'une route quelconque ; `verifier_csrf` retiré d'un POST ; `|safe` ajouté sur un libellé ; recherche d'un objet avant l'authentification (404 au lieu de 303 sans session) ; `Path(le=…)` retiré ; contrôle D4 (seuil) retiré ; `NOT EXISTS` retiré (route) ; `print` d'un nom de candidat dans un chemin d'erreur ; journal contenant le jeton à la régénération ; `ORDER BY` changé.
+- `docs/retours.md` lu, leçons retenues ajoutées à CLAUDE.md (hors règles de sécurité et RGPD sans accord du formateur), entrées cochées ; rapport au formateur avec les questions Q20 et Q21 et la vérification Safari restée ouverte.
