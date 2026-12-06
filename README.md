@@ -94,7 +94,14 @@ Les variables sont lues dans l'environnement du Terminal. Le plus simple est de 
 
 ```
 cp .env.exemple .env
+chmod 600 .env
 ```
+
+Dans `.env` :
+
+- renseigner `EMARGEMENT_CLE_SECRETE`, `FORMATEUR_IDENTIFIANT` et `FORMATEUR_MOT_DE_PASSE_INITIAL` ;
+- mettre `FORMATEUR_REINITIALISER=0`, ou supprimer la ligne : une valeur vide (`FORMATEUR_REINITIALISER=`) empêche le démarrage ;
+- `EMARGEMENT_CONFIG` peut rester vide.
 
 Après avoir rempli `.env` :
 
@@ -122,7 +129,9 @@ Ouvrir ensuite `http://localhost:8000/connexion`, puis :
 
 1. se connecter avec l'identifiant et le mot de passe initial ;
 2. l'application impose alors le changement du mot de passe : choisir un nouveau mot de passe, long et aléatoire ;
-3. une fois la connexion réussie, retirer `FORMATEUR_MOT_DE_PASSE_INITIAL` de `.env` (et de la configuration de l'hébergement, si l'application y est déployée), recharger les variables, puis redémarrer.
+3. une fois la connexion réussie, arrêter l'application, supprimer la ligne `FORMATEUR_MOT_DE_PASSE_INITIAL` de `.env` (et de la configuration de l'hébergement, si l'application y est déployée), puis **fermer la fenêtre du Terminal** et en ouvrir une nouvelle avant de recharger les variables et de relancer (voir l'encadré ci-dessous).
+
+> Supprimer une ligne de `.env` puis relancer `source .env` ne retire pas la variable du Terminal déjà ouvert : elle reste définie jusqu'à la fermeture de la fenêtre. Après tout retrait de variable, fermer le Terminal, en ouvrir un nouveau, puis : `cd chemin/vers/formation`, `source .venv/bin/activate`, `set -a`, `source .env`, `set +a`.
 
 Tant que `FORMATEUR_MOT_DE_PASSE_INITIAL` reste définie, l'application affiche un avertissement au démarrage. Le mot de passe initial n'est plus lu une fois le compte créé.
 
@@ -137,7 +146,7 @@ La réinitialisation ne se fait pas depuis le site : seule une personne qui cont
 1. Dans `.env`, mettre `FORMATEUR_REINITIALISER=1` et remplacer `FORMATEUR_MOT_DE_PASSE_INITIAL` par un **nouveau** mot de passe, long et aléatoire, jamais utilisé auparavant.
 2. Recharger les variables (`set -a`, `source .env`, `set +a`), puis redémarrer l'application.
 3. Se connecter avec l'identifiant habituel et le nouveau mot de passe, puis choisir un autre mot de passe lorsque l'application le demande.
-4. Retirer `FORMATEUR_REINITIALISER` et `FORMATEUR_MOT_DE_PASSE_INITIAL` de `.env` (et de l'hébergement), recharger les variables, puis redémarrer.
+4. Arrêter l'application, supprimer les lignes `FORMATEUR_REINITIALISER` et `FORMATEUR_MOT_DE_PASSE_INITIAL` de `.env` (et de l'hébergement), fermer la fenêtre du Terminal, en ouvrir une nouvelle, recharger les variables, puis relancer (voir l'encadré de la section 4).
 
 Points importants :
 
@@ -157,7 +166,7 @@ uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000 --no-access-log
 ```
 
 - `--factory app.main:create_app` : l'application est construite par la fabrique `create_app`.
-- `--host 0.0.0.0` : l'application écoute sur le réseau local, pour que les candidats puissent scanner le QR code et signer depuis leur appareil.
+- `--host 0.0.0.0` : l'application écoute sur le réseau local, pour que les candidats puissent scanner le QR code et signer depuis leur appareil. Tout appareil connecté au même Wi-Fi peut alors l'atteindre, y compris la page de connexion : n'utiliser que sur un réseau privé (voir « Phase de test ») et arrêter l'application en dehors des séances.
 - `--port 8000` : port utilisé dans `url_publique` et `origines_supplementaires`. Garder ces trois valeurs identiques.
 - `--no-access-log` : aucun journal d'accès, car les adresses des QR codes contiennent un jeton.
 - `--workers 1` : un seul processus. Ne pas modifier cette valeur.
@@ -166,7 +175,7 @@ Arrêter l'application avec `Ctrl+C`.
 
 Accès :
 
-- **Formateur** : `http://localhost:8000` sur le Mac qui exécute l'application.
+- **Formateur** : `http://localhost:8000` sur le Mac qui exécute l'application, écrit exactement ainsi. Les adresses `http://127.0.0.1:8000` ou `http://localhost` (sans port) sont refusées lors de l'envoi des formulaires ; l'adresse IP du Mac ne permet pas de rester connecté en HTTP. Le mode assisté (kiosque) s'utilise aussi sur ce Mac, à cette adresse.
 - **Candidats** : scan du QR code affiché par l'application, qui pointe vers `url_publique`.
 
 Si macOS demande d'autoriser les connexions entrantes pour Python, accepter : sans cela, les candidats ne peuvent pas atteindre l'application.

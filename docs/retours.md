@@ -77,3 +77,19 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 
 - [x] **Constat** (sonnet-developpeur, S2, entrée ci-dessus sur `TestClient` et `lifespan`) : interprétation validée par opus-architecte.
 - **Traité** (opus-architecte, 2026-12-06) : en S3, la fixture de client utilise `with TestClient(create_app(configuration, env=...))` quand le test porte sur le démarrage, et l'insertion par `modeles.formateur` sinon ; une fixture de client sans `with` ne doit jamais servir à tester un comportement de démarrage.
+
+- **Constat** (sonnet-developpeur, S2, relecture opus-architecte) : un caractère non encodable en UTF-8 (`"\udcff"`) dans un mot de passe ou un identifiant provoquait une exception non gérée, et la réinitialisation par variable d'environnement n'était pas protégée contre un second processus démarrant en parallèle.
+- **Conséquence** : démarrage en erreur avec une trace pouvant contenir la valeur ; écrasement possible d'une réinitialisation déjà appliquée.
+- **Suggestion** : encoder explicitement toute entrée texte avant hachage ; relire l'état dans la transaction `BEGIN IMMEDIATE` avant d'écrire, le calcul argon2 restant hors transaction.
+
+- [ ] **Constat** (opus-architecte, relecture H1, 2026-12-06, essai réel) : `.env.exemple` contient `FORMATEUR_REINITIALISER=` (valeur vide). Copié tel quel puis chargé par `set -a; source .env; set +a`, la variable existe avec une valeur vide et l'application refuse de démarrer (« FORMATEUR_REINITIALISER doit valoir 1 ou 0 (ou être absente) »).
+- **Conséquence** : la procédure d'installation échoue au premier lancement ; le message est sûr (sans valeur), mais déroutant.
+- **Suggestion** : README corrigé (mettre `0` ou supprimer la ligne). À la prochaine tâche sur S1, mettre `FORMATEUR_REINITIALISER=0` dans `.env.exemple` (sonnet-developpeur). Leçon : un fichier modèle doit être accepté tel quel par le code qui le lit, et cela se vérifie en l'exécutant.
+
+- [ ] **Constat** (opus-architecte, relecture H1, essai réel) : supprimer une ligne de `.env` puis relancer `source .env` ne retire pas la variable du shell déjà ouvert ; `FORMATEUR_MOT_DE_PASSE_INITIAL` et `FORMATEUR_REINITIALISER` restaient donc définies après la procédure « retirer, recharger, redémarrer ».
+- **Conséquence** : le mot de passe initial reste dans l'environnement du processus (avertissement au démarrage), contrairement à l'intention de 4.2.
+- **Suggestion** : README corrigé (fermer le Terminal et en rouvrir un). Leçon : toute procédure de retrait d'un secret précise comment il disparaît effectivement de l'environnement du processus.
+
+- [ ] **Constat** (opus-architecte, relecture H1) : contrôle `Origin` vérifié en réel avec `url_publique = "http://<IP locale>:8000"` et `origines_supplementaires = ["http://localhost:8000"]` : `localhost:8000` et l'IP acceptées ; `http://localhost`, `http://127.0.0.1:8000` et une origine étrangère → 403.
+- **Conséquence** : le formateur doit utiliser exactement `http://localhost:8000` (README précisé). Le cookie `Secure` sur `http://localhost` reste à vérifier en S3/O1, **y compris dans Safari** (navigateur probable sur le Mac du formateur, dont le traitement de `localhost` comme contexte sécurisé pour les cookies a varié selon les versions).
+- **Suggestion** : en O1, test manuel de connexion dans Safari et Chrome sur `http://localhost:8000` ; si Safari refuse le cookie, arbitrage Opus avant toute modification de l'attribut `Secure`.
