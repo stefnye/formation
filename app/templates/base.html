@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titre %}Émargement{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <a href="/formateur">Tableau de bord</a>
+      <a href="/formateur/mot-de-passe">Mot de passe</a>
+      <form method="post" action="/deconnexion">
+        <input type="hidden" name="csrf" value="{{ csrf or '' }}">
+        <button type="submit">Se déconnecter</button>
+      </form>
+    </nav>
+  </header>
+  <main>
+    {% block contenu %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

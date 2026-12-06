@@ -1,0 +1,16 @@
+# Secrets et configuration locale
+.env
+emargement.toml
+
+# Données (base SQLite et fichiers WAL)
+data/
+*.db
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Environnement et caches Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/

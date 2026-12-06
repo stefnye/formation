@@ -1,0 +1,64 @@
+"""Fabrique de l'application FastAPI (voir docs/conception.md, section 1)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app import db
+from app.config import Configuration, charger_configuration
+from app.securite.entetes import EntetesSecuriteMiddleware
+
+DOSSIER_APP = Path(__file__).parent
+
+# Messages génériques : aucune information interne ni donnée de la requête.
+MESSAGES_ERREUR = {
+    400: "Requête invalide.",
+    403: "Accès refusé.",
+    404: "Page introuvable.",
+    405: "Action non autorisée.",
+    409: "Cette action est impossible dans l'état actuel.",
+    410: "Cette page n'est plus disponible.",
+    413: "Requête trop volumineuse.",
+    422: "Les données envoyées sont invalides.",
+    429: "Trop de tentatives. Veuillez réessayer plus tard.",
+}
+MESSAGE_ERREUR_PAR_DEFAUT = "Une erreur est survenue."
+
+
+def create_app(configuration: Configuration | None = None) -> FastAPI:
+    """Crée l'application ; sans argument, lit l'environnement et le fichier TOML."""
+    if configuration is None:
+        configuration = charger_configuration()
+
+    db.preparer_base(configuration.chemin_base)
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.configuration = configuration
+    app.state.templates = Jinja2Templates(directory=str(DOSSIER_APP / "templates"))  # autoescape actif
+
+    app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
+    app.mount("/static", StaticFiles(directory=str(DOSSIER_APP / "static"), check_dir=False), name="static")
+
+    def page_erreur(request: Request, code: int):
+        return request.app.state.templates.TemplateResponse(
+            request,
+            "erreur.html",
+            {"code": code, "message": MESSAGES_ERREUR.get(code, MESSAGE_ERREUR_PAR_DEFAUT)},
+            status_code=code,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def erreur_http(request: Request, exc: StarletteHTTPException):
+        return page_erreur(request, exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def erreur_validation(request: Request, exc: RequestValidationError):
+        return page_erreur(request, 422)
+
+    return app

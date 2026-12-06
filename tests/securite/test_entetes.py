@@ -1,0 +1,158 @@
+import pytest
+from fastapi import Request
+from fastapi.testclient import TestClient
+
+from app.config import Configuration
+from app.main import create_app
+from app.securite.entetes import CSP, TAILLE_MAX_REQUETE
+
+URL = "http://192.168.1.20:8000"
+
+
+def _app_avec_routes(configuration):
+    app = create_app(configuration)
+
+    @app.get("/formateur/essai")
+    def essai_formateur():
+        return {"ok": True}
+
+    @app.get("/e/essai")
+    def essai_public():
+        return {"ok": True}
+
+    @app.get("/connexion")
+    def essai_connexion():
+        return {"ok": True}
+
+    @app.get("/ailleurs")
+    def essai_ailleurs():
+        return {"ok": True}
+
+    @app.post("/formateur/ecrire")
+    async def essai_post(request: Request):
+        corps = await request.body()
+        return {"taille": len(corps)}
+
+    return app
+
+
+@pytest.fixture
+def c(configuration):
+    return TestClient(_app_avec_routes(configuration), base_url=URL)
+
+
+def test_en_tetes_de_securite(c):
+    r = c.get("/ailleurs")
+    assert r.headers["content-security-policy"] == CSP
+    assert "script-src 'self'" in CSP and "frame-ancestors 'none'" in CSP and "unsafe-inline" not in CSP
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
+    assert r.headers["cross-origin-opener-policy"] == "same-origin"
+    assert "strict-transport-security" not in r.headers
+    assert "cache-control" not in r.headers
+
+
+def test_en_tetes_sur_reponse_404(c):
+    r = c.get("/n-existe-pas")
+    assert r.status_code == 404
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["content-security-policy"] == CSP
+
+
+@pytest.mark.parametrize("chemin", ["/formateur/essai", "/e/essai", "/connexion"])
+def test_no_store_sur_zones_sensibles(c, chemin):
+    assert c.get(chemin).headers["cache-control"] == "no-store"
+
+
+def test_no_store_sur_404_du_prefixe_formateur(c):
+    assert c.get("/formateur/inconnu").headers["cache-control"] == "no-store"
+
+
+def test_hsts_active_par_configuration(configuration):
+    config = Configuration(**{**configuration.__dict__, "url_publique": "https://exemple.fr", "hsts": True})
+    c = TestClient(_app_avec_routes(config), base_url="https://exemple.fr")
+    assert c.get("/ailleurs").headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_documentation_automatique_desactivee(c):
+    for chemin in ("/docs", "/redoc", "/openapi.json"):
+        assert c.get(chemin).status_code == 404
+
+
+def test_page_404_generique_echappee(c):
+    r = c.get("/<script>alert(1)</script>")
+    assert r.status_code == 404
+    assert "Page introuvable" in r.text
+    assert "<script>alert" not in r.text
+
+
+def test_methode_non_autorisee_page_generique(c):
+    r = c.post("/ailleurs")
+    assert r.status_code == 405
+    assert "Erreur 405" in r.text
+
+
+def test_corps_sous_la_limite_accepte(c):
+    r = c.post("/formateur/ecrire", content=b"x" * 1000)
+    assert r.status_code == 200 and r.json() == {"taille": 1000}
+
+
+def test_corps_a_la_limite_exacte_accepte(c):
+    assert c.post("/formateur/ecrire", content=b"x" * TAILLE_MAX_REQUETE).status_code == 200
+
+
+def test_corps_de_1_mio_refuse_413(c):
+    r = c.post("/formateur/ecrire", content=b"x" * (1024 * 1024))
+    assert r.status_code == 413
+    assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_content_length_menteur_refuse_413(c):
+    # Déclare 10 octets mais envoie 1 Mio : le flux réel est contrôlé.
+    r = c.post("/formateur/ecrire", content=b"x" * (1024 * 1024), headers={"content-length": "10"})
+    assert r.status_code == 413
+
+
+def test_flux_sans_content_length_refuse_413(c):
+    def morceaux():
+        for _ in range(20):
+            yield b"x" * 65536
+
+    r = c.post("/formateur/ecrire", content=morceaux())
+    assert r.status_code == 413
+
+
+def test_content_length_invalide_refuse(c):
+    assert c.post("/formateur/ecrire", content=b"x", headers={"content-length": "abc"}).status_code in (400, 413)
+
+
+def test_origin_etranger_refuse_403(c):
+    r = c.post("/formateur/ecrire", content=b"x", headers={"origin": "http://pirate.example"})
+    assert r.status_code == 403
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_origin_null_refuse(c):
+    assert c.post("/formateur/ecrire", content=b"x", headers={"origin": "null"}).status_code == 403
+
+
+def test_origin_public_accepte(c):
+    assert c.post("/formateur/ecrire", content=b"x", headers={"origin": URL}).status_code == 200
+
+
+def test_origin_absent_accepte(c):
+    assert c.post("/formateur/ecrire", content=b"x").status_code == 200
+
+
+def test_origine_supplementaire_acceptee(configuration):
+    config = Configuration(**{**configuration.__dict__, "origines_supplementaires": ("http://localhost:8000",)})
+    c = TestClient(_app_avec_routes(config), base_url=URL)
+    assert c.post("/formateur/ecrire", content=b"x", headers={"origin": "http://localhost:8000"}).status_code == 200
+    assert c.post("/formateur/ecrire", content=b"x", headers={"origin": "http://autre:8000"}).status_code == 403
+
+
+def test_origin_etranger_sur_get_ignore(c):
+    # Le contrôle vise les requêtes qui modifient ; un GET ne modifie rien.
+    assert c.get("/ailleurs", headers={"origin": "http://pirate.example"}).status_code == 200

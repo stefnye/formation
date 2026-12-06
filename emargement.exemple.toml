@@ -1,0 +1,38 @@
+# Exemple de fichier de configuration (paramètres NON secrets).
+# Copier vers emargement.toml (ignoré par git) ou indiquer son chemin avec EMARGEMENT_CONFIG.
+# Les secrets (clé de session, mot de passe initial) vont dans les variables d'environnement,
+# jamais ici. Toute clé inconnue ou hors bornes empêche l'application de démarrer.
+
+[application]
+# OBLIGATOIRE. URL de base des QR codes ({url}/e/{jeton}) et origine principale acceptée.
+# Schéma http ou https, sans chemin ni barre oblique finale. À renseigner avant le démarrage :
+# url_publique = "http://192.168.1.20:8000"
+
+# Autres origines acceptées pour les formulaires (ex. le formateur sur http://localhost:8000).
+origines_supplementaires = []
+
+# Lire l'en-tête X-Forwarded-For (à n'activer que derrière un proxy inverse de confiance).
+proxy_de_confiance = false
+
+# Activer HSTS (exige une url_publique en https ; à activer une fois HTTPS en place).
+hsts = false
+
+[base]
+# Fichier SQLite.
+chemin = "data/emargement.sqlite3"
+
+[emargement]
+# Minutes ajoutées aux 60 minutes de validité du QR (0 à 30).
+tolerance_qr_minutes = 0
+
+[sessions]
+# Expiration par inactivité, en minutes (5 à 120).
+inactivite_minutes = 30
+# Expiration absolue, en heures (1 à 12).
+duree_max_heures = 8
+# Inactivité en mode kiosque, en minutes (2 à 30, au plus inactivite_minutes).
+kiosque_inactivite_minutes = 10
+
+[purge]
+# Nombre de jours avant la suppression automatique où le rappel s'affiche (1 à 180).
+rappel_jours = 30

@@ -1,0 +1,55 @@
+"""Accès au compte formateur unique (SQL paramétré uniquement)."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Formateur:
+    identifiant: str
+    mot_de_passe_hash: str
+    doit_changer_mdp: bool
+    mdp_env_hash: str
+
+
+def lire(connexion: sqlite3.Connection) -> Formateur | None:
+    ligne = connexion.execute(
+        "SELECT identifiant, mot_de_passe_hash, doit_changer_mdp, mdp_env_hash FROM formateur WHERE id = 1"
+    ).fetchone()
+    if ligne is None:
+        return None
+    return Formateur(
+        identifiant=ligne["identifiant"],
+        mot_de_passe_hash=ligne["mot_de_passe_hash"],
+        doit_changer_mdp=bool(ligne["doit_changer_mdp"]),
+        mdp_env_hash=ligne["mdp_env_hash"],
+    )
+
+
+def inserer(
+    connexion: sqlite3.Connection,
+    identifiant: str,
+    mot_de_passe_hash: str,
+    mdp_env_hash: str,
+    doit_changer_mdp: bool = True,
+) -> None:
+    connexion.execute(
+        "INSERT INTO formateur (id, identifiant, mot_de_passe_hash, doit_changer_mdp, mdp_env_hash) "
+        "VALUES (1, ?, ?, ?, ?)",
+        (identifiant, mot_de_passe_hash, int(doit_changer_mdp), mdp_env_hash),
+    )
+
+
+def mettre_a_jour_mot_de_passe(
+    connexion: sqlite3.Connection, mot_de_passe_hash: str, doit_changer_mdp: bool
+) -> None:
+    connexion.execute(
+        "UPDATE formateur SET mot_de_passe_hash = ?, doit_changer_mdp = ? WHERE id = 1",
+        (mot_de_passe_hash, int(doit_changer_mdp)),
+    )
+
+
+def mettre_a_jour_mdp_env_hash(connexion: sqlite3.Connection, mdp_env_hash: str) -> None:
+    connexion.execute("UPDATE formateur SET mdp_env_hash = ? WHERE id = 1", (mdp_env_hash,))
