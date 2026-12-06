@@ -23,6 +23,9 @@ test = [
     "pytest>=8.0",
     "httpx>=0.27",
 ]
+navigateur = [
+    "playwright>=1.63",
+]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
@@ -33,3 +36,6 @@ app = ["schema.sql", "templates/**/*.html", "static/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --import-mode=importlib"
+markers = [
+    "navigateur: tests en navigateur réel (Playwright, extra « navigateur »)",
+]

@@ -199,6 +199,18 @@ python3 -m pip install -e ".[test]"
 python3 -m pytest
 ```
 
+### Tests en navigateur (facultatif)
+
+Ces tests lancent le vrai serveur et pilotent Chromium (connexion, en-tête `Origin`, politique de référent). Ils sont ignorés si Playwright ou Chromium est absent.
+
+```
+python3 -m pip install -e ".[navigateur]"
+python3 -m playwright install chromium
+python3 -m pytest -m navigateur
+```
+
+Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dépôt.
+
 ---
 
 ## 8. Données personnelles (RGPD)
