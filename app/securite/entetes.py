@@ -21,7 +21,8 @@ ENTETES_FIXES = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
+    # pas no-referrer : Origin: null sur les POST de formulaire, refusé par le contrôle Origin ; voir conception 4.6
+    "Referrer-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Cross-Origin-Opener-Policy": "same-origin",
 }

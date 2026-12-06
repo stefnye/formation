@@ -47,11 +47,43 @@ def test_en_tetes_de_securite(c):
     assert "script-src 'self'" in CSP and "frame-ancestors 'none'" in CSP and "unsafe-inline" not in CSP
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY"
-    assert r.headers["referrer-policy"] == "no-referrer"
     assert r.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
     assert r.headers["cross-origin-opener-policy"] == "same-origin"
     assert "strict-transport-security" not in r.headers
     assert "cache-control" not in r.headers
+
+
+# Politiques pour lesquelles un POST de formulaire de même origine porte `Origin: null`
+# (spécification Fetch, « serializing a request origin »), refusé par la liste blanche.
+POLITIQUES_ORIGIN_NULL = {"no-referrer"}
+
+
+def _reponse_pour(c, cas):
+    if cas == "publique":
+        return c.get("/ailleurs")
+    if cas == "jeton_qr":
+        return c.get("/e/essai")
+    if cas == "403":
+        return c.post("/formateur/ecrire", content=b"x", headers={"origin": "http://pirate.example"})
+    return c.get("/n-existe-pas")
+
+
+@pytest.mark.parametrize("cas", ["publique", "jeton_qr", "403", "404"])
+def test_referrer_policy_same_origin_strict(c, cas):
+    r = _reponse_pour(c, cas)
+    if cas == "403":
+        assert r.status_code == 403
+    if cas == "404":
+        assert r.status_code == 404
+    # Égalité stricte : no-referrer casse les formulaires, strict-origin* envoie l'origine aux tiers (M18).
+    assert r.headers["referrer-policy"] == "same-origin"
+
+
+def test_referrer_policy_coherente_avec_controle_origin(c, configuration):
+    politique = c.get("/ailleurs").headers["referrer-policy"]
+    assert politique not in POLITIQUES_ORIGIN_NULL
+    r = c.post("/formateur/ecrire", content=b"x", headers={"origin": configuration.url_publique})
+    assert r.status_code == 200
 
 
 def test_en_tetes_sur_reponse_404(c):
