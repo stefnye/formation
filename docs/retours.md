@@ -58,3 +58,22 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - [ ] **Constat** : `create_app` reçoit désormais un paramètre optionnel `env` (défaut `os.environ`) pour le `lifespan` ; le `TestClient` utilisé sans `with` n'exécute pas le `lifespan`, donc les tests existants n'ont pas besoin de variables FORMATEUR_*.
 - **Conséquence** : en S3, un test qui a besoin d'un compte doit l'insérer via `modeles.formateur` ou utiliser `with TestClient(create_app(config, env=...))`.
 - **Suggestion** : fournir en S3 une fixture `client_connecte` qui crée le compte via le modèle.
+
+- [ ] **Constat** (opus-architecte, relecture S2, 2026-12-06) : deux processus qui démarrent en même temps sur la même base (essai réel, `multiprocessing`) : à la création, le second échoue sur `IntegrityError: UNIQUE constraint failed: formateur.id` (sans valeur, refus de démarrer : sans danger) ; à la réinitialisation, **les deux l'appliquent** (journal « réinitialisé » deux fois), car `formateur.lire` et la comparaison avec `mdp_env_hash` sont faits avant `BEGIN IMMEDIATE`.
+- **Conséquence** : avec `--workers 1` (imposé), aucun effet. Avec plusieurs processus, un mot de passe choisi par le formateur entre les deux commits serait écrasé (fenêtre de quelques centaines de ms).
+- **Suggestion** : règle générale pour tout « lire puis écrire » de sécurité : relire et revérifier l'état **dans** la transaction `BEGIN IMMEDIATE` (ou `UPDATE ... WHERE` sur l'ancienne valeur et contrôle de `rowcount`). Les calculs argon2 restent hors transaction. Candidat à une ligne de CLAUDE.md (section Conventions) si le cas se répète en S3/étape 4 (double signature : déjà couverte par la contrainte `UNIQUE`).
+
+- [ ] **Constat** (opus-architecte, relecture S2) : `valider_nouveau_mot_de_passe` accepte une chaîne contenant un caractère de substitution isolé (`\udcff`, produit par `os.environ` quand l'environnement contient des octets non UTF-8) ; `hacher` et `verifier` lèvent alors `UnicodeEncodeError`, dont le message cite le caractère fautif et sa position.
+- **Conséquence** : fuite partielle (un caractère) du mot de passe dans la trace de démarrage ; en S3, une telle valeur ferait une erreur 500 au lieu d'un refus (peu probable via un formulaire, starlette remplace les octets invalides).
+- **Suggestion** : la règle unique de validation refuse toute chaîne non encodable en UTF-8 (message sans valeur), et `verifier` renvoie `False` sur `UnicodeError`. Leçon générale : toute validation d'entrée texte vérifie aussi l'encodabilité, pas seulement la longueur.
+
+- [ ] **Constat** (opus-architecte, relecture S2) : la dataclass `modeles.formateur.Formateur` a un `repr` par défaut qui contient l'identifiant et les deux empreintes argon2id ; `Configuration` masque déjà `cle_secrete` avec `field(repr=False)`.
+- **Conséquence** : un `repr` journalisé par erreur (ou affiché dans une trace avec variables locales) exposerait une donnée personnelle et des empreintes.
+- **Suggestion** : `field(repr=False)` sur `identifiant`, `mot_de_passe_hash` et `mdp_env_hash`. Leçon à généraliser : tout objet portant un secret, une empreinte ou une donnée personnelle masque ces champs dans son `repr`.
+
+- [ ] **Constat** (opus-architecte, relecture S2) : plusieurs tests de S2 passeraient avec un code faux : `test_hash_factice_verifiable` passerait si `verifier_factice` renvoyait `False` sans calcul (la propriété de temps n'est pas testée) ; aucun test ne vérifie que `FORMATEUR_IDENTIFIANT` est ignorée lors d'une réinitialisation (les tests utilisent toujours le même identifiant) ; le sémaphore n'est pas testé ; capsys n'est pas contrôlé (demandé en §9 S2 n°9).
+- **Conséquence** : une régression sur ces points ne serait pas détectée.
+- **Suggestion** : pour chaque propriété de sécurité, se demander « quelle implémentation fausse ferait encore passer ce test ? » et choisir des données de test qui distinguent les variantes (identifiant d'environnement différent de celui en base, espion sur `_HASHER.verify`, compteur de concurrence).
+
+- [x] **Constat** (sonnet-developpeur, S2, entrée ci-dessus sur `TestClient` et `lifespan`) : interprétation validée par opus-architecte.
+- **Traité** (opus-architecte, 2026-12-06) : en S3, la fixture de client utilise `with TestClient(create_app(configuration, env=...))` quand le test porte sur le démarrage, et l'insertion par `modeles.formateur` sinon ; une fixture de client sans `with` ne doit jamais servir à tester un comportement de démarrage.
