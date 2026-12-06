@@ -2,7 +2,7 @@
 
 ## Contexte
 Application web pour un formateur indépendant qui forme plusieurs personnes.
-- Les candidats émargent par demi-journée, en signant manuellement sur leur propre appareil, après avoir scanné un QR code.
+- Les candidats émargent par demi-journée, en signant manuellement sur leur propre appareil, après avoir scanné un QR code ; à défaut (pas de téléphone, retard), en signature assistée : le candidat signe lui-même sur l'appareil du formateur authentifié.
 - Le formateur gère les sessions, les candidats et les émargements, et exporte les feuilles en PDF.
 - L'évaluation de la formation est prévue pour une version ultérieure (le formateur dispose déjà d'un fichier d'évaluation).
 - Application locale pour le moment, destinée à être accessible depuis Internet plus tard.
@@ -44,7 +44,7 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Logs sans données personnelles.
 
 ## Conformité RGPD / CNIL
-- Données collectées : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ.
+- Données collectées sur les candidats : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ. (Le nom du formateur et son organisme sont stockés pour l'en-tête des feuilles : données du responsable de traitement, pas des candidats.)
 - Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (tâche de purge interne à l'application, au démarrage puis chaque jour).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 
