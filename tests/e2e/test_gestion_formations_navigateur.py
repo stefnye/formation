@@ -544,10 +544,6 @@ def test_page_qr_image_url_fenetre_et_regeneration(formateur, site, suivi):
     assert nouvelle_url.rsplit("/", 1)[1] not in page.content()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Défaut T3-1 (docs/retours.md) : à 1280 x 720 le QR code dépasse du bas de l'écran (bas à 845 px)",
-)
 def test_page_qr_entierement_visible_a_1280_x_720(formateur, site):
     """Projection : le QR code doit tenir dans l'écran sans défilement (point laissé ouvert par H2)."""
     page = formateur
@@ -708,10 +704,6 @@ def test_parcours_mobile_cibles_tactiles_et_tableaux_defilants(page_mobile, site
     assert [r for r in suivi.reponses if r[2] == 403] == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Défaut T3-2 (docs/retours.md) : liens du tableau de bord hauts de 20 px (cible tactile < 44 px)",
-)
 def test_cibles_tactiles_du_tableau_de_bord_sur_telephone(page_mobile, site, hygiene_e2e):
     page = page_mobile
     hygiene_e2e.append(connecter_en_mode_normal(page, site))
