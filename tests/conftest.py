@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -71,6 +73,12 @@ IDENTIFIANT_TEST = "formateur-test"
 MDP_INITIAL_TEST = "mot-de-passe-initial-test"
 MDP_NOUVEAU_TEST = "nouveau-mot-de-passe-test"
 MDP_AUTRE_TEST = "autre-mot-de-passe-test"
+# Données d'étape 3 (formations, candidats) : distinctives pour être retrouvées dans les journaux.
+FORMATION_JOURNAL_TEST = "Formation-Journal-Test"
+NOM_CANDIDAT_TEST = "Testnom-Candidat"
+PRENOM_CANDIDAT_TEST = "Prenomtest"
+AUTRE_NOM_CANDIDAT_TEST = "Autrenom-Candidat"
+AUTRE_PRENOM_CANDIDAT_TEST = "Autreprenomtest"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -81,7 +89,15 @@ INTERDITS_DANS_LES_JOURNAUX = (
     "testclient",
     "127.0.0.1",
     "$argon2",
+    FORMATION_JOURNAL_TEST,
+    NOM_CANDIDAT_TEST,
+    PRENOM_CANDIDAT_TEST,
+    AUTRE_NOM_CANDIDAT_TEST,
+    AUTRE_PRENOM_CANDIDAT_TEST,
 )
+# Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
+MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
+JOURNAUX_SURVEILLES = ("emargement", "uvicorn")  # le journal « httpx » des tests (URL) n'existe pas en production
 
 
 @pytest.fixture
@@ -98,6 +114,9 @@ def hygiene_sortie(capsys, caplog):
     assert sortie.err == ""
     for interdit in INTERDITS_DANS_LES_JOURNAUX:
         assert interdit not in caplog.text
+    for enregistrement in caplog.records:
+        if enregistrement.name.split(".")[0] in JOURNAUX_SURVEILLES:
+            assert not MOTIF_JETON_43.search(enregistrement.getMessage()), "jeton probable dans un journal"
 
 
 @pytest.fixture
@@ -223,3 +242,50 @@ def client_dans_l_etat(connexion, configuration, outils):
     yield ouvrir
     for c in ouverts:
         c.__exit__(None, None, None)
+
+
+# --- Données de l'étape 3 (formations, demi-journées, candidats, émargements) -------------------
+def _png_de_test() -> bytes:
+    sortie = BytesIO()
+    Image.new("RGB", (100, 50), "white").save(sortie, format="PNG")
+    return sortie.getvalue()
+
+
+PNG_TEST = _png_de_test()  # PNG valide de 100 x 50 pixels
+
+
+@pytest.fixture
+def donnees(connexion):
+    """Une formation (2027-01-11 au 2027-01-12), deux demi-journées le 11, deux candidats.
+
+    `donnees.emarger(candidat_id, demi_journee_id, mode, signe_le)` insère directement en base un
+    émargement (seul moyen à l'étape 3, où aucune route de signature n'existe).
+    """
+    from datetime import date
+
+    from app.modeles import candidats, demi_journees, formations
+
+    formation = formations.creer(connexion, FORMATION_JOURNAL_TEST, date(2027, 1, 11), date(2027, 1, 12))
+    matin = demi_journees.creer(connexion, formation.id, date(2027, 1, 11), "matin", "09:00")
+    apres_midi = demi_journees.creer(connexion, formation.id, date(2027, 1, 11), "apres_midi", "14:00")
+    premier = candidats.creer(connexion, formation.id, NOM_CANDIDAT_TEST, PRENOM_CANDIDAT_TEST)
+    second = candidats.creer(connexion, formation.id, AUTRE_NOM_CANDIDAT_TEST, AUTRE_PRENOM_CANDIDAT_TEST)
+
+    def emarger(candidat_id: int, demi_journee_id: int, mode: str = "qr", signe_le: int = 1_800_000_000) -> None:
+        formation_id = connexion.execute(
+            "SELECT formation_id FROM demi_journees WHERE id = ?", (demi_journee_id,)
+        ).fetchone()[0]
+        connexion.execute(
+            "INSERT INTO emargements (formation_id, demi_journee_id, candidat_id, signature_png, signe_le, mode) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (formation_id, demi_journee_id, candidat_id, PNG_TEST, signe_le, mode),
+        )
+
+    return SimpleNamespace(
+        formation=formation,
+        matin=demi_journees.lire(connexion, matin.demi_journee_id),
+        apres_midi=demi_journees.lire(connexion, apres_midi.demi_journee_id),
+        premier=premier,
+        second=second,
+        emarger=emarger,
+    )

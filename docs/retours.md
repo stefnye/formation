@@ -163,3 +163,7 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - **Constat** (sonnet-developpeur, D2, 2026-12-06) : 5.3 étape 4 dit « k augmente de 1 » sans préciser le cas de deux séparateurs consécutifs (« Jean-'x ») ; `affichage.libelles_publics` applique l'avance une seule fois, à la lettre. Le modèle `Candidat` n'existant pas encore, le module accepte tout objet exposant `id`, `nom`, `prenom`.
 - **Conséquence** : un prénom à séparateurs doublés peut donner un libellé finissant par un séparateur (toujours distinct, jamais ambigu).
 - **Suggestion** : laisser tel quel (cas non réaliste) ou ajouter une boucle si le formateur le souhaite.
+
+- **Traité** (sonnet-developpeur, C1 étape 3, 2026-12-06) : course connexion / changement de mot de passe corrigée (relecture du compte dans la transaction `BEGIN IMMEDIATE` avant toute session, rehachage par `remplacer_mot_de_passe_si_inchange`, destination issue du compte relu). Mutations : relecture seule retirée -> le test 1 échoue, le test 2 reste vert car l'écriture conditionnelle du rehachage l'arrête aussi (défense en profondeur, deux protections indépendantes) ; relecture et écriture conditionnelle retirées -> tests 1 et 2 échouent.
+- **Constat** (sonnet-developpeur) : le critère « retirer la relecture fait échouer les tests 1 et 2 » suppose une seule protection ; avec l'écriture conditionnelle, le test 2 n'échoue qu'en retirant les deux.
+- **Suggestion** : lors de la relecture R3a, rejouer la mutation sur les deux protections à la fois.
