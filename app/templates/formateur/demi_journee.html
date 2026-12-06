@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block titre %}Demi-journée du {{ demi_journee.date | date_courte }}{% endblock %}
+{% block contenu %}
+<h1>{{ formation.nom }}</h1>
+<h2>{{ demi_journee.date | date_avec_jour }} — {{ demi_journee.creneau | creneau }}, début à {{ demi_journee.heure_debut }}</h2>
+<p class="actions">
+  <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}/qr">QR code</a>
+  <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}/modifier">Modifier la demi-journée</a>
+  <a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}">Retour à la formation</a>
+</p>
+
+<h3>Présences</h3>
+<p>{{ nombre_presents }} présent(s) sur {{ lignes | length }} candidat(s).</p>
+{% if lignes %}
+<div class="tableau" tabindex="0" aria-label="Présences de la demi-journée">
+  <table>
+    <thead>
+      <tr><th scope="col">Candidat</th><th scope="col">Signature</th><th scope="col">Mode</th></tr>
+    </thead>
+    <tbody>
+      {% for ligne in lignes %}
+      <tr>
+        <td>{{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}{% if ligne.numero %} ({{ ligne.numero }}){% endif %}</td>
+        {% if ligne.presence %}
+        <td>{{ ligne.presence.signe_le | date_heure }}</td>
+        <td>{{ ligne.mode }}</td>
+        {% else %}
+        <td class="case-vide" colspan="2" aria-label="absent"></td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="message-info">Aucun candidat dans cette formation.</p>
+{% endif %}
+{% endblock %}

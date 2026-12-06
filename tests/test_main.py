@@ -37,6 +37,14 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur/candidats/{candidat_id}/modifier"): ("F", None),
     ("POST", "/formateur/candidats/{candidat_id}/modifier"): ("F", "synchroniseur"),
     ("POST", "/formateur/candidats/{candidat_id}/supprimer"): ("F", "synchroniseur"),
+    # Étape 3 : demi-journées et QR (14 à 20).
+    ("GET", "/formateur/demi-journees/{demi_journee_id}"): ("F", None),
+    ("GET", "/formateur/demi-journees/{demi_journee_id}/modifier"): ("F", None),
+    ("POST", "/formateur/demi-journees/{demi_journee_id}/modifier"): ("F", "synchroniseur"),
+    ("POST", "/formateur/demi-journees/{demi_journee_id}/supprimer"): ("F", "synchroniseur"),
+    ("GET", "/formateur/demi-journees/{demi_journee_id}/qr"): ("F", None),
+    ("GET", "/formateur/demi-journees/{demi_journee_id}/qr.svg"): ("F", None),
+    ("POST", "/formateur/demi-journees/{demi_journee_id}/qr/regenerer"): ("F", "synchroniseur"),
 }
 # Données de formulaire VALIDES de chaque POST de l'étape 3 (formation de la fixture `donnees` : 11 au 12/01/2027).
 # Toute route POST F ajoutée plus tard doit y figurer : les parcours génériques ci-dessous l'exigent.
@@ -49,6 +57,9 @@ DONNEES_POST = {
     "/formateur/formations/{formation_id}/candidats": {"nom": "Durand", "prenom": "Luc"},
     "/formateur/candidats/{candidat_id}/modifier": {"nom": "Martin", "prenom": "Anne"},
     "/formateur/candidats/{candidat_id}/supprimer": {"confirmation": "oui"},
+    "/formateur/demi-journees/{demi_journee_id}/modifier": {"date": "2027-01-12", "creneau": "matin", "heure": "09:30"},
+    "/formateur/demi-journees/{demi_journee_id}/supprimer": {"confirmation": "oui"},
+    "/formateur/demi-journees/{demi_journee_id}/qr/regenerer": {},
 }
 INEXISTANT = 999999
 IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1}
@@ -141,7 +152,7 @@ def test_demarrage_refuse_sans_variables(configuration):
 def routes_f(application, outils):
     """Routes F (formateur en mode normal) de l'application ; la liste n'est jamais vide."""
     routes = [r for r in outils.routes(application) if formateur_requis in outils.appels(r.dependant)]
-    assert len(routes) >= 10
+    assert len(routes) >= 17
     return routes
 
 
@@ -201,7 +212,7 @@ def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, do
         assert client.get(outils.chemin_concret(route, ids_existants(donnees))).status_code == 200, route.path
         attendu = 404 if "{" in route.path else 200
         assert client.get(outils.chemin_concret(route, IDS_INEXISTANTS)).status_code == attendu, route.path
-    assert avec_get >= 5
+    assert avec_get >= 11
 
 
 def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_etat, connexion, donnees):
@@ -226,7 +237,7 @@ def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_eta
             assert reponse.status_code == 403, (chemin, envoye.get("csrf"), entetes)
             assert instantane(connexion) == avant, chemin
         nombre += 1
-    assert nombre >= 6
+    assert nombre >= 10
 
 
 def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_l_etat, connexion, donnees):
@@ -252,4 +263,4 @@ def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_
                     reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
                 assert reponse.status_code == attendu, (methode, chemin)
                 assert instantane(connexion) == avant, (methode, chemin)
-    assert avec_parametre >= 7
+    assert avec_parametre >= 14

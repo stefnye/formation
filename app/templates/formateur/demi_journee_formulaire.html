@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block titre %}Modifier la demi-journée{% endblock %}
+{% block contenu %}
+<h1>Modifier la demi-journée</h1>
+<p>{{ formation.nom }} — {{ demi_journee.date | date_avec_jour }}, {{ demi_journee.creneau | creneau }}</p>
+{% if verrouillee %}<p class="verrouille">Modification impossible : émargements enregistrés. La suppression l'est aussi.</p>{% endif %}
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+<form method="post" action="/formateur/demi-journees/{{ demi_journee.id }}/modifier">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="dj_date">Date</label>
+  <input type="date" id="dj_date" name="date" value="{{ valeurs.date or '' }}" min="{{ formation.date_debut }}" max="{{ formation.date_fin }}" required>
+  <label for="dj_creneau">Créneau</label>
+  <select id="dj_creneau" name="creneau" required>
+    <option value="matin"{% if valeurs.creneau == 'matin' %} selected{% endif %}>Matin</option>
+    <option value="apres_midi"{% if valeurs.creneau == 'apres_midi' %} selected{% endif %}>Après-midi</option>
+  </select>
+  <label for="dj_heure">Heure de début</label>
+  <input type="time" id="dj_heure" name="heure" value="{{ valeurs.heure or '' }}" required>
+  <div class="actions">
+    <button type="submit">Enregistrer</button>
+    <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}">Annuler</a>
+  </div>
+</form>
+<h2>Supprimer cette demi-journée</h2>
+<p>La suppression est impossible si des émargements sont enregistrés. Le QR code de la demi-journée est supprimé avec elle.</p>
+<form method="post" action="/formateur/demi-journees/{{ demi_journee.id }}/supprimer">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="confirmation"><input type="checkbox" id="confirmation" name="confirmation" value="oui"> Je confirme la suppression de cette demi-journée</label>
+  <button type="submit" class="bouton-danger">Supprimer</button>
+</form>
+{% endblock %}
