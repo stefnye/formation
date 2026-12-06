@@ -28,6 +28,7 @@ import uvicorn  # noqa: E402
 
 from app.config import charger_configuration  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.conftest import JOURNAUX_EXCLUS, MOTIF_JETON_43, enregistrements_du_test  # noqa: E402
 
 # Environnement de développement : navigateurs préinstallés ici, sans jamais lancer `playwright install`.
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and Path("/opt/pw-browsers").is_dir():
@@ -59,15 +60,27 @@ def _port_libre() -> socket.socket:
 
 @pytest.fixture
 def hygiene_e2e(capsys, caplog):
-    """Aucune sortie console ; journaux sans les secrets factices du site (ajoutés par `site`)."""
+    """Aucune sortie console ; journaux sans les secrets factices du site (ajoutés par `site`) ni jeton.
+
+    Mêmes règles que `hygiene_sortie` (tests/conftest.py) : enregistrements des trois phases, tous les
+    journaux sauf httpx/httpcore, sur le message et la trace, motif de 43 caractères. Les journaux du
+    serveur uvicorn (fil dédié) remontent au logger racine, donc au gestionnaire de `caplog`.
+    Testée par `tests/e2e/test_hygiene_e2e.py`.
+    """
     caplog.set_level(logging.DEBUG)
     interdits: list[str] = []
     yield interdits
     sortie = capsys.readouterr()
     assert sortie.out == ""
     assert sortie.err == ""
+    enregistrements = enregistrements_du_test(caplog)
+    texte = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in enregistrements)
     for interdit in interdits:
-        assert interdit not in caplog.text
+        assert interdit not in texte
+    for enregistrement in enregistrements:
+        if enregistrement.name.split(".")[0] not in JOURNAUX_EXCLUS:
+            corps = f"{enregistrement.getMessage()} {enregistrement.exc_text or ''}"
+            assert not MOTIF_JETON_43.search(corps), "jeton probable dans un journal"
 
 
 @pytest.fixture
