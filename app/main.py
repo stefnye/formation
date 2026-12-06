@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -12,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import db
 from app.config import Configuration, charger_configuration
+from app.securite import compte_initial
 from app.securite.entetes import EntetesSecuriteMiddleware
 
 DOSSIER_APP = Path(__file__).parent
@@ -31,14 +35,26 @@ MESSAGES_ERREUR = {
 MESSAGE_ERREUR_PAR_DEFAUT = "Une erreur est survenue."
 
 
-def create_app(configuration: Configuration | None = None) -> FastAPI:
+def create_app(
+    configuration: Configuration | None = None, env: Mapping[str, str] | None = None
+) -> FastAPI:
     """Crée l'application ; sans argument, lit l'environnement et le fichier TOML."""
     if configuration is None:
         configuration = charger_configuration()
 
     db.preparer_base(configuration.chemin_base)
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Création du compte / réinitialisation avant d'accepter la moindre requête.
+        connexion = db.connecter(configuration.chemin_base)
+        try:
+            compte_initial.appliquer_au_demarrage(connexion, os.environ if env is None else env)
+        finally:
+            connexion.close()
+        yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.configuration = configuration
     app.state.templates = Jinja2Templates(directory=str(DOSSIER_APP / "templates"))  # autoescape actif
 

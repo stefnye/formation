@@ -38,3 +38,23 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - [ ] **Constat** : le pare-feu d'en-têtes (`app/securite/entetes.py`) est un middleware ASGI exécuté avant le routage : ses réponses 403 (Origin) et 413 sont une page HTML statique minimale, pas le gabarit `erreur.html`.
 - **Conséquence** : les pages d'erreur 403/413 produites par le middleware n'ont pas le même habillage que les autres erreurs (pas de feuille de style) ; aucun risque de sécurité, aucune donnée de la requête n'y figure.
 - **Suggestion** : acceptable en v1. Si le formateur le souhaite, le middleware pourrait recevoir une fonction de rendu de `erreur.html` en argument.
+
+- [ ] **Constat** (haiku-assistant, H1) : `.env.exemple` demande de copier le modèle vers `.env`, mais rien ne lit ce fichier : `pyproject.toml` ne dépend pas de `python-dotenv` et `app/config.py` lit uniquement `os.environ`.
+- **Conséquence** : sans chargement manuel, l'application ne voit aucun secret et refuse de démarrer ; le formateur peut croire que `.env` suffit.
+- **Suggestion** : soit documenter le chargement manuel (fait dans `README.md` : `set -a; source .env; set +a`), soit ajouter `python-dotenv` (dépendance à justifier), puis corriger le commentaire de `.env.exemple`.
+
+- [ ] **Constat** (haiku-assistant, H1) : la commande de lancement de la section 9 de `docs/conception.md` (`--no-access-log --workers 1`) n'indique pas d'hôte. Uvicorn écoute alors sur `127.0.0.1` par défaut, et les candidats ne peuvent pas atteindre `url_publique` (adresse du réseau local).
+- **Conséquence** : en phase de test, le QR code mène à une page injoignable depuis les téléphones des candidats.
+- **Suggestion** : ajouter `--host 0.0.0.0` à la commande de référence (choix de sécurité à valider par opus-architecte : l'application devient joignable par tout appareil du réseau Wi-Fi privé). Le `README.md` l'indique avec `--port 8000`.
+
+- [ ] **Constat** (haiku-assistant, H1) : la section 4.3 et la critère H1 parlent d'un accès formateur par `http://localhost`, alors que `emargement.exemple.toml` ne propose que `origines_supplementaires = ["http://localhost:8000"]` (port explicite). Le contrôle `Origin` compare la valeur exacte.
+- **Conséquence** : sur le port 8000 utilisé par uvicorn, `http://localhost` (sans port) serait refusé en POST (403) si l'origine n'est pas listée telle quelle.
+- **Suggestion** : écrire partout `http://localhost:8000` (ce que fait le `README.md`), ou préciser dans `docs/conception.md` que l'exemple du port vaut pour tous les accès.
+
+- [ ] **Constat** (haiku-assistant, H1) : l'installation `python3 -m pip install -e .` n'installe pas `pytest` ni `httpx`, qui sont dans l'extra `[test]` de `pyproject.toml`.
+- **Conséquence** : `python3 -m pytest` échoue après l'installation indiquée en section 2.
+- **Suggestion** : garder l'installation de base et indiquer `python3 -m pip install -e ".[test]"` avant les tests (fait dans `README.md`, section 7). Vérifier aussi la liste d'extras dans la section 8 de `docs/conception.md`.
+
+- [ ] **Constat** : `create_app` reçoit désormais un paramètre optionnel `env` (défaut `os.environ`) pour le `lifespan` ; le `TestClient` utilisé sans `with` n'exécute pas le `lifespan`, donc les tests existants n'ont pas besoin de variables FORMATEUR_*.
+- **Conséquence** : en S3, un test qui a besoin d'un compte doit l'insérer via `modeles.formateur` ou utiliser `with TestClient(create_app(config, env=...))`.
+- **Suggestion** : fournir en S3 une fixture `client_connecte` qui crée le compte via le modèle.
