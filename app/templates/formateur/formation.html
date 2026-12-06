@@ -11,7 +11,7 @@
 <div class="tableau" tabindex="0" aria-label="Liste des demi-journées">
   <table>
     <thead>
-      <tr><th scope="col">Date</th><th scope="col">Créneau</th><th scope="col">Heure de début</th><th scope="col">État</th><th scope="col">Liens</th></tr>
+      <tr><th scope="col">Date</th><th scope="col">Créneau</th><th scope="col">Heure de début</th><th scope="col">État</th><th scope="col">Actions</th></tr>
     </thead>
     <tbody>
       {% for s in seances %}
@@ -36,6 +36,7 @@
 {% endif %}
 
 <h3>Ajouter une demi-journée</h3>
+<p>La date doit être comprise entre le début et la fin de la formation. Une demi-journée déjà prévue à la même date et au même créneau est refusée.</p>
 <form class="formulaire-en-ligne" method="post" action="/formateur/formations/{{ formation.id }}/demi-journees">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="dj_date">Date</label>
@@ -75,6 +76,7 @@
 {% endif %}
 
 <h3>Ajouter un candidat</h3>
+<p>Le libellé affiché aux candidats ne montre que le nom et le début du prénom. Si deux candidats portent le même nom et le même prénom, un numéro les distingue.</p>
 <form class="formulaire-en-ligne" method="post" action="/formateur/formations/{{ formation.id }}/candidats">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="c_nom">Nom</label>

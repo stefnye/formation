@@ -11,6 +11,7 @@
 
 <h3>Présences</h3>
 <p>{{ nombre_presents }} présent(s) sur {{ lignes | length }} candidat(s).</p>
+<p>Une case vide indique une absence : elle n'est jamais barrée ni signée à la place du candidat.</p>
 {% if lignes %}
 <div class="tableau" tabindex="0" aria-label="Présences de la demi-journée">
   <table>

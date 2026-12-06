@@ -4,11 +4,13 @@
 <h1>{{ formation.nom }}</h1>
 <h2>{{ demi_journee.date | date_avec_jour }} — {{ demi_journee.creneau | creneau }}</h2>
 <p class="fenetre-qr">Ouverture : {{ ouverture_date | date_avec_jour }} à {{ ouverture_heure }} — Fermeture : {{ fermeture_heure }} (tolérance : {{ tolerance }} min)</p>
+<p>Affichez cette page à l'écran : les candidats scannent le QR code avec leur téléphone. Il n'est accepté qu'entre l'ouverture et la fermeture.</p>
 <div class="qr"><img src="/formateur/demi-journees/{{ demi_journee.id }}/qr.svg" alt="QR code d'émargement de la demi-journée"></div>
+<p>Si le scan ne fonctionne pas, le candidat peut saisir cette adresse dans le navigateur de son téléphone :</p>
 <p class="qr-url">{{ url }}</p>
 <form method="post" action="/formateur/demi-journees/{{ demi_journee.id }}/qr/regenerer">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p>L'ancien QR code ne fonctionnera plus.</p>
+  <p>Régénérez le QR code si l'adresse ou l'image a été diffusée en dehors de la séance. L'ancien QR code ne fonctionnera plus.</p>
   <button type="submit" class="bouton-danger">Régénérer le QR code</button>
 </form>
 <p class="actions"><a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}">Retour à la demi-journée</a></p>

@@ -196,3 +196,13 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - [ ] **Constat** (session principale, D4) : un commit intermédiaire, fait pendant qu'un agent rejouait ses mutations dans l'arbre de travail du dépôt, a capturé un état volontairement faussé (`regenerer_qr` sans appel à `jetons_qr.regenerer`, commit bae94ac).
 - **Conséquence** : la branche poussée a contenu, entre deux commits, un code qui ne régénérait plus le jeton QR. Corrigé par le commit suivant (646 tests verts).
 - **Suggestion** : les mutations se rejouent uniquement sur une copie hors dépôt (scratchpad), jamais dans l'arbre de travail ; la session principale ne commite un état intermédiaire qu'après avoir relancé la suite.
+
+- **Constat** (haiku-assistant, H3, 2026-12-06) : `tests/routes/test_demi_journees.py` (`test_detail_mode_assiste_un_autre_jour`) affirme que « Assisté » n'apparaît pas sur une autre demi-journée. Un texte d'aide fixe contenant ce libellé sur la page de détail l'a fait échouer ; l'aide a donc été réduite aux absences.
+- **Conséquence** : tout texte fixe des gabarits de demi-journée doit éviter les libellés de mode (« QR », « Assisté ») ; l'explication des modes reste à mettre dans le README si besoin.
+- **Suggestion** : laisser ce test tel quel (il protège une vraie propriété : aucune fuite d'émargement entre demi-journées) et ne pas répéter les libellés de mode dans les gabarits.
+
+- **Constat** (haiku-assistant, H3) : le README référençait les sections par numéro (« section 6 », « section 7 », etc.). L'insertion de la section « 6. Utilisation » a imposé de renuméroter les sections 6 à 9 et de corriger la seule référence croisée (« voir section 7 » dans la section 4).
+- **Suggestion** : éviter les renvois numériques entre sections du README, ou les vérifier à chaque ajout de section.
+
+- **Constat** (haiku-assistant, H3) : CLAUDE.md laisse les espaces insécables avant `:` `?` `!` facultatives « mais cohérentes ». Les gabarits et le README utilisent des espaces ordinaires partout (« Ouverture : », « Verrouillée : »), et les tests fixent ces chaînes.
+- **Décision** : espaces ordinaires conservés pour rester cohérent avec l'existant ; à trancher par le formateur ou par opus-architecte si une règle typographique stricte est voulue.

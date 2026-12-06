@@ -119,7 +119,7 @@ Le fichier `.env` contient des secrets : il est ignoré par git, ne doit jamais 
 
 Le compte formateur est créé au premier démarrage, à partir de `FORMATEUR_IDENTIFIANT` et `FORMATEUR_MOT_DE_PASSE_INITIAL`. Si une variable manque ou n'est pas valide, l'application refuse de démarrer et indique le nom de la variable en cause, jamais sa valeur.
 
-Lancer l'application (voir section 6 pour le détail des options) :
+Lancer l'application (voir section 7 pour le détail des options) :
 
 ```
 uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000 --no-access-log --workers 1
@@ -157,7 +157,54 @@ Points importants :
 
 ---
 
-## 6. Lancer l'application
+## 6. Utilisation : formations, demi-journées, candidats et QR code
+
+Toutes les pages sont accessibles après connexion, à l'adresse `http://localhost:8000`. Le tableau de bord liste les formations.
+
+### 6.1 Créer une formation
+
+1. Cliquer sur « Nouvelle formation ».
+2. Renseigner le nom, la date de début et la date de fin, puis cliquer sur « Enregistrer ».
+
+Une formation dont la date de fin est trop ancienne est refusée : elle serait supprimée tout de suite par la purge (conservation de 5 ans après la fin de la formation, section 9).
+
+### 6.2 Ajouter les demi-journées
+
+Sur la page de la formation, section « Ajouter une demi-journée » :
+
+1. choisir la date, comprise entre le début et la fin de la formation ;
+2. choisir le créneau : « Matin » ou « Après-midi » ;
+3. saisir l'heure de début, puis cliquer sur « Ajouter ».
+
+Une demi-journée déjà prévue à la même date et au même créneau est refusée.
+
+### 6.3 Ajouter les candidats
+
+Sur la page de la formation, section « Ajouter un candidat » : saisir le nom et le prénom, puis cliquer sur « Ajouter ». Le libellé affiché aux candidats ne montre que le nom et le début du prénom. Si deux candidats ont le même nom et le même prénom, un numéro les distingue.
+
+Pour corriger un candidat, cliquer sur « Modifier » dans sa ligne. La suppression d'un candidat n'est possible que si aucun émargement n'est enregistré pour lui, et après avoir coché la case de confirmation.
+
+### 6.4 Afficher le QR code d'une demi-journée
+
+1. Sur la page de la formation, cliquer sur « QR code » dans la ligne de la demi-journée (ou sur « Détail », puis « QR code »).
+2. Afficher la page à l'écran : les candidats scannent le QR code avec leur téléphone.
+3. Si le scan ne fonctionne pas, le candidat peut saisir l'adresse affichée sous le QR code dans le navigateur de son téléphone.
+
+Le QR code n'est accepté que pendant 60 minutes à partir de l'heure de début de la demi-journée, plus la tolérance fixée dans `emargement.toml` (`tolerance_qr_minutes`, de 0 à 30 minutes). La page QR indique la fenêtre d'ouverture exacte.
+
+> L'émargement par QR code sera disponible à l'étape suivante. La page QR et son image sont déjà en place.
+
+### 6.5 Régénérer un QR code
+
+Si l'adresse ou l'image d'un QR code a été diffusée en dehors de la séance, cliquer sur « Régénérer le QR code » sur la page QR. L'ancien QR code ne fonctionne plus dès la régénération ; la nouvelle adresse et la nouvelle image s'affichent sur la même page. Les émargements déjà enregistrés ne sont pas touchés.
+
+### 6.6 Modifier ou supprimer une demi-journée
+
+Une demi-journée peut être modifiée ou supprimée tant qu'aucun émargement n'y est enregistré. Dès qu'un émargement existe, la page affiche « Modification impossible » : la modification et la suppression sont alors refusées.
+
+---
+
+## 7. Lancer l'application
 
 Depuis le dossier du projet, environnement virtuel activé et variables chargées (section 3.2) :
 
@@ -190,7 +237,7 @@ Vérifier que l'horloge du Mac est synchronisée : Réglages Système, Général
 
 ---
 
-## 7. Tests
+## 8. Tests
 
 Installer les dépendances de test, puis lancer la suite :
 
@@ -213,7 +260,7 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
 ---
 
-## 8. Données personnelles (RGPD)
+## 9. Données personnelles (RGPD)
 
 - Données collectées : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR code ou assisté). Aucun autre champ.
 - Durée de conservation : 5 ans après la fin de la formation. Les données sont ensuite supprimées automatiquement : l'application lance la purge au démarrage, puis chaque jour.
@@ -222,7 +269,7 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
 ---
 
-## 9. Avant toute mise en ligne
+## 10. Avant toute mise en ligne
 
 - Servir l'application uniquement en HTTPS, avec `url_publique` en `https://`.
 - Activer `hsts = true` dans `emargement.toml` seulement une fois HTTPS en place.

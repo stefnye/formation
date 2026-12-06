@@ -3,6 +3,7 @@
 {% block contenu %}
 <h1>{% if formation %}Modifier la formation{% else %}Nouvelle formation{% endif %}</h1>
 {% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+<p>Les demi-journées de la formation seront comprises entre la date de début et la date de fin.</p>
 <form method="post" action="/formateur/formations{% if formation %}/{{ formation.id }}/modifier{% endif %}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="nom">Nom de la formation</label>
