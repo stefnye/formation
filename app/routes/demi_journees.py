@@ -258,7 +258,7 @@ def regenerer_qr(
     base: sqlite3.Connection = Depends(db.obtenir_connexion),
 ):
     demi_journee_ou_404(base, demi_journee_id)
-    if jeton_ou_404(base, demi_journee_id) is None:
+    if jetons_qr.regenerer(base, demi_journee_id) is None:
         raise HTTPException(status_code=404)
     journal.info("QR régénéré")  # ni jeton, ni identifiant
     return RedirectResponse(f"/formateur/demi-journees/{demi_journee_id}/qr", status_code=303)
