@@ -68,5 +68,11 @@ Règle de travail : Opus valide la conception avant que Sonnet ne code la partie
 - Un fichier de tests par module, aucune dépendance non justifiée.
 - Pas de fonctionnalité hors périmètre v1 sans accord explicite du formateur.
 - Avant de terminer une tâche : lancer les tests, vérifier la liste des routes protégées, mettre à jour le README si l'installation change.
+- Tout « vérifier puis écrire » de sécurité (compteur de tentatives, état du compte, session) est atomique : contrôle et écriture dans la même transaction `BEGIN IMMEDIATE`, ou réservation enregistrée avant le calcul coûteux (argon2) ; jamais un contrôle suivi d'une écriture séparée. → Deux cas réels : réinitialisation appliquée deux fois (S2), limitation contournée par 40 requêtes simultanées (S3).
+- Tout objet portant un secret, une empreinte ou une donnée personnelle masque ces champs dans son `repr` (`field(repr=False)`). → Une trace ou un journal ne doit jamais les exposer.
+- Chaque test de sécurité doit échouer si la protection qu'il vise est retirée : se demander « quelle implémentation fausse ferait encore passer ce test ? » et choisir des données qui distinguent les variantes. → Plusieurs tests S2 passaient avec un code faux ; la relecture Opus le contrôle par mutation.
+- Tout fichier de tests de sécurité ou de routes active la fixture `hygiene_sortie` (aucune sortie console, journaux sans identifiant, mot de passe, jeton ni IP) ; la liste `INTERDITS_DANS_LES_JOURNAUX` est complétée avec chaque nouvelle donnée de test. → Un `print` de débogage dans un chemin d'erreur doit être détecté.
+- Tout test qui parcourt les routes passe par l'aide `outils.routes` de `tests/conftest.py` et affirme d'abord que la liste n'est pas vide. → FastAPI inclut les routeurs paresseusement : un parcours de `app.routes` seul passe à vide.
+- Un fichier modèle (`.env.exemple`, `emargement.exemple.toml`) est accepté tel quel par le code qui le lit, et un test le vérifie. → Échec réel au premier lancement avec `FORMATEUR_REINITIALISER=` vide.
 
 Organisation des agents, escalade et journal : voir docs/organisation.md.
