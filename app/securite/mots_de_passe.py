@@ -9,7 +9,7 @@ from __future__ import annotations
 import secrets
 import threading
 
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
 LONGUEUR_MIN = 12
@@ -17,7 +17,9 @@ LONGUEUR_MAX = 256
 
 # Profil RFC 9106 « faible mémoire », paramètres explicites (une montée de version
 # de la bibliothèque ne doit pas les changer silencieusement).
-_HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4, hash_len=32, salt_len=16)
+_HASHER = PasswordHasher(
+    time_cost=3, memory_cost=65536, parallelism=4, hash_len=32, salt_len=16, type=Type.ID
+)
 
 # 64 Mio par vérification : au plus 2 en parallèle.
 _SEMAPHORE = threading.BoundedSemaphore(2)
@@ -41,7 +43,7 @@ def verifier(empreinte: str, mot_de_passe: str) -> bool:
     try:
         with _SEMAPHORE:
             return _HASHER.verify(empreinte, mot_de_passe)
-    except (VerificationError, InvalidHashError):
+    except (VerificationError, InvalidHashError, UnicodeError):
         return False
 
 
@@ -61,5 +63,9 @@ def valider_nouveau_mot_de_passe(mot_de_passe: str, identifiant: str) -> None:
         raise ErreurMotDePasse(
             f"Le mot de passe doit comporter entre {LONGUEUR_MIN} et {LONGUEUR_MAX} caractères."
         )
+    try:
+        mot_de_passe.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ErreurMotDePasse("Le mot de passe contient des caractères non pris en charge.") from None
     if mot_de_passe == identifiant:
         raise ErreurMotDePasse("Le mot de passe doit être différent de l'identifiant.")

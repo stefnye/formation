@@ -25,6 +25,10 @@ VAR_REINITIALISER = "FORMATEUR_REINITIALISER"
 IDENTIFIANT_MIN = 3
 IDENTIFIANT_MAX = 64
 PREFIXE_CLE_COMPTE = "compte:"
+MESSAGE_DEJA_APPLIQUEE = (
+    "Réinitialisation déjà appliquée : retirez %s et %s de la configuration. "
+    "Pour une nouvelle réinitialisation, utilisez un nouveau mot de passe jamais employé."
+)
 
 
 def _reinitialisation_demandee(env: Mapping[str, str]) -> bool:
@@ -47,6 +51,10 @@ def _lire_identifiant(env: Mapping[str, str]) -> str:
         raise ErreurConfiguration(
             f"{VAR_IDENTIFIANT} doit comporter entre {IDENTIFIANT_MIN} et {IDENTIFIANT_MAX} caractères."
         )
+    try:
+        identifiant.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ErreurConfiguration(f"{VAR_IDENTIFIANT} contient des caractères non pris en charge.") from None
     return identifiant
 
 
@@ -67,30 +75,43 @@ def _creer_compte(connexion: sqlite3.Connection, env: Mapping[str, str]) -> None
     empreinte = mots_de_passe.hacher(mot_de_passe)
     empreinte_env = mots_de_passe.hacher(mot_de_passe)  # autre sel
     with db.transaction(connexion):
-        formateur.inserer(connexion, identifiant, empreinte, empreinte_env, doit_changer_mdp=True)
-    journal.info("Compte formateur créé")
+        if formateur.lire(connexion) is not None:
+            cree = False
+        else:
+            formateur.inserer(connexion, identifiant, empreinte, empreinte_env, doit_changer_mdp=True)
+            cree = True
+    if cree:
+        journal.info("Compte formateur créé")
+    else:
+        journal.warning("Compte déjà créé par un autre processus")
 
 
 def _reinitialiser(connexion: sqlite3.Connection, env: Mapping[str, str], compte: formateur.Formateur) -> None:
     mot_de_passe = _lire_mot_de_passe(env, compte.identifiant)
     if mots_de_passe.verifier(compte.mdp_env_hash, mot_de_passe):
         journal.warning(
-            "Réinitialisation déjà appliquée : retirez %s et %s de la configuration.",
-            VAR_REINITIALISER,
-            VAR_MOT_DE_PASSE,
+            MESSAGE_DEJA_APPLIQUEE, VAR_REINITIALISER, VAR_MOT_DE_PASSE
         )
         return
     empreinte = mots_de_passe.hacher(mot_de_passe)
     empreinte_env = mots_de_passe.hacher(mot_de_passe)  # autre sel
     with db.transaction(connexion):
-        formateur.mettre_a_jour_mot_de_passe(connexion, empreinte, True)
-        formateur.mettre_a_jour_mdp_env_hash(connexion, empreinte_env)
-        connexion.execute("DELETE FROM sessions")  # toutes, kiosque comprises
-        connexion.execute(
-            "DELETE FROM tentatives_connexion WHERE substr(cle, 1, ?) = ?",
-            (len(PREFIXE_CLE_COMPTE), PREFIXE_CLE_COMPTE),
-        )  # le blocage par IP (`ip:`) est conservé
-    journal.warning("Mot de passe formateur réinitialisé depuis l'environnement")
+        courant = formateur.lire(connexion)
+        if courant is None or courant.mdp_env_hash != compte.mdp_env_hash:
+            appliquee = False  # un autre processus est passé entre-temps : rien n'est écrit
+        else:
+            appliquee = True
+            formateur.mettre_a_jour_mot_de_passe(connexion, empreinte, True)
+            formateur.mettre_a_jour_mdp_env_hash(connexion, empreinte_env)
+            connexion.execute("DELETE FROM sessions")  # toutes, kiosque comprises
+            connexion.execute(
+                "DELETE FROM tentatives_connexion WHERE substr(cle, 1, ?) = ?",
+                (len(PREFIXE_CLE_COMPTE), PREFIXE_CLE_COMPTE),
+            )  # le blocage par IP (`ip:`) est conservé
+    if appliquee:
+        journal.warning("Mot de passe formateur réinitialisé depuis l'environnement")
+    else:
+        journal.warning(MESSAGE_DEJA_APPLIQUEE, VAR_REINITIALISER, VAR_MOT_DE_PASSE)
 
 
 def appliquer_au_demarrage(connexion: sqlite3.Connection, env: Mapping[str, str]) -> None:

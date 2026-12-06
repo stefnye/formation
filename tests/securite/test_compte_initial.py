@@ -30,10 +30,14 @@ def demarrer(connexion, e):
     ci.appliquer_au_demarrage(connexion, e)
 
 
-def sans_secret(caplog, *extra):
-    texte = caplog.text
-    for s in (*SECRETS, *extra, "$argon2id"):
-        assert s not in texte
+def sans_secret(caplog, *extra, capsys=None):
+    textes = [caplog.text]
+    if capsys is not None:
+        sortie = capsys.readouterr()
+        textes += [sortie.out, sortie.err]
+    for texte in textes:
+        for s in (*SECRETS, *extra, "$argon2id"):
+            assert s not in texte
 
 
 def ajouter_donnees(connexion):
@@ -56,7 +60,7 @@ def _niveau(caplog):
 
 
 # --- n°2 : démarrage ---
-def test_creation_du_compte(connexion, caplog):
+def test_creation_du_compte(connexion, caplog, capsys):
     demarrer(connexion, env(MDP1))
     f = formateur.lire(connexion)
     assert f.identifiant == IDENT and f.doit_changer_mdp is True
@@ -64,7 +68,7 @@ def test_creation_du_compte(connexion, caplog):
     assert mdp.verifier(f.mdp_env_hash, MDP1)
     assert f.mdp_env_hash != f.mot_de_passe_hash  # autre sel
     assert "Compte formateur créé" in caplog.text
-    sans_secret(caplog)
+    sans_secret(caplog, capsys=capsys)
 
 
 @pytest.mark.parametrize(
@@ -85,7 +89,7 @@ def test_creation_refusee(connexion, e, variable, caplog):
     message = str(exc.value)
     assert variable in message
     for valeur in e.values():
-        assert valeur not in message
+        assert not valeur or valeur not in message
     assert formateur.lire(connexion) is None
     sans_secret(caplog)
 
@@ -109,7 +113,7 @@ def test_compte_existant_sans_variables_aucun_avertissement(connexion, caplog):
 
 
 # --- n°3 : réinitialisation ---
-def test_reinitialisation_appliquee(connexion, caplog):
+def test_reinitialisation_appliquee(connexion, caplog, capsys):
     demarrer(connexion, env(MDP1))
     formateur.mettre_a_jour_mot_de_passe(connexion, mdp.hacher("mot-de-passe-du-formateur"), False)
     ajouter_donnees(connexion)
@@ -126,7 +130,7 @@ def test_reinitialisation_appliquee(connexion, caplog):
     cles = [r[0] for r in connexion.execute("SELECT cle FROM tentatives_connexion")]
     assert cles == ["ip:def"]
     assert "réinitialisé depuis l'environnement" in caplog.text
-    sans_secret(caplog)
+    sans_secret(caplog, capsys=capsys)
 
 
 def test_reinitialisation_supprime_session_kiosque(connexion):
@@ -164,7 +168,11 @@ def test_reinitialisation_une_seule_fois(connexion, caplog):
     demarrer(connexion, env(MDP2, reinit="1"))
     assert formateur.lire(connexion) == avant
     assert nb(connexion, "SELECT COUNT(*) FROM sessions WHERE jeton_hash = 'apres'") == 1
-    assert "Réinitialisation déjà appliquée" in caplog.text
+    assert (
+        "Réinitialisation déjà appliquée : retirez FORMATEUR_REINITIALISER et "
+        "FORMATEUR_MOT_DE_PASSE_INITIAL de la configuration. Pour une nouvelle réinitialisation, "
+        "utilisez un nouveau mot de passe jamais employé."
+    ) in caplog.text
     sans_secret(caplog)
 
 
@@ -213,6 +221,7 @@ def test_reinitialisation_refusee_mot_de_passe_invalide(connexion, mdp_init, var
         demarrer(connexion, env(mdp_init, reinit="1"))
     assert variable_attendue in str(exc.value)
     assert IDENT not in str(exc.value)
+    assert mdp_init is None or mdp_init not in str(exc.value)
     assert formateur.lire(connexion) == avant
     sans_secret(caplog)
 
@@ -269,3 +278,127 @@ def test_lifespan_cree_le_compte_et_ne_journalise_rien_de_secret(configuration, 
     finally:
         c.close()
     sans_secret(caplog)
+
+
+# --- corrections de relecture ---
+def test_reinitialisation_ne_change_pas_l_identifiant(connexion):
+    demarrer(connexion, env(MDP1))
+    demarrer(connexion, env(MDP2, ident="autre-identifiant", reinit="1"))
+    f = formateur.lire(connexion)
+    assert f.identifiant == IDENT
+    assert mdp.verifier(f.mot_de_passe_hash, MDP2)
+
+
+def test_reinitialisation_mot_de_passe_egal_identifiant_existant_refuse(connexion):
+    demarrer(connexion, env(MDP1))
+    avant = formateur.lire(connexion)
+    with pytest.raises(ErreurConfiguration) as exc:
+        demarrer(connexion, env(IDENT, ident="autre-identifiant", reinit="1"))
+    assert ci.VAR_MOT_DE_PASSE in str(exc.value) and IDENT not in str(exc.value)
+    assert formateur.lire(connexion) == avant
+
+
+def test_reinitialisation_mot_de_passe_commencant_par_autre_identifiant_accepte(connexion):
+    demarrer(connexion, env(MDP1))
+    nouveau = "autre-identifiant-suffixe"
+    assert len(nouveau) >= 12
+    demarrer(connexion, env(nouveau, ident="autre-identifiant", reinit="1"))
+    assert mdp.verifier(formateur.lire(connexion).mot_de_passe_hash, nouveau)
+
+
+class EnvEspion(dict):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.lues = []
+
+    def get(self, cle, defaut=None):
+        self.lues.append(cle)
+        return super().get(cle, defaut)
+
+    def __getitem__(self, cle):
+        self.lues.append(cle)
+        return super().__getitem__(cle)
+
+
+@pytest.mark.parametrize("reinit", [None, "0"])
+def test_compte_existant_ne_lit_ni_identifiant_ni_mot_de_passe(connexion, reinit):
+    demarrer(connexion, env(MDP1))
+    e = EnvEspion(env(MDP2, ident="autre-identifiant", reinit=reinit))
+    demarrer(connexion, e)
+    assert ci.VAR_IDENTIFIANT not in e.lues
+    assert ci.VAR_MOT_DE_PASSE not in e.lues
+
+
+@pytest.mark.parametrize("variable", [ci.VAR_IDENTIFIANT, ci.VAR_MOT_DE_PASSE])
+def test_creation_variable_vide_refusee(connexion, variable):
+    e = env(MDP1)
+    e[variable] = ""
+    with pytest.raises(ErreurConfiguration) as exc:
+        demarrer(connexion, e)
+    assert variable in str(exc.value)
+    assert formateur.lire(connexion) is None
+
+
+def test_identifiant_non_encodable_refuse_sans_valeur(connexion):
+    with pytest.raises(ErreurConfiguration) as exc:
+        demarrer(connexion, env(MDP1, ident="abc\udcffdef"))
+    assert ci.VAR_IDENTIFIANT in str(exc.value)
+    assert "\udcff" not in str(exc.value) and "abc" not in str(exc.value)
+    assert formateur.lire(connexion) is None
+
+
+def test_mot_de_passe_non_encodable_refuse_sans_valeur(connexion):
+    mauvais = "mot-de-passe-\udcff-long"
+    with pytest.raises(ErreurConfiguration) as exc:
+        demarrer(connexion, env(mauvais))
+    assert ci.VAR_MOT_DE_PASSE in str(exc.value)
+    assert "\udcff" not in str(exc.value) and "mot-de-passe" not in str(exc.value)
+    assert formateur.lire(connexion) is None
+
+
+def test_reinitialisation_concurrente_rien_ecrase(connexion, caplog, monkeypatch):
+    demarrer(connexion, env(MDP1))
+    ajouter_donnees(connexion)
+    autre_hash = mdp.hacher(MDP3)
+    reel = mdp.hacher
+    appels = []
+
+    def hacher_puis_concurrent(valeur):
+        appels.append(1)
+        resultat = reel(valeur)
+        if len(appels) == 2:  # l'autre processus applique sa réinitialisation pendant le calcul
+            formateur.mettre_a_jour_mot_de_passe(connexion, autre_hash, True)
+            formateur.mettre_a_jour_mdp_env_hash(connexion, autre_hash)
+        return resultat
+
+    monkeypatch.setattr(mdp, "hacher", hacher_puis_concurrent)
+    caplog.clear()
+    demarrer(connexion, env(MDP2, reinit="1"))
+    f = formateur.lire(connexion)
+    assert f.mot_de_passe_hash == autre_hash and f.mdp_env_hash == autre_hash
+    assert nb(connexion, "SELECT COUNT(*) FROM sessions") == 1
+    assert nb(connexion, "SELECT COUNT(*) FROM tentatives_connexion") == 2
+    assert "déjà appliquée" in caplog.text
+    assert not connexion.in_transaction
+    sans_secret(caplog)
+
+
+def test_creation_concurrente_rien_ecrase(connexion, caplog, monkeypatch):
+    autre_hash = mdp.hacher(MDP3)
+    reel = mdp.hacher
+    appels = []
+
+    def hacher_puis_concurrent(valeur):
+        appels.append(1)
+        resultat = reel(valeur)
+        if len(appels) == 2:
+            formateur.inserer(connexion, "premier-arrive", autre_hash, autre_hash)
+        return resultat
+
+    monkeypatch.setattr(mdp, "hacher", hacher_puis_concurrent)
+    demarrer(connexion, env(MDP1))
+    f = formateur.lire(connexion)
+    assert f.identifiant == "premier-arrive" and f.mot_de_passe_hash == autre_hash
+    assert "Compte déjà créé par un autre processus" in caplog.text
+    assert "Compte formateur créé" not in caplog.text
+    assert not connexion.in_transaction

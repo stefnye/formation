@@ -58,3 +58,10 @@ def test_injection_dans_identifiant_stockee_telle_quelle(connexion):
     identifiant = "x'; DROP TABLE formateur;--"
     formateur.inserer(connexion, identifiant, H1, H2)
     assert formateur.lire(connexion).identifiant == identifiant
+
+
+def test_repr_sans_donnees_sensibles(connexion):
+    formateur.inserer(connexion, "marie-secrete", H1, H2)
+    texte = repr(formateur.lire(connexion))
+    assert "marie-secrete" not in texte
+    assert "$argon2id" not in texte

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class Formateur:
-    identifiant: str
-    mot_de_passe_hash: str
+    identifiant: str = field(repr=False)
+    mot_de_passe_hash: str = field(repr=False)
     doit_changer_mdp: bool
-    mdp_env_hash: str
+    mdp_env_hash: str = field(repr=False)
 
 
 def lire(connexion: sqlite3.Connection) -> Formateur | None:
