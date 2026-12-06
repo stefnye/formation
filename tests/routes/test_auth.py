@@ -1,6 +1,7 @@
 """Connexion, déconnexion, changement du mot de passe (docs/conception.md 4.2 à 4.5, menaces M1, M12, M14, M23)."""
 
 import re
+import threading
 
 import pytest
 from argon2 import PasswordHasher
@@ -11,7 +12,8 @@ from app.main import create_app
 from app.modeles import formateur as modele_formateur
 from app.securite import mots_de_passe, sessions
 
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
+
+HASH_CONCURRENT = "$argon2id$v=19$m=19456,t=2,p=1$concurrent$concurrent"
 
 
 def sans_jeton(html):
@@ -305,3 +307,105 @@ def test_connexion_apres_reinitialisation_donne_l_etat_mot_de_passe_a_changer(
             assert reponse.status_code == 303 and reponse.headers["location"] == "/formateur/mot-de-passe"
             suite = redemarre.get("/formateur", follow_redirects=False)
             assert suite.status_code == 303 and suite.headers["location"] == "/formateur/mot-de-passe"
+
+
+# --- course sur la limitation, par route (C1) et changement simultané (C7) ---
+def _barriere_dans_verifier(monkeypatch, parties):
+    """Remplace la vérification argon2 par une attente sur barrière de `parties` fils (= toutes les requêtes) :
+    sans correction, toutes les requêtes arrivent au calcul en même temps et passent ; avec la
+    réservation, seules 5 y arrivent et la barrière expire (délai court) sans bloquer le test."""
+    barriere = threading.Barrier(parties, timeout=2)
+
+    def attendre(*_):
+        try:
+            barriere.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return False
+
+    monkeypatch.setattr(mots_de_passe, "verifier", attendre)
+    monkeypatch.setattr(mots_de_passe, "verifier_factice", lambda *_: None)
+
+
+def _en_parallele(n, fonction):
+    resultats = []
+    fils = [threading.Thread(target=lambda: resultats.append(fonction())) for _ in range(n)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    assert len(resultats) == n
+    return resultats
+
+
+def test_connexions_simultanees_au_plus_cinq_echecs(application, outils, monkeypatch, mots_de_passe_test):
+    from app.securite import limitation
+
+    n = 12
+    _barriere_dans_verifier(monkeypatch, n)
+    with TestClient(application, base_url="https://testserver") as base_client:
+        clients = [TestClient(application, base_url="https://testserver") for _ in range(n)]
+        jetons = []
+        for c in clients:
+            jetons.append(outils.jeton_csrf(c.get("/connexion").text))
+        iterateur = iter(zip(clients, jetons))
+        verrou = threading.Lock()
+
+        def tentative():
+            with verrou:
+                c, jeton = next(iterateur)
+            return c.post(
+                "/connexion",
+                data={"identifiant": mots_de_passe_test.identifiant, "mot_de_passe": "mauvais", "csrf": jeton},
+                follow_redirects=False,
+            ).status_code
+
+        codes = _en_parallele(n, tentative)
+    assert sorted(codes) == [401] * limitation.SEUIL_COMPTE + [429] * (n - limitation.SEUIL_COMPTE)
+
+
+def test_changements_simultanes_au_plus_cinq_echecs(navigateur_a_changer, outils, monkeypatch, mots_de_passe_test):
+    from app.securite import limitation
+
+    c = navigateur_a_changer
+    jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    n = 12
+    _barriere_dans_verifier(monkeypatch, n)
+    clients = []
+    for _ in range(n):
+        cl = TestClient(c.app, base_url=c.base_url)
+        cl.cookies.set(sessions.NOM_COOKIE, c.cookies.get(sessions.NOM_COOKIE), domain="testserver.local")
+        clients.append(cl)
+    iterateur = iter(clients)
+    verrou = threading.Lock()
+
+    def tentative():
+        with verrou:
+            cl = next(iterateur)
+        return cl.post(
+            "/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test, actuel="mauvais")
+        ).status_code
+
+    codes = _en_parallele(n, tentative)
+    assert sorted(codes) == [400] * limitation.SEUIL_COMPTE + [429] * (n - limitation.SEUIL_COMPTE)
+
+
+def test_changement_abandonne_si_le_mot_de_passe_a_change_entre_temps(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test, monkeypatch
+):
+    """C7 : le hash est modifié par ailleurs après la vérification ; rien n'est écrit, sessions conservées."""
+    c = navigateur_a_changer
+    jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    vraie_verification = mots_de_passe.verifier
+
+    def verifier_puis_concurrent(empreinte, mdp):
+        ok = vraie_verification(empreinte, mdp)
+        connexion.execute("UPDATE formateur SET mot_de_passe_hash = ?", (HASH_CONCURRENT,))
+        return ok
+
+    monkeypatch.setattr(mots_de_passe, "verifier", verifier_puis_concurrent)
+    reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test))
+    assert reponse.status_code == 409 and "Mot de passe modifié." not in reponse.text
+    apres = compte(connexion)
+    assert apres.mot_de_passe_hash == HASH_CONCURRENT and apres.doit_changer_mdp is True
+    assert connexion.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1  # session non supprimée

@@ -1,16 +1,16 @@
 """Limitation des tentatives de connexion (menace M1, docs/conception.md 4.4)."""
 
 import dataclasses
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from app import db
 from app.main import create_app
 from app.securite import limitation, mots_de_passe
-
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 
@@ -208,3 +208,53 @@ def test_entrees_hors_bornes_sont_des_echecs_sans_calcul_argon(navigateur, outil
     assert outils.se_connecter(navigateur, mot_de_passe="").status_code == 401
     assert espion_argon == []
     assert nb(connexion, "compte:%") >= 1  # comptés comme des échecs
+
+
+# --- course : réservation atomique (C1) ---
+def test_reservation_simultanee_exactement_cinq(configuration, connexion, cles):
+    """N fils synchronisés : exactement SEUIL_COMPTE réservations, les autres sont refusées."""
+    n = 16
+    barriere = threading.Barrier(n, timeout=10)
+    resultats = []
+
+    def tentative():
+        base = db.connecter(configuration.chemin_base)
+        try:
+            barriere.wait()
+            resultats.append(limitation.reserver_tentative(base, cles))
+        finally:
+            base.close()
+
+    fils = [threading.Thread(target=tentative) for _ in range(n)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    assert len(resultats) == n
+    assert sum(r is not None for r in resultats) == limitation.SEUIL_COMPTE
+    assert nb(connexion, "compte:%") == limitation.SEUIL_COMPTE and nb(connexion, "ip:%") == limitation.SEUIL_COMPTE
+
+
+def test_reservation_bloquee_n_enregistre_rien(connexion, cles, horloge_figee):
+    horloge_figee(T0)
+    for _ in range(limitation.SEUIL_COMPTE):
+        assert limitation.reserver_tentative(connexion, cles) is not None
+    assert limitation.reserver_tentative(connexion, cles) is None
+    assert nb(connexion, "%") == 2 * limitation.SEUIL_COMPTE
+
+
+def test_confirmer_succes_supprime_comptes_et_la_seule_ligne_ip_reservee(connexion, cles, horloge_figee):
+    horloge_figee(T0)
+    limitation.reserver_tentative(connexion, cles)
+    reservation = limitation.reserver_tentative(connexion, cles)
+    limitation.confirmer_succes(connexion, cles, reservation)
+    assert nb(connexion, "compte:%") == 0
+    assert nb(connexion, "ip:%") == 1  # l'autre ligne « ip » reste
+
+
+def test_annuler_reservation_supprime_les_deux_lignes(connexion, cles, horloge_figee):
+    horloge_figee(T0)
+    limitation.reserver_tentative(connexion, cles)
+    reservation = limitation.reserver_tentative(connexion, cles)
+    limitation.annuler_reservation(connexion, reservation)
+    assert nb(connexion, "compte:%") == 1 and nb(connexion, "ip:%") == 1

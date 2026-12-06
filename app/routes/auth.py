@@ -33,6 +33,10 @@ MESSAGE_ECHEC_CONNEXION = "Identifiant ou mot de passe incorrect."
 IDENTIFIANT_MAX = 64
 
 
+class _MotDePasseDejaModifie(Exception):
+    """Le hash en base n'est plus celui qui a été vérifié (course entre deux changements)."""
+
+
 # --- Connexion ---------------------------------------------------------------------------------
 
 
@@ -83,7 +87,8 @@ def connexion(
 
     # 2. Limitation : refus AVANT tout calcul argon2, même avec le bon mot de passe.
     cles = limitation.construire_cles(configuration, identifiant, limitation.ip_client(request, configuration))
-    if limitation.est_bloque(base, cles):
+    reservation = limitation.reserver_tentative(base, cles)  # contrôle + échec enregistré d'avance, atomique
+    if reservation is None:
         journal.warning("Connexion refusée : trop de tentatives")
         raise HTTPException(status_code=429)
 
@@ -99,8 +104,7 @@ def connexion(
         else:
             mots_de_passe.verifier_factice(mot_de_passe)
 
-    if not reussite:
-        limitation.enregistrer_echec(base, cles)
+    if not reussite:  # l'échec est déjà enregistré par la réservation
         journal.info("Échec de connexion")
         return _page_connexion(request, MESSAGE_ECHEC_CONNEXION, status_code=401)
 
@@ -114,7 +118,7 @@ def connexion(
             modele_formateur.mettre_a_jour_mot_de_passe(base, nouvelle_empreinte, compte.doit_changer_mdp)
         sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
         jeton, _ = sessions.creer(base, configuration, formateur_id=1)
-        limitation.enregistrer_succes(base, cles)
+        limitation.confirmer_succes(base, cles, reservation)
     journal.info("Connexion réussie")
 
     destination = "/formateur/mot-de-passe" if compte.doit_changer_mdp else "/formateur"
@@ -176,7 +180,8 @@ def changer_mot_de_passe(
 
     # Ordre (4.2) : CSRF (dépendance) -> blocage -> ancien mot de passe -> confirmation -> règles -> différent.
     cles = limitation.construire_cles(configuration, compte.identifiant, limitation.ip_client(request, configuration))
-    if limitation.est_bloque(base, cles):
+    reservation = limitation.reserver_tentative(base, cles)
+    if reservation is None:
         journal.warning("Changement de mot de passe refusé : trop de tentatives")
         raise HTTPException(status_code=429)
 
@@ -184,9 +189,11 @@ def changer_mot_de_passe(
         return _page_mot_de_passe(request, contexte.csrf, contexte.etat, erreur=message, status_code=status_code)
 
     if len(actuel) > mots_de_passe.LONGUEUR_MAX or not mots_de_passe.verifier(compte.mot_de_passe_hash, actuel):
-        limitation.enregistrer_echec(base, cles)  # compte comme un échec de connexion
+        # échec déjà enregistré par la réservation (compte comme un échec de connexion)
         journal.info("Échec de vérification du mot de passe actuel")
         return refuser("Mot de passe actuel incorrect.")
+    with db.transaction(base):
+        limitation.annuler_reservation(base, reservation)  # ancien mot de passe correct : pas un échec
     if nouveau != confirmation:
         return refuser("La confirmation ne correspond pas au nouveau mot de passe.")
     try:
@@ -197,10 +204,22 @@ def changer_mot_de_passe(
         return refuser("Le nouveau mot de passe doit être différent du mot de passe actuel.")
 
     empreinte = mots_de_passe.hacher(nouveau)
-    with db.transaction(base):
-        modele_formateur.mettre_a_jour_mot_de_passe(base, empreinte, False)  # mdp_env_hash inchangé
-        sessions.supprimer_toutes(base, contexte.session.formateur_id)  # y compris la session courante
-        jeton, session = sessions.creer(base, configuration, contexte.session.formateur_id)
+    try:
+        with db.transaction(base):
+            # Mise à jour conditionnelle : si le mot de passe a changé entre la lecture et l'écriture
+            # (changements simultanés), rien n'est écrit et la requête échoue proprement.
+            modifies = base.execute(
+                "UPDATE formateur SET mot_de_passe_hash = ?, doit_changer_mdp = 0 "
+                "WHERE id = 1 AND mot_de_passe_hash = ?",
+                (empreinte, compte.mot_de_passe_hash),
+            ).rowcount  # mdp_env_hash inchangé
+            if modifies != 1:
+                raise _MotDePasseDejaModifie
+            sessions.supprimer_toutes(base, contexte.session.formateur_id)  # y compris la session courante
+            jeton, session = sessions.creer(base, configuration, contexte.session.formateur_id)
+    except _MotDePasseDejaModifie:
+        journal.warning("Changement de mot de passe abandonné : mot de passe déjà modifié")
+        return refuser("Le mot de passe a été modifié entre-temps. Veuillez réessayer.", status_code=409)
     journal.info("Mot de passe modifié")
     reponse = _page_mot_de_passe(request, session.csrf, Etat.NORMAL, succes="Mot de passe modifié.")
     sessions.poser_cookie(reponse, configuration, jeton)

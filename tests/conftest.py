@@ -88,8 +88,8 @@ INTERDITS_DANS_LES_JOURNAUX = (
 def hygiene_sortie(capsys, caplog):
     """Aucune sortie standard ni d'erreur, journaux sans identifiant, mot de passe, clé ni IP.
 
-    À activer par `pytestmark = pytest.mark.usefixtures("hygiene_sortie")` dans chaque fichier de
-    tests de sécurité.
+    Activée automatiquement (autouse) par `tests/securite/conftest.py` et `tests/routes/conftest.py` ;
+    à activer à la main (`pytestmark`) ailleurs.
     """
     caplog.set_level(logging.DEBUG)
     yield
@@ -191,3 +191,35 @@ def navigateur_normal(navigateur, outils, configuration):
     reponse = outils.se_connecter(navigateur)
     assert reponse.status_code == 303 and reponse.headers["location"] == "/formateur"
     return navigateur
+
+
+@pytest.fixture
+def client_dans_l_etat(connexion, configuration, outils):
+    """Fabrique `ouvrir(app, etat)` : client https dans l'état voulu ('mdp', 'normal', 'kiosque').
+
+    Renvoie (client, jeton_csrf_de_session). Les clients ouverts sont fermés en fin de test.
+    """
+    from app.securite import sessions
+
+    ouverts = []
+
+    def ouvrir(application_testee, etat: str):
+        client = TestClient(application_testee, base_url=URL_HTTPS_TEST)
+        client.__enter__()  # démarrage (lifespan) : crée le compte
+        ouverts.append(client)
+        if etat == "mdp":
+            assert outils.se_connecter(client).headers["location"] == "/formateur/mot-de-passe"
+            return client, outils.jeton_de_page(client, "/formateur/mot-de-passe")
+        connexion.execute("UPDATE formateur SET doit_changer_mdp = 0")
+        if etat == "normal":
+            assert outils.se_connecter(client).headers["location"] == "/formateur"
+            return client, outils.jeton_de_page(client, "/formateur")
+        assert etat == "kiosque"
+        connexion.execute("PRAGMA foreign_keys = OFF")  # la demi-journée n'existe pas avant l'étape 3
+        jeton, session = sessions.creer(connexion, configuration, 1, kiosque_demi_journee_id=1)
+        client.cookies.set(sessions.NOM_COOKIE, jeton, domain="testserver.local")
+        return client, session.csrf
+
+    yield ouvrir
+    for c in ouverts:
+        c.__exit__(None, None, None)

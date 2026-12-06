@@ -11,8 +11,6 @@ from app.main import create_app
 from app.modeles import formateur as modele_formateur
 from app.securite import sessions
 
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
-
 H = "$argon2id$v=19$m=65536,t=3,p=4$aaaa$bbbb"
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 

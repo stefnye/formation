@@ -2,8 +2,6 @@
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
-
 
 def test_tableau_de_bord_en_mode_normal(navigateur_normal, outils):
     reponse = navigateur_normal.get("/formateur")

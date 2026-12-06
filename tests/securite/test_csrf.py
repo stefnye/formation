@@ -5,8 +5,6 @@ from fastapi.testclient import TestClient
 
 from app.securite import csrf, sessions
 
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
-
 CLE = b"cle-de-test-uniquement-0123456789-abcdefgh"
 COOKIE = "A" * 43
 

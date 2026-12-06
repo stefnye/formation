@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from app import horloge
+from app import db, horloge
 from app.config import Configuration
 from app.securite.csrf import empreinte_hmac
 
@@ -82,3 +82,46 @@ def enregistrer_echec(connexion: sqlite3.Connection, cles: Cles) -> None:
 def enregistrer_succes(connexion: sqlite3.Connection, cles: Cles) -> None:
     """Efface les échecs de la clé « compte » (pas ceux de l'IP)."""
     connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """Lignes d'échec insérées d'avance par une tentative (id des lignes « compte » et « ip »)."""
+
+    compte_id: int
+    ip_id: int
+
+
+def reserver_tentative(connexion: sqlite3.Connection, cles: Cles) -> Reservation | None:
+    """Contrôle du blocage ET enregistrement d'avance de l'échec, dans une seule transaction.
+
+    `BEGIN IMMEDIATE` sérialise les requêtes simultanées : il est impossible de dépasser le seuil
+    en lançant N tentatives en parallèle. Renvoie None si bloqué (rien n'est enregistré). Le calcul
+    argon2 se fait APRÈS, hors transaction. Le succès supprime ensuite les lignes réservées
+    (`confirmer_succes`, `annuler_reservation`).
+    """
+    with db.transaction(connexion):
+        if est_bloque(connexion, cles):
+            return None
+        maintenant = horloge.horodatage()
+        connexion.execute("DELETE FROM tentatives_connexion WHERE instant <= ?", (maintenant - CONSERVATION_SECONDES,))
+        compte_id = connexion.execute(
+            "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.compte, maintenant)
+        ).lastrowid
+        ip_id = connexion.execute(
+            "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.ip, maintenant)
+        ).lastrowid
+    return Reservation(compte_id, ip_id)
+
+
+def confirmer_succes(connexion: sqlite3.Connection, cles: Cles, reservation: Reservation) -> None:
+    """Connexion réussie : efface les échecs « compte » et la seule ligne « ip » réservée."""
+    connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))
+    connexion.execute("DELETE FROM tentatives_connexion WHERE id = ?", (reservation.ip_id,))
+
+
+def annuler_reservation(connexion: sqlite3.Connection, reservation: Reservation) -> None:
+    """Vérification réussie sans connexion (ex. ancien mot de passe correct) : supprime les deux lignes."""
+    connexion.execute(
+        "DELETE FROM tentatives_connexion WHERE id IN (?, ?)", (reservation.compte_id, reservation.ip_id)
+    )

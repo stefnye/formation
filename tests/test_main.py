@@ -50,6 +50,25 @@ def test_liste_des_routes_et_de_leur_protection(application, outils):
     assert observees == ROUTES_ATTENDUES
 
 
+@pytest.mark.parametrize("etat, destination", [("mdp", "/formateur/mot-de-passe"), ("kiosque", "/formateur/kiosque")])
+def test_toute_route_f_reelle_refusee_dans_les_etats_mdp_et_kiosque(
+    application, outils, client_dans_l_etat, etat, destination
+):
+    """Routes réelles de l'application : toute route F est fermée en états « mot de passe à changer » et kiosque."""
+    routes = [r for r in outils.routes(application) if formateur_requis in outils.appels(r.dependant)]
+    assert routes
+    client, jeton = client_dans_l_etat(application, etat)
+    for route in routes:
+        chemin = route.path.replace("{", "").replace("}", "")  # aucun paramètre de chemin avant l'étape 3
+        for methode in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            if methode == "GET":
+                reponse = client.get(chemin, follow_redirects=False)
+                assert (reponse.status_code, reponse.headers["location"]) == (303, destination), chemin
+            else:
+                reponse = client.request(methode, chemin, data={"csrf": jeton}, follow_redirects=False)
+                assert reponse.status_code == 403, (methode, chemin)
+
+
 def test_toute_route_sous_formateur_est_protegee(application, outils):
     for route in outils.routes(application):
         if route.path.startswith("/formateur"):
