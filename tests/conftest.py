@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app import db, horloge
@@ -57,3 +61,133 @@ def horloge_figee():
     fixer(datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc))
     yield fixer
     horloge.definir_source(None)
+
+
+# --- Authentification (S3) ---------------------------------------------------------------------
+# Valeurs de test uniquement (aucun secret réel). Les tests de sécurité vérifient qu'elles
+# n'apparaissent jamais dans les journaux ni sur la sortie standard.
+URL_HTTPS_TEST = "https://testserver"  # le cookie `Secure` n'est renvoyé par le client de test qu'en https
+IDENTIFIANT_TEST = "formateur-test"
+MDP_INITIAL_TEST = "mot-de-passe-initial-test"
+MDP_NOUVEAU_TEST = "nouveau-mot-de-passe-test"
+MDP_AUTRE_TEST = "autre-mot-de-passe-test"
+# Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
+INTERDITS_DANS_LES_JOURNAUX = (
+    IDENTIFIANT_TEST,
+    MDP_INITIAL_TEST,
+    MDP_NOUVEAU_TEST,
+    MDP_AUTRE_TEST,
+    CLE_DE_TEST,
+    "testclient",
+    "127.0.0.1",
+    "$argon2",
+)
+
+
+@pytest.fixture
+def hygiene_sortie(capsys, caplog):
+    """Aucune sortie standard ni d'erreur, journaux sans identifiant, mot de passe, clé ni IP.
+
+    À activer par `pytestmark = pytest.mark.usefixtures("hygiene_sortie")` dans chaque fichier de
+    tests de sécurité.
+    """
+    caplog.set_level(logging.DEBUG)
+    yield
+    sortie = capsys.readouterr()
+    assert sortie.out == ""
+    assert sortie.err == ""
+    for interdit in INTERDITS_DANS_LES_JOURNAUX:
+        assert interdit not in caplog.text
+
+
+@pytest.fixture
+def mots_de_passe_test():
+    return SimpleNamespace(
+        identifiant=IDENTIFIANT_TEST, initial=MDP_INITIAL_TEST, nouveau=MDP_NOUVEAU_TEST, autre=MDP_AUTRE_TEST
+    )
+
+
+@pytest.fixture
+def env_formateur():
+    return {"FORMATEUR_IDENTIFIANT": IDENTIFIANT_TEST, "FORMATEUR_MOT_DE_PASSE_INITIAL": MDP_INITIAL_TEST}
+
+
+@pytest.fixture
+def application(configuration, env_formateur):
+    return create_app(configuration, env=env_formateur)
+
+
+@pytest.fixture
+def outils():
+    """Aides pour les formulaires : extraction du jeton CSRF et connexion par le vrai formulaire."""
+
+    def jeton_csrf(html: str) -> str:
+        trouve = re.search(r'name="csrf" value="([^"]*)"', html)
+        assert trouve, "champ csrf introuvable dans la page"
+        return trouve.group(1)
+
+    def se_connecter(client, identifiant=IDENTIFIANT_TEST, mot_de_passe=MDP_INITIAL_TEST, **entetes):
+        page = client.get("/connexion")
+        return client.post(
+            "/connexion",
+            data={"identifiant": identifiant, "mot_de_passe": mot_de_passe, "csrf": jeton_csrf(page.text)},
+            follow_redirects=False,
+            headers=entetes or None,
+        )
+
+    def jeton_de_page(client, chemin: str) -> str:
+        reponse = client.get(chemin)
+        assert reponse.status_code == 200
+        return jeton_csrf(reponse.text)
+
+    def routes(app):
+        """Toutes les routes d'API, y compris celles des routeurs inclus (FastAPI les inclut paresseusement)."""
+
+        def parcourir(liste):
+            for route in liste:
+                if isinstance(route, APIRoute):
+                    yield route
+                elif hasattr(route, "original_router"):
+                    yield from parcourir(route.original_router.routes)
+
+        return list(parcourir(app.routes))
+
+    def appels(dependant):
+        """Tous les appelables de dépendance d'une route, sous-dépendances comprises."""
+        trouves = []
+        for sous in dependant.dependencies:
+            trouves.append(sous.call)
+            trouves.extend(appels(sous))
+        return trouves
+
+    return SimpleNamespace(
+        jeton_csrf=jeton_csrf, se_connecter=se_connecter, jeton_de_page=jeton_de_page, routes=routes, appels=appels
+    )
+
+
+@pytest.fixture
+def navigateur(application):
+    """Client https non connecté ; le démarrage (lifespan) a créé le compte (mot de passe à changer)."""
+    with TestClient(application, base_url=URL_HTTPS_TEST) as c:
+        yield c
+
+
+@pytest.fixture
+def navigateur_a_changer(navigateur, outils):
+    """Client connecté dont le mot de passe doit être changé (première connexion)."""
+    reponse = outils.se_connecter(navigateur)
+    assert reponse.status_code == 303 and reponse.headers["location"] == "/formateur/mot-de-passe"
+    return navigateur
+
+
+@pytest.fixture
+def navigateur_normal(navigateur, outils, configuration):
+    """Client connecté en mode normal (mot de passe déjà changé)."""
+    base = db.connecter(configuration.chemin_base)
+    try:
+        base.execute("UPDATE formateur SET doit_changer_mdp = 0 WHERE id = 1")
+    finally:
+        base.close()
+    reponse = outils.se_connecter(navigateur)
+    assert reponse.status_code == 303 and reponse.headers["location"] == "/formateur"
+    return navigateur

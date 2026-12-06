@@ -9,6 +9,15 @@ H2 = "$argon2id$v=19$m=65536,t=3,p=4$cccc$dddd"
 H3 = "$argon2id$v=19$m=65536,t=3,p=4$eeee$ffff"
 
 
+@pytest.fixture(autouse=True)
+def _aucune_sortie(capsys):
+    """Aucune sortie standard ni d'erreur pendant le test (ni secret, ni autre texte)."""
+    yield
+    sortie = capsys.readouterr()
+    assert sortie.out == ""
+    assert sortie.err == ""
+
+
 def test_lire_sans_compte(connexion):
     assert formateur.lire(connexion) is None
 

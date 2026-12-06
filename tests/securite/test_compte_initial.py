@@ -30,14 +30,9 @@ def demarrer(connexion, e):
     ci.appliquer_au_demarrage(connexion, e)
 
 
-def sans_secret(caplog, *extra, capsys=None):
-    textes = [caplog.text]
-    if capsys is not None:
-        sortie = capsys.readouterr()
-        textes += [sortie.out, sortie.err]
-    for texte in textes:
-        for s in (*SECRETS, *extra, "$argon2id"):
-            assert s not in texte
+def sans_secret(caplog, *extra):
+    for s in (*SECRETS, *extra, "$argon2id"):
+        assert s not in caplog.text
 
 
 def ajouter_donnees(connexion):
@@ -59,8 +54,17 @@ def _niveau(caplog):
     caplog.set_level(logging.DEBUG)
 
 
+@pytest.fixture(autouse=True)
+def _aucune_sortie(capsys):
+    """Aucune sortie standard ni d'erreur pendant le test (ni secret, ni autre texte)."""
+    yield
+    sortie = capsys.readouterr()
+    assert sortie.out == ""
+    assert sortie.err == ""
+
+
 # --- n°2 : démarrage ---
-def test_creation_du_compte(connexion, caplog, capsys):
+def test_creation_du_compte(connexion, caplog):
     demarrer(connexion, env(MDP1))
     f = formateur.lire(connexion)
     assert f.identifiant == IDENT and f.doit_changer_mdp is True
@@ -68,7 +72,7 @@ def test_creation_du_compte(connexion, caplog, capsys):
     assert mdp.verifier(f.mdp_env_hash, MDP1)
     assert f.mdp_env_hash != f.mot_de_passe_hash  # autre sel
     assert "Compte formateur créé" in caplog.text
-    sans_secret(caplog, capsys=capsys)
+    sans_secret(caplog)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +117,7 @@ def test_compte_existant_sans_variables_aucun_avertissement(connexion, caplog):
 
 
 # --- n°3 : réinitialisation ---
-def test_reinitialisation_appliquee(connexion, caplog, capsys):
+def test_reinitialisation_appliquee(connexion, caplog):
     demarrer(connexion, env(MDP1))
     formateur.mettre_a_jour_mot_de_passe(connexion, mdp.hacher("mot-de-passe-du-formateur"), False)
     ajouter_donnees(connexion)
@@ -130,7 +134,7 @@ def test_reinitialisation_appliquee(connexion, caplog, capsys):
     cles = [r[0] for r in connexion.execute("SELECT cle FROM tentatives_connexion")]
     assert cles == ["ip:def"]
     assert "réinitialisé depuis l'environnement" in caplog.text
-    sans_secret(caplog, capsys=capsys)
+    sans_secret(caplog)
 
 
 def test_reinitialisation_supprime_session_kiosque(connexion):
@@ -300,7 +304,7 @@ def test_reinitialisation_mot_de_passe_egal_identifiant_existant_refuse(connexio
 
 def test_reinitialisation_mot_de_passe_commencant_par_autre_identifiant_accepte(connexion):
     demarrer(connexion, env(MDP1))
-    nouveau = "autre-identifiant-suffixe"
+    nouveau = "autre-identifiant"  # commence par l'identifiant fourni (ignoré), différent de l'identifiant du compte
     assert len(nouveau) >= 12
     demarrer(connexion, env(nouveau, ident="autre-identifiant", reinit="1"))
     assert mdp.verifier(formateur.lire(connexion).mot_de_passe_hash, nouveau)

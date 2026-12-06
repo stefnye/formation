@@ -223,4 +223,5 @@ def test_env_exemple_sans_valeur():
     for ligne in (RACINE / ".env.exemple").read_text(encoding="utf-8").splitlines():
         if ligne and not ligne.startswith("#"):
             nom, _, valeur = ligne.partition("=")
-            assert valeur == "", nom
+            # Seule FORMATEUR_REINITIALISER (non secrète) a une valeur : « 0 », acceptée telle quelle.
+            assert valeur == ("0" if nom == "FORMATEUR_REINITIALISER" else ""), nom

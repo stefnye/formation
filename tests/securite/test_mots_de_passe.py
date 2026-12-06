@@ -4,9 +4,20 @@ import time
 
 import pytest
 
+from argon2 import Type
+
 from app.securite import mots_de_passe as mdp
 
 MOT = "un-mot-de-passe-long"
+
+
+@pytest.fixture(autouse=True)
+def _aucune_sortie(capsys):
+    """Aucune sortie standard ni d'erreur pendant le test (ni secret, ni autre texte)."""
+    yield
+    sortie = capsys.readouterr()
+    assert sortie.out == ""
+    assert sortie.err == ""
 
 
 def test_hachage_argon2id_et_verification():  # sécurité n°1
@@ -15,6 +26,7 @@ def test_hachage_argon2id_et_verification():  # sécurité n°1
     assert mdp.verifier(h, MOT) is True
     assert mdp.verifier(h, MOT + "x") is False
     assert mdp.hacher(MOT) != h  # sel aléatoire
+    assert mdp._HASHER.type is Type.ID
 
 
 def test_empreinte_invalide_donne_faux_sans_exception():

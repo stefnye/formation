@@ -1,0 +1,84 @@
+"""Limitation des tentatives de connexion (docs/conception.md 4.4).
+
+Seuils et durées : constantes du code, non configurables. Les clés stockées sont des
+empreintes HMAC (jamais l'identifiant ni l'IP en clair). Un blocage cesse seul : il n'y a
+blocage que tant que le nombre d'échecs de la fenêtre glissante atteint le seuil. Une
+requête refusée pour blocage n'est pas enregistrée (le blocage ne se prolonge pas).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from fastapi import Request
+
+from app import horloge
+from app.config import Configuration
+from app.securite.csrf import empreinte_hmac
+
+SEUIL_COMPTE = 5
+SEUIL_IP = 20
+FENETRE_SECONDES = 15 * 60
+CONSERVATION_SECONDES = 24 * 3600  # les échecs plus anciens sont supprimés
+
+PREFIXE_COMPTE = "compte:"
+PREFIXE_IP = "ip:"
+
+
+@dataclass(frozen=True)
+class Cles:
+    compte: str
+    ip: str
+
+
+def ip_client(request: Request, configuration: Configuration) -> str:
+    """Adresse du client. `X-Forwarded-For` n'est lu que derrière un proxy de confiance.
+
+    On retient la dernière entrée (celle ajoutée par le proxy de confiance) : les entrées
+    précédentes sont fournies par le client et falsifiables.
+    """
+    if configuration.proxy_de_confiance:
+        transmis = request.headers.get("x-forwarded-for", "")
+        derniere = transmis.split(",")[-1].strip()
+        if derniere:
+            return derniere
+    return request.client.host if request.client else "inconnue"
+
+
+def construire_cles(configuration: Configuration, identifiant: str, ip: str) -> Cles:
+    cle = configuration.cle_secrete
+    return Cles(
+        compte=PREFIXE_COMPTE + empreinte_hmac(cle, "compte|" + identifiant.strip().lower()),
+        ip=PREFIXE_IP + empreinte_hmac(cle, "ip|" + ip),
+    )
+
+
+def _nombre_echecs(connexion: sqlite3.Connection, cle: str, maintenant: int) -> int:
+    return connexion.execute(
+        "SELECT COUNT(*) FROM tentatives_connexion WHERE cle = ? AND instant > ?",
+        (cle, maintenant - FENETRE_SECONDES),
+    ).fetchone()[0]
+
+
+def est_bloque(connexion: sqlite3.Connection, cles: Cles) -> bool:
+    """Vrai si le compte ou l'IP a atteint son seuil d'échecs dans la fenêtre."""
+    maintenant = horloge.horodatage()
+    return (
+        _nombre_echecs(connexion, cles.compte, maintenant) >= SEUIL_COMPTE
+        or _nombre_echecs(connexion, cles.ip, maintenant) >= SEUIL_IP
+    )
+
+
+def enregistrer_echec(connexion: sqlite3.Connection, cles: Cles) -> None:
+    maintenant = horloge.horodatage()
+    connexion.execute("DELETE FROM tentatives_connexion WHERE instant <= ?", (maintenant - CONSERVATION_SECONDES,))
+    connexion.executemany(
+        "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)",
+        [(cles.compte, maintenant), (cles.ip, maintenant)],
+    )
+
+
+def enregistrer_succes(connexion: sqlite3.Connection, cles: Cles) -> None:
+    """Efface les échecs de la clé « compte » (pas ceux de l'IP)."""
+    connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))

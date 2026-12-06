@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -15,7 +16,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import db
 from app.config import Configuration, charger_configuration
+from app import routes
 from app.securite import compte_initial
+from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
 
 DOSSIER_APP = Path(__file__).parent
@@ -77,4 +80,9 @@ def create_app(
     async def erreur_validation(request: Request, exc: RequestValidationError):
         return page_erreur(request, 422)
 
+    @app.exception_handler(RedirectionRequise)
+    async def redirection(request: Request, exc: RedirectionRequise):
+        return RedirectResponse(exc.url, status_code=303)
+
+    routes.enregistrer(app)
     return app

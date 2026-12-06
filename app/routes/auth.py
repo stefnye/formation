@@ -1,0 +1,207 @@
+"""Connexion, déconnexion, changement du mot de passe (docs/conception.md 4.2 à 4.5).
+
+Les routes sont des fonctions `def` (exécutées dans le pool de threads) : la vérification
+argon2 est bloquante et ne doit jamais être appelée depuis une fonction `async def`.
+Le journal ne contient ni identifiant, ni mot de passe, ni jeton, ni adresse IP.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from app import db
+from app.modeles import formateur as modele_formateur
+from app.routes import rendre
+from app.securite import csrf, limitation, mots_de_passe, sessions
+from app.securite.dependances import (
+    Contexte,
+    Etat,
+    configuration_de,
+    formateur_ou_changement_mdp,
+    session_quelconque,
+    verifier_csrf,
+)
+
+journal = logging.getLogger("emargement.auth")
+routeur = APIRouter()
+
+MESSAGE_ECHEC_CONNEXION = "Identifiant ou mot de passe incorrect."
+IDENTIFIANT_MAX = 64
+
+
+# --- Connexion ---------------------------------------------------------------------------------
+
+
+def _page_connexion(request: Request, erreur: str | None = None, status_code: int = 200):
+    """Formulaire de connexion avec jeton CSRF signé (cookie `__Host-csrf` + champ caché)."""
+    configuration = configuration_de(request)
+    cookie = request.cookies.get(csrf.NOM_COOKIE_CONNEXION)
+    if not csrf.cookie_connexion_valide(cookie):
+        cookie = csrf.nouveau_cookie_connexion()
+    reponse = rendre(
+        request,
+        "connexion.html",
+        {"erreur": erreur, "csrf": csrf.champ_connexion(configuration.cle_secrete, cookie)},
+        status_code=status_code,
+    )
+    reponse.set_cookie(
+        csrf.NOM_COOKIE_CONNEXION,
+        cookie,
+        max_age=csrf.DUREE_COOKIE_CONNEXION,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="strict",
+    )
+    return reponse
+
+
+@routeur.get("/connexion")
+def formulaire_connexion(request: Request):
+    return _page_connexion(request)
+
+
+@routeur.post("/connexion")
+def connexion(
+    request: Request,
+    base: sqlite3.Connection = Depends(db.obtenir_connexion),
+    identifiant: str = Form(""),
+    mot_de_passe: str = Form(""),
+    jeton_csrf: str = Form("", alias=csrf.CHAMP),
+):
+    configuration = configuration_de(request)
+
+    # 1. CSRF (double soumission signée) : avant tout autre traitement.
+    if not csrf.verifier_connexion(
+        configuration.cle_secrete, request.cookies.get(csrf.NOM_COOKIE_CONNEXION), jeton_csrf
+    ):
+        raise HTTPException(status_code=403)
+
+    # 2. Limitation : refus AVANT tout calcul argon2, même avec le bon mot de passe.
+    cles = limitation.construire_cles(configuration, identifiant, limitation.ip_client(request, configuration))
+    if limitation.est_bloque(base, cles):
+        journal.warning("Connexion refusée : trop de tentatives")
+        raise HTTPException(status_code=429)
+
+    # 3. Vérification. Un seul calcul argon2 dans tous les cas (hash factice si l'identifiant est
+    #    inconnu) : même durée, même message. Les entrées hors bornes sont des échecs sans calcul.
+    compte = modele_formateur.lire(base)
+    reussite = False
+    if 0 < len(identifiant) <= IDENTIFIANT_MAX and 0 < len(mot_de_passe) <= mots_de_passe.LONGUEUR_MAX:
+        identifiant_connu = compte is not None and csrf.egaux(identifiant, compte.identifiant)
+        empreinte = compte.mot_de_passe_hash if identifiant_connu else None
+        if empreinte is not None:
+            reussite = mots_de_passe.verifier(empreinte, mot_de_passe)
+        else:
+            mots_de_passe.verifier_factice(mot_de_passe)
+
+    if not reussite:
+        limitation.enregistrer_echec(base, cles)
+        journal.info("Échec de connexion")
+        return _page_connexion(request, MESSAGE_ECHEC_CONNEXION, status_code=401)
+
+    # 4. Succès : rehachage éventuel, nouvelle session (le cookie présent avant la connexion
+    #    n'est jamais réutilisé et sa session est supprimée), compteur « compte » remis à zéro.
+    nouvelle_empreinte = (
+        mots_de_passe.hacher(mot_de_passe) if mots_de_passe.a_rehacher(compte.mot_de_passe_hash) else None
+    )
+    with db.transaction(base):
+        if nouvelle_empreinte is not None:
+            modele_formateur.mettre_a_jour_mot_de_passe(base, nouvelle_empreinte, compte.doit_changer_mdp)
+        sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
+        jeton, _ = sessions.creer(base, configuration, formateur_id=1)
+        limitation.enregistrer_succes(base, cles)
+    journal.info("Connexion réussie")
+
+    destination = "/formateur/mot-de-passe" if compte.doit_changer_mdp else "/formateur"
+    reponse = RedirectResponse(destination, status_code=303)
+    sessions.poser_cookie(reponse, configuration, jeton)
+    reponse.delete_cookie(csrf.NOM_COOKIE_CONNEXION, path="/", secure=True, httponly=True, samesite="strict")
+    return reponse
+
+
+# --- Déconnexion -------------------------------------------------------------------------------
+
+
+@routeur.post("/deconnexion", dependencies=[Depends(session_quelconque), Depends(verifier_csrf)])
+def deconnexion(request: Request, base: sqlite3.Connection = Depends(db.obtenir_connexion)):
+    sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
+    reponse = RedirectResponse("/connexion", status_code=303)
+    sessions.effacer_cookie(reponse)
+    return reponse
+
+
+# --- Changement du mot de passe ----------------------------------------------------------------
+
+
+def _page_mot_de_passe(
+    request: Request, jeton_csrf: str, etat: Etat, erreur: str | None = None, succes: str | None = None,
+    status_code: int = 200,
+):
+    return rendre(
+        request,
+        "formateur/mot_de_passe.html",
+        {
+            "csrf": jeton_csrf,
+            "erreur": erreur,
+            "succes": succes,
+            "obligatoire": etat is Etat.MOT_DE_PASSE_A_CHANGER,
+        },
+        status_code=status_code,
+    )
+
+
+@routeur.get("/formateur/mot-de-passe")
+def formulaire_mot_de_passe(request: Request, contexte: Contexte = Depends(formateur_ou_changement_mdp)):
+    return _page_mot_de_passe(request, contexte.csrf, contexte.etat)
+
+
+@routeur.post("/formateur/mot-de-passe", dependencies=[Depends(formateur_ou_changement_mdp), Depends(verifier_csrf)])
+def changer_mot_de_passe(
+    request: Request,
+    contexte: Contexte = Depends(formateur_ou_changement_mdp),
+    base: sqlite3.Connection = Depends(db.obtenir_connexion),
+    actuel: str = Form("", alias="mot_de_passe_actuel"),
+    nouveau: str = Form("", alias="nouveau_mot_de_passe"),
+    confirmation: str = Form(""),
+):
+    configuration = configuration_de(request)
+    compte = modele_formateur.lire(base)
+    if compte is None:
+        raise HTTPException(status_code=403)
+
+    # Ordre (4.2) : CSRF (dépendance) -> blocage -> ancien mot de passe -> confirmation -> règles -> différent.
+    cles = limitation.construire_cles(configuration, compte.identifiant, limitation.ip_client(request, configuration))
+    if limitation.est_bloque(base, cles):
+        journal.warning("Changement de mot de passe refusé : trop de tentatives")
+        raise HTTPException(status_code=429)
+
+    def refuser(message: str, status_code: int = 400):
+        return _page_mot_de_passe(request, contexte.csrf, contexte.etat, erreur=message, status_code=status_code)
+
+    if len(actuel) > mots_de_passe.LONGUEUR_MAX or not mots_de_passe.verifier(compte.mot_de_passe_hash, actuel):
+        limitation.enregistrer_echec(base, cles)  # compte comme un échec de connexion
+        journal.info("Échec de vérification du mot de passe actuel")
+        return refuser("Mot de passe actuel incorrect.")
+    if nouveau != confirmation:
+        return refuser("La confirmation ne correspond pas au nouveau mot de passe.")
+    try:
+        mots_de_passe.valider_nouveau_mot_de_passe(nouveau, compte.identifiant)
+    except mots_de_passe.ErreurMotDePasse as erreur:
+        return refuser(str(erreur))
+    if nouveau == actuel:
+        return refuser("Le nouveau mot de passe doit être différent du mot de passe actuel.")
+
+    empreinte = mots_de_passe.hacher(nouveau)
+    with db.transaction(base):
+        modele_formateur.mettre_a_jour_mot_de_passe(base, empreinte, False)  # mdp_env_hash inchangé
+        sessions.supprimer_toutes(base, contexte.session.formateur_id)  # y compris la session courante
+        jeton, session = sessions.creer(base, configuration, contexte.session.formateur_id)
+    journal.info("Mot de passe modifié")
+    reponse = _page_mot_de_passe(request, session.csrf, Etat.NORMAL, succes="Mot de passe modifié.")
+    sessions.poser_cookie(reponse, configuration, jeton)
+    return reponse

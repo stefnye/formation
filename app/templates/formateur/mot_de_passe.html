@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block titre %}Changer mon mot de passe{% endblock %}
+{% block contenu %}
+<h1>Changer mon mot de passe</h1>
+{% if obligatoire %}<p>Vous devez choisir un nouveau mot de passe avant de continuer.</p>{% endif %}
+{% if erreur %}<p role="alert">{{ erreur }}</p>{% endif %}
+{% if succes %}<p role="status">{{ succes }}</p>{% endif %}
+<form method="post" action="/formateur/mot-de-passe">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="mot_de_passe_actuel">Mot de passe actuel</label>
+  <input type="password" id="mot_de_passe_actuel" name="mot_de_passe_actuel" maxlength="256" autocomplete="current-password" required>
+  <label for="nouveau_mot_de_passe">Nouveau mot de passe (12 caractères au moins)</label>
+  <input type="password" id="nouveau_mot_de_passe" name="nouveau_mot_de_passe" minlength="12" maxlength="256" autocomplete="new-password" required>
+  <label for="confirmation">Confirmation du nouveau mot de passe</label>
+  <input type="password" id="confirmation" name="confirmation" minlength="12" maxlength="256" autocomplete="new-password" required>
+  <button type="submit">Changer le mot de passe</button>
+</form>
+{% endblock %}
