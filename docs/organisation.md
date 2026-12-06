@@ -4,6 +4,7 @@
 - **opus-architecte** : conception, sécurité, arbitrage des blocages, mise à jour des règles.
 - **sonnet-developpeur** : implémentation des tâches définies par l'architecte.
 - **haiku-assistant** : CSS, textes, tests simples, documentation.
+- **sonnet-testeur** : tests de régression et tests fonctionnels de bout en bout (navigateur réel). Signale les défauts sans corriger le code applicatif : sonnet-developpeur corrige, opus-architecte arbitre les défauts de sécurité. Il passe avant chaque validation d'étape par le formateur.
 
 Les agents sont définis dans `.claude/agents/`. Claude Code les appelle comme sous-agents, chacun avec son modèle.
 

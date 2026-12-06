@@ -60,6 +60,7 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - **Opus** : conception, modèle de menaces, revue de sécurité avant chaque mise en ligne, validation des règles RGPD.
 - **Sonnet** : développement principal (modèles de données, routes, logique d'émargement, pages, signature, export PDF, purge).
 - **Haiku** : CSS sobre, textes français, tests unitaires simples, documentation d'installation (README).
+- **Sonnet testeur** (`sonnet-testeur`) : tests de régression et tests fonctionnels de bout en bout en navigateur réel, avant chaque validation d'étape et après chaque correction. Ne modifie pas le code applicatif.
 
 Règle de travail : Opus valide la conception avant que Sonnet ne code la partie authentification et émargement. Haiku ne touche pas aux fichiers de sécurité sans relecture d'Opus.
 
