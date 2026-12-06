@@ -59,7 +59,7 @@ def test_atomicite_le_diagnostic_ne_decide_pas(donnees, connexion, monkeypatch):
     assert not connexion.in_transaction
 
 
-def test_atomicite_course_reelle(donnees, connexion, configuration):
+def test_atomicite_ajout_par_une_autre_connexion(donnees, connexion, configuration):
     """Une demi-journée ajoutée par une autre connexion est vue par l'UPDATE conditionnel."""
     from app import db
 

@@ -112,6 +112,13 @@ def test_valeurs_identiques_sur_demi_journee_verrouillee_sans_ecriture(donnees, 
     assert connexion.total_changes == avant  # aucune ligne écrite
 
 
+def test_valeurs_identiques_sur_demi_journee_libre_sans_ecriture(donnees, connexion):
+    avant = connexion.total_changes
+    assert demi_journees.modifier(connexion, donnees.matin.id, date(2027, 1, 11), "matin", "09:00") is Resultat.OK
+    assert connexion.total_changes == avant  # `OK` sans réécrire les mêmes valeurs
+    assert demi_journees.lire(connexion, donnees.matin.id) == donnees.matin
+
+
 def test_atomicite_suppression_et_modification(donnees, connexion, monkeypatch):
     """Si l'écriture était précédée d'une lecture `a_des_emargements`, ce faux « toujours faux » la tromperait."""
     donnees.emarger(donnees.premier.id, donnees.matin.id)
@@ -122,7 +129,7 @@ def test_atomicite_suppression_et_modification(donnees, connexion, monkeypatch):
     assert _compte(connexion, "emargements") == 1
 
 
-def test_atomicite_course_reelle(donnees, connexion, configuration):
+def test_atomicite_emargement_valide_avant_la_suppression(donnees, connexion, configuration):
     """Un émargement validé par une autre connexion entre deux requêtes est vu par l'écriture conditionnelle."""
     from app import db
 
@@ -132,6 +139,18 @@ def test_atomicite_course_reelle(donnees, connexion, configuration):
         assert demi_journees.supprimer(autre, donnees.matin.id) is Resultat.VERROUILLEE
     finally:
         autre.close()
+
+
+def test_emargements_ne_lit_jamais_la_signature(donnees, connexion):
+    donnees.emarger(donnees.premier.id, donnees.matin.id)
+    requetes = []
+    connexion.set_trace_callback(requetes.append)
+    try:
+        demi_journees.emargements(connexion, donnees.matin.id)
+    finally:
+        connexion.set_trace_callback(None)
+    assert requetes and all("emargements" in r.lower() for r in requetes)
+    assert not [r for r in requetes if "signature" in r.lower()]
 
 
 def test_emargements_sans_signature(donnees, connexion):

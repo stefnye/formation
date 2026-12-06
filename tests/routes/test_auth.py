@@ -438,8 +438,7 @@ def test_connexion_abandonnee_si_le_mot_de_passe_change_pendant_la_verification(
     navigateur, outils, connexion, mots_de_passe_test, monkeypatch, caplog
 ):
     hash_autre = _course_connexion(monkeypatch, connexion, mots_de_passe_test)
-    with caplog.at_level("WARNING", logger="emargement.auth"):
-        reponse = outils.se_connecter(navigateur)
+    reponse = outils.se_connecter(navigateur)
     _affirmer_connexion_abandonnee(reponse, navigateur, connexion, hash_autre)
     assert "Connexion abandonnée : mot de passe modifié entre-temps" in caplog.text
 
@@ -463,3 +462,33 @@ def test_rehachage_force_sans_course(navigateur, outils, connexion, mots_de_pass
     assert nouveau != ancien
     assert mots_de_passe.verifier(nouveau, mots_de_passe_test.initial)
     assert compte(connexion).doit_changer_mdp is True  # le rehachage ne touche pas à l'état du compte
+
+
+def test_rehachage_passe_par_l_ecriture_conditionnelle(navigateur, outils, connexion, mots_de_passe_test, monkeypatch):
+    """Le rehachage appelle `remplacer_mot_de_passe_si_inchange(base, hash vérifié, nouveau)` et jamais
+    l'écriture inconditionnelle `mettre_a_jour_mot_de_passe` (qui restaurerait l'ancien mot de passe en cas de course)."""
+    ancien = compte(connexion).mot_de_passe_hash
+    monkeypatch.setattr(mots_de_passe, "a_rehacher", lambda *_: True)
+    conditionnels, inconditionnels = [], []
+    vrai_conditionnel = modele_formateur.remplacer_mot_de_passe_si_inchange
+
+    def espion_conditionnel(base, ancien_hash, nouveau_hash):
+        conditionnels.append((ancien_hash, nouveau_hash))
+        return vrai_conditionnel(base, ancien_hash, nouveau_hash)
+
+    monkeypatch.setattr(modele_formateur, "remplacer_mot_de_passe_si_inchange", espion_conditionnel)
+    monkeypatch.setattr(modele_formateur, "mettre_a_jour_mot_de_passe", lambda *a, **k: inconditionnels.append(a))
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert len(conditionnels) == 1 and inconditionnels == []
+    hash_verifie, nouveau = conditionnels[0]
+    assert hash_verifie == ancien and nouveau != ancien
+    assert mots_de_passe.verifier(nouveau, mots_de_passe_test.initial)
+    assert compte(connexion).mot_de_passe_hash == nouveau
+
+
+def test_pas_de_rehachage_sans_necessite(navigateur, outils, monkeypatch):
+    """Condition de rehachage : un hash à jour n'est pas réécrit."""
+    appels = []
+    monkeypatch.setattr(modele_formateur, "remplacer_mot_de_passe_si_inchange", lambda *a, **k: appels.append(a))
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert appels == []

@@ -97,32 +97,38 @@ INTERDITS_DANS_LES_JOURNAUX = (
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
-JOURNAUX_SURVEILLES = ("emargement", "uvicorn")  # le journal « httpx » des tests (URL) n'existe pas en production
+JOURNAUX_EXCLUS = ("httpx", "httpcore")  # journaux des clients de test (URL des requêtes) : absents en production
+
+
+def enregistrements_du_test(caplog) -> list[logging.LogRecord]:
+    """Enregistrements des trois phases (setup, call, teardown).
+
+    `caplog.text` et `caplog.records` ne portent, au démontage, que la phase « teardown » : toute lecture
+    des journaux d'un test passe par cette aide (sans quoi un contrôle passerait à vide).
+    """
+    return [r for phase in ("setup", "call", "teardown") for r in caplog.get_records(phase)]
 
 
 @pytest.fixture
 def hygiene_sortie(capsys, caplog):
-    """Aucune sortie standard ni d'erreur, journaux sans identifiant, mot de passe, clé ni IP.
+    """Aucune sortie standard ni d'erreur, journaux sans identifiant, mot de passe, clé, IP ni jeton.
 
     Activée automatiquement (autouse) par `tests/securite/conftest.py` et `tests/routes/conftest.py` ;
-    à activer à la main (`pytestmark`) ailleurs.
+    à activer à la main (`pytestmark`) ailleurs. Testée par `tests/test_hygiene_sortie.py`.
     """
     caplog.set_level(logging.DEBUG)
     yield
     sortie = capsys.readouterr()
     assert sortie.out == ""
     assert sortie.err == ""
-    # `caplog.text` et `caplog.records` ne portent, au démontage, que la phase « teardown » : on lit les
-    # enregistrements de chaque phase (sans quoi le contrôle passerait à vide sur les journaux du test).
-    enregistrements = [
-        r for phase in ("setup", "call", "teardown") for r in caplog.get_records(phase)
-    ]
+    enregistrements = enregistrements_du_test(caplog)
     texte = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in enregistrements)
     for interdit in INTERDITS_DANS_LES_JOURNAUX:
         assert interdit not in texte
     for enregistrement in enregistrements:
-        if enregistrement.name.split(".")[0] in JOURNAUX_SURVEILLES:
-            assert not MOTIF_JETON_43.search(enregistrement.getMessage()), "jeton probable dans un journal"
+        if enregistrement.name.split(".")[0] not in JOURNAUX_EXCLUS:
+            corps = f"{enregistrement.getMessage()} {enregistrement.exc_text or ''}"
+            assert not MOTIF_JETON_43.search(corps), "jeton probable dans un journal"
 
 
 @pytest.fixture

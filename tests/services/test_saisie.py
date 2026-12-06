@@ -44,6 +44,10 @@ class TestTexte:
     def test_espaces_reduits(self):
         assert saisie.texte("  Jean   Pierre ", "prenom", 100) == "Jean Pierre"
 
+    @pytest.mark.parametrize("valeur", ["a\tb", "a\x85b", "a\nb"])
+    def test_autres_espaces_normalises(self, valeur):
+        assert saisie.texte(valeur, "nom", 100) == "a b"
+
     @pytest.mark.parametrize("valeur", ["<script>", "O'Brien", 'a"b', "a&b"])
     def test_autres_caracteres_acceptes_tels_quels(self, valeur):
         assert saisie.texte(valeur, "nom", 100) == valeur
