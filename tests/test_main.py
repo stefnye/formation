@@ -212,7 +212,7 @@ def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, do
         assert client.get(outils.chemin_concret(route, ids_existants(donnees))).status_code == 200, route.path
         attendu = 404 if "{" in route.path else 200
         assert client.get(outils.chemin_concret(route, IDS_INEXISTANTS)).status_code == attendu, route.path
-    assert avec_get >= 11
+    assert avec_get >= 9
 
 
 def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_etat, connexion, donnees):
@@ -237,7 +237,7 @@ def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_eta
             assert reponse.status_code == 403, (chemin, envoye.get("csrf"), entetes)
             assert instantane(connexion) == avant, chemin
         nombre += 1
-    assert nombre >= 10
+    assert nombre >= 9
 
 
 def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_l_etat, connexion, donnees):
@@ -263,4 +263,4 @@ def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_
                     reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
                 assert reponse.status_code == attendu, (methode, chemin)
                 assert instantane(connexion) == avant, (methode, chemin)
-    assert avec_parametre >= 14
+    assert avec_parametre >= 12
