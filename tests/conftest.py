@@ -112,9 +112,15 @@ def hygiene_sortie(capsys, caplog):
     sortie = capsys.readouterr()
     assert sortie.out == ""
     assert sortie.err == ""
+    # `caplog.text` et `caplog.records` ne portent, au démontage, que la phase « teardown » : on lit les
+    # enregistrements de chaque phase (sans quoi le contrôle passerait à vide sur les journaux du test).
+    enregistrements = [
+        r for phase in ("setup", "call", "teardown") for r in caplog.get_records(phase)
+    ]
+    texte = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in enregistrements)
     for interdit in INTERDITS_DANS_LES_JOURNAUX:
-        assert interdit not in caplog.text
-    for enregistrement in caplog.records:
+        assert interdit not in texte
+    for enregistrement in enregistrements:
         if enregistrement.name.split(".")[0] in JOURNAUX_SURVEILLES:
             assert not MOTIF_JETON_43.search(enregistrement.getMessage()), "jeton probable dans un journal"
 
