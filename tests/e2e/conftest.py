@@ -50,6 +50,7 @@ class Site:
     identifiant: str
     mot_de_passe_initial: str = field(repr=False)
     secrets_factices: tuple[str, ...] = field(repr=False, default=())
+    base: Path | None = field(repr=False, default=None)  # fichier SQLite du site de test
 
 
 def _port_libre() -> socket.socket:
@@ -84,15 +85,21 @@ def hygiene_e2e(capsys, caplog):
 
 
 @pytest.fixture
-def site(tmp_path, hygiene_e2e):
-    """Serveur uvicorn réel (fil dédié, 127.0.0.1, port libre), base temporaire, secrets aléatoires."""
+def site(tmp_path, hygiene_e2e, request):
+    """Serveur uvicorn réel (fil dédié, 127.0.0.1, port libre), base temporaire, secrets aléatoires.
+
+    Paramétrage indirect facultatif : `@pytest.mark.parametrize("site", [15], indirect=True)` fixe la
+    tolérance du QR (0 par défaut).
+    """
+    tolerance = getattr(request, "param", 0)
     sock = _port_libre()
     port = sock.getsockname()[1]
     origine = f"http://localhost:{port}"
     cle = secrets.token_urlsafe(48)
     mdp = secrets.token_urlsafe(24)
     (tmp_path / "emargement.toml").write_text(
-        f'[application]\nurl_publique = "{origine}"\n[base]\nchemin = "{tmp_path / "e2e.sqlite3"}"\n',
+        f'[application]\nurl_publique = "{origine}"\n[emargement]\ntolerance_qr_minutes = {tolerance}\n'
+        f'[base]\nchemin = "{tmp_path / "e2e.sqlite3"}"\n',
         encoding="utf-8",
     )
     env = {
@@ -113,7 +120,7 @@ def site(tmp_path, hygiene_e2e):
         pytest.fail("Le serveur de test n'a pas démarré.")
     hygiene_e2e.extend([cle, mdp])
     try:
-        yield Site(origine, IDENTIFIANT, mdp, (cle, mdp))
+        yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3")
     finally:
         serveur.should_exit = True
         fil.join(timeout=10)
@@ -173,3 +180,23 @@ def tiers():
     yield serveur
     serveur.shutdown()
     serveur.server_close()
+
+
+def connecter_en_mode_normal(page, site) -> str:
+    """Connexion avec le mot de passe initial, puis changement obligatoire : renvoie le nouveau mot de passe.
+
+    Arrive sur le tableau de bord (état « normal » : les pages de gestion sont accessibles).
+    """
+    nouveau = secrets.token_urlsafe(24)
+    page.goto(f"{site.origine}/connexion")
+    page.get_by_label("Identifiant").fill(site.identifiant)
+    page.get_by_label("Mot de passe").fill(site.mot_de_passe_initial)
+    page.get_by_role("button", name="Se connecter").click()
+    page.wait_for_url(f"{site.origine}/formateur/mot-de-passe")
+    page.get_by_label("Mot de passe actuel").fill(site.mot_de_passe_initial)
+    page.get_by_label("Nouveau mot de passe", exact=False).first.fill(nouveau)
+    page.get_by_label("Confirmation du nouveau mot de passe").fill(nouveau)
+    page.get_by_role("button", name="Changer le mot de passe").click()
+    page.get_by_role("status").wait_for()
+    page.goto(f"{site.origine}/formateur")
+    return nouveau
