@@ -1,7 +1,7 @@
 /*
  * Feuille de style unique de l'application d'émargement.
  * Sobre, sans dépendance externe (polices système uniquement), sans style en ligne (CSP style-src 'self').
- * Les gabarits n'utilisent pas de classes : le style cible les éléments HTML.
+ * Le style cible surtout les éléments HTML ; les classes des pages formateur sont en fin de fichier.
  * Cibles tactiles : 44 px minimum. Contrastes : texte 17:1 environ, boutons 8:1 environ.
  */
 
@@ -300,5 +300,227 @@ hr {
 
   button + button {
     margin-left: 0;
+  }
+}
+
+/* ==========================================================
+   Classes des pages formateur (contrat H2, conception 11)
+   ========================================================== */
+
+/* Enveloppe de tableau : défilement horizontal si la largeur manque.
+   À placer sur le <div> qui entoure le <table>. */
+.tableau {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 0 1rem;
+}
+
+.tableau:focus-visible {
+  outline: 3px solid #0a4d8c;
+  outline-offset: 2px;
+}
+
+.tableau table {
+  margin: 0;
+}
+
+/* Groupe d'actions : boutons et liens côte à côte, retour à la ligne possible */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.actions > * {
+  margin: 0;
+}
+
+.actions form {
+  margin: 0;
+}
+
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+}
+
+.actions button + button {
+  margin-left: 0;
+}
+
+/* Formulaire sur une seule ligne (ajout rapide, suppression, filtre) */
+form.formulaire-en-ligne {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.formulaire-en-ligne label {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+.formulaire-en-ligne input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+.formulaire-en-ligne select {
+  flex: 1 1 12rem;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+
+.formulaire-en-ligne button {
+  margin: 0;
+}
+
+/* Messages : texte d'abord, couleur ensuite ; jamais la couleur seule */
+.message-erreur,
+.message-avertissement,
+.message-info {
+  max-width: 40rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 4px;
+}
+
+.message-erreur {
+  color: #7a1212;
+  background: #fbe9e9;
+  border-color: #a4161a;
+}
+
+.message-avertissement {
+  color: #5c3b00;
+  background: #fff4d6;
+  border-color: #8a5a00;
+}
+
+.message-info {
+  color: #0a3d62;
+  background: #e8f1fa;
+  border-color: #0a4d8c;
+}
+
+.message-erreur p,
+.message-avertissement p,
+.message-info p {
+  margin: 0;
+}
+
+/* Boutons secondaires : contour seul */
+.bouton-secondaire {
+  color: #0a4d8c;
+  background: #ffffff;
+  border-color: #0a4d8c;
+}
+
+.bouton-secondaire:hover:not(:disabled) {
+  color: #083b6b;
+  background: #e8f1fa;
+  border-color: #083b6b;
+}
+
+/* Boutons destructifs (suppression) */
+.bouton-danger {
+  color: #ffffff;
+  background: #a4161a;
+  border-color: #a4161a;
+}
+
+.bouton-danger:hover:not(:disabled) {
+  color: #ffffff;
+  background: #7f1115;
+  border-color: #7f1115;
+}
+
+/* Mention « modification impossible » : pastille sobre, texte gras */
+.verrouille {
+  display: inline-block;
+  margin: 0 0 1rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #1c1c1c;
+  background: #e6e6e6;
+  border: 1px solid #595959;
+  border-radius: 4px;
+}
+
+/* Libellé public « NOM P. » (listes publique et kiosque) */
+.libelle-public {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+/* Cellule d'absence : vide, jamais barrée ni signée */
+.case-vide {
+  min-width: 6rem;
+  min-height: 44px;
+  background: #ffffff;
+  text-decoration: none;
+  border: 1px solid #767676;
+}
+
+/* Page QR (projection) : fond blanc, marge blanche, QR entièrement visible
+   à 1280 x 720 (la hauteur retranche l'en-tête et le titre). */
+.qr {
+  box-sizing: border-box;
+  display: block;
+  aspect-ratio: 1 / 1;
+  width: min(80vmin, 32rem, calc(100vh - 14rem));
+  max-width: 100%;
+  margin: 0 0 1rem;
+  padding: 1rem;
+  background: #ffffff;
+  border: 0;
+}
+
+.qr img,
+.qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* URL du QR : lisible, coupure de ligne autorisée */
+.qr-url {
+  display: block;
+  max-width: 40rem;
+  margin: 0 0 1rem;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+/* Heures d'ouverture et de fermeture du QR, en gros caractères */
+.fenetre-qr {
+  margin: 0 0 1rem;
+  font-size: clamp(1.25rem, 2.5vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* Petits écrans : tableaux défilants et formulaires pleine largeur */
+@media (max-width: 40rem) {
+  .tableau table {
+    min-width: 32rem;
+  }
+
+  .formulaire-en-ligne label,
+  .formulaire-en-ligne input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+  .formulaire-en-ligne select {
+    flex-basis: 100%;
+  }
+
+  .actions a,
+  .actions button {
+    flex: 1 1 auto;
   }
 }
