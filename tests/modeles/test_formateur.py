@@ -74,3 +74,16 @@ def test_repr_sans_donnees_sensibles(connexion):
     texte = repr(formateur.lire(connexion))
     assert "marie-secrete" not in texte
     assert "$argon2id" not in texte
+
+
+def test_remplacer_mot_de_passe_si_inchange_renvoie_un(connexion):
+    formateur.inserer(connexion, "marie", H1, H2)
+    assert formateur.remplacer_mot_de_passe_si_inchange(connexion, H1, H3) == 1
+    f = formateur.lire(connexion)
+    assert (f.mot_de_passe_hash, f.doit_changer_mdp, f.mdp_env_hash) == (H3, True, H2)
+
+
+def test_remplacer_mot_de_passe_si_inchange_renvoie_zero_sans_ecrire(connexion):
+    formateur.inserer(connexion, "marie", H1, H2)
+    assert formateur.remplacer_mot_de_passe_si_inchange(connexion, H3, H2) == 0
+    assert formateur.lire(connexion) == formateur.Formateur("marie", H1, True, H2)

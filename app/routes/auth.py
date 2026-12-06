@@ -113,15 +113,27 @@ def connexion(
     nouvelle_empreinte = (
         mots_de_passe.hacher(mot_de_passe) if mots_de_passe.a_rehacher(compte.mot_de_passe_hash) else None
     )
-    with db.transaction(base):
-        if nouvelle_empreinte is not None:
-            modele_formateur.mettre_a_jour_mot_de_passe(base, nouvelle_empreinte, compte.doit_changer_mdp)
-        sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
-        jeton, _ = sessions.creer(base, configuration, formateur_id=1)
-        limitation.confirmer_succes(base, cles, reservation)
+    try:
+        with db.transaction(base):
+            # Relecture dans la transaction (BEGIN IMMEDIATE) : si le hash n'est plus celui qui a été
+            # vérifié (changement de mot de passe pendant le calcul argon2), aucune session n'est créée.
+            courant = modele_formateur.lire(base)
+            if courant is None or courant.mot_de_passe_hash != compte.mot_de_passe_hash:
+                raise _MotDePasseDejaModifie
+            if nouvelle_empreinte is not None and not modele_formateur.remplacer_mot_de_passe_si_inchange(
+                base, compte.mot_de_passe_hash, nouvelle_empreinte
+            ):
+                raise _MotDePasseDejaModifie
+            sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
+            jeton, _ = sessions.creer(base, configuration, formateur_id=1)
+            limitation.confirmer_succes(base, cles, reservation)
+    except _MotDePasseDejaModifie:
+        # La réservation de tentative reste comptée comme un échec.
+        journal.warning("Connexion abandonnée : mot de passe modifié entre-temps")
+        return _page_connexion(request, MESSAGE_ECHEC_CONNEXION, status_code=401)
     journal.info("Connexion réussie")
 
-    destination = "/formateur/mot-de-passe" if compte.doit_changer_mdp else "/formateur"
+    destination = "/formateur/mot-de-passe" if courant.doit_changer_mdp else "/formateur"
     reponse = RedirectResponse(destination, status_code=303)
     sessions.poser_cookie(reponse, configuration, jeton)
     reponse.delete_cookie(csrf.NOM_COOKIE_CONNEXION, path="/", secure=True, httponly=True, samesite="strict")

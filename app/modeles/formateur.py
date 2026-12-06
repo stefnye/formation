@@ -51,5 +51,19 @@ def mettre_a_jour_mot_de_passe(
     )
 
 
+def remplacer_mot_de_passe_si_inchange(
+    connexion: sqlite3.Connection, ancien_hash: str, nouveau_hash: str
+) -> int:
+    """Rehachage conditionnel : n'écrit que si le hash en base est encore `ancien_hash`.
+
+    Renvoie le nombre de lignes modifiées (1, ou 0 si le mot de passe a changé entre-temps).
+    `doit_changer_mdp` et `mdp_env_hash` ne sont jamais touchés.
+    """
+    return connexion.execute(
+        "UPDATE formateur SET mot_de_passe_hash = ? WHERE id = 1 AND mot_de_passe_hash = ?",
+        (nouveau_hash, ancien_hash),
+    ).rowcount
+
+
 def mettre_a_jour_mdp_env_hash(connexion: sqlite3.Connection, mdp_env_hash: str) -> None:
     connexion.execute("UPDATE formateur SET mdp_env_hash = ? WHERE id = 1", (mdp_env_hash,))

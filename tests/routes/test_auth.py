@@ -409,3 +409,57 @@ def test_changement_abandonne_si_le_mot_de_passe_a_change_entre_temps(
     apres = compte(connexion)
     assert apres.mot_de_passe_hash == HASH_CONCURRENT and apres.doit_changer_mdp is True
     assert connexion.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1  # session non supprimée
+
+
+# --- C1 : course connexion / changement de mot de passe ---
+def _course_connexion(monkeypatch, connexion, mots_de_passe_test):
+    """`verifier` remplace, par une autre connexion SQLite, le hash en base puis répond « bon »."""
+    hash_autre = mots_de_passe.hacher(mots_de_passe_test.autre)
+
+    def verifier_puis_changer(empreinte, mdp):
+        connexion.execute("UPDATE formateur SET mot_de_passe_hash = ?", (hash_autre,))
+        return True
+
+    monkeypatch.setattr(mots_de_passe, "verifier", verifier_puis_changer)
+    return hash_autre
+
+
+def _affirmer_connexion_abandonnee(reponse, navigateur, connexion, hash_autre):
+    assert reponse.status_code == 401
+    assert "Identifiant ou mot de passe incorrect." in reponse.text
+    assert cookies_de_session(reponse) == []
+    assert sessions.NOM_COOKIE not in navigateur.cookies
+    assert connexion.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+    assert compte(connexion).mot_de_passe_hash == hash_autre
+    assert connexion.execute("SELECT COUNT(*) FROM tentatives_connexion WHERE cle LIKE 'compte:%'").fetchone()[0] == 1
+
+
+def test_connexion_abandonnee_si_le_mot_de_passe_change_pendant_la_verification(
+    navigateur, outils, connexion, mots_de_passe_test, monkeypatch, caplog
+):
+    hash_autre = _course_connexion(monkeypatch, connexion, mots_de_passe_test)
+    with caplog.at_level("WARNING", logger="emargement.auth"):
+        reponse = outils.se_connecter(navigateur)
+    _affirmer_connexion_abandonnee(reponse, navigateur, connexion, hash_autre)
+    assert "Connexion abandonnée : mot de passe modifié entre-temps" in caplog.text
+
+
+def test_course_avec_rehachage_ne_restaure_pas_l_ancien_mot_de_passe(
+    navigateur, outils, connexion, mots_de_passe_test, monkeypatch
+):
+    hash_autre = _course_connexion(monkeypatch, connexion, mots_de_passe_test)
+    monkeypatch.setattr(mots_de_passe, "a_rehacher", lambda *_: True)
+    reponse = outils.se_connecter(navigateur)
+    _affirmer_connexion_abandonnee(reponse, navigateur, connexion, hash_autre)
+
+
+def test_rehachage_force_sans_course(navigateur, outils, connexion, mots_de_passe_test, monkeypatch):
+    ancien = compte(connexion).mot_de_passe_hash
+    monkeypatch.setattr(mots_de_passe, "a_rehacher", lambda *_: True)
+    reponse = outils.se_connecter(navigateur)
+    assert reponse.status_code == 303
+    assert sessions.NOM_COOKIE in navigateur.cookies
+    nouveau = compte(connexion).mot_de_passe_hash
+    assert nouveau != ancien
+    assert mots_de_passe.verifier(nouveau, mots_de_passe_test.initial)
+    assert compte(connexion).doit_changer_mdp is True  # le rehachage ne touche pas à l'état du compte
