@@ -2,5 +2,26 @@
 {% block titre %}Tableau de bord{% endblock %}
 {% block contenu %}
 <h1>Tableau de bord</h1>
-<p>Bienvenue. La gestion des formations sera disponible prochainement.</p>
+<p><a href="/formateur/formations/nouvelle">Nouvelle formation</a></p>
+<h2>Formations</h2>
+{% if formations %}
+<div class="tableau" tabindex="0" aria-label="Liste des formations">
+  <table>
+    <thead>
+      <tr><th scope="col">Formation</th><th scope="col">Du</th><th scope="col">Au</th></tr>
+    </thead>
+    <tbody>
+      {% for f in formations %}
+      <tr>
+        <td><a href="/formateur/formations/{{ f.id }}">{{ f.nom }}</a></td>
+        <td>{{ f.date_debut | date_courte }}</td>
+        <td>{{ f.date_fin | date_courte }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="message-info">Aucune formation pour le moment.</p>
+{% endif %}
 {% endblock %}

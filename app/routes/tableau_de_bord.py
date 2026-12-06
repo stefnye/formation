@@ -1,10 +1,14 @@
-"""Tableau de bord du formateur (page minimale à l'étape 2)."""
+"""Tableau de bord du formateur : liste des formations (route 7, D7)."""
 
 from __future__ import annotations
+
+import sqlite3
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 
+from app import db
+from app.modeles import formations
 from app.routes import rendre
 from app.securite.dependances import Contexte, formateur_requis
 
@@ -18,5 +22,13 @@ def accueil() -> RedirectResponse:
 
 
 @routeur.get("/formateur")
-def tableau_de_bord(request: Request, contexte: Contexte = Depends(formateur_requis)):
-    return rendre(request, "formateur/tableau_de_bord.html", {"csrf": contexte.csrf})
+def tableau_de_bord(
+    request: Request,
+    contexte: Contexte = Depends(formateur_requis),
+    base: sqlite3.Connection = Depends(db.obtenir_connexion),
+):
+    return rendre(
+        request,
+        "formateur/tableau_de_bord.html",
+        {"csrf": contexte.csrf, "formations": formations.lister(base)},
+    )

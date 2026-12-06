@@ -185,8 +185,20 @@ def outils():
             trouves.extend(appels(sous))
         return trouves
 
+    def chemin_concret(route, ids: dict[str, int]) -> str:
+        """Remplace chaque `{..._id}` du chemin de la route (ou d'une chaîne) par l'identifiant voulu."""
+        chemin = route if isinstance(route, str) else route.path
+        for nom in re.findall(r"\{([a-z_]+)\}", chemin):
+            chemin = chemin.replace("{" + nom + "}", str(ids[nom]))
+        return chemin
+
     return SimpleNamespace(
-        jeton_csrf=jeton_csrf, se_connecter=se_connecter, jeton_de_page=jeton_de_page, routes=routes, appels=appels
+        jeton_csrf=jeton_csrf,
+        se_connecter=se_connecter,
+        jeton_de_page=jeton_de_page,
+        routes=routes,
+        appels=appels,
+        chemin_concret=chemin_concret,
     )
 
 
@@ -240,8 +252,15 @@ def client_dans_l_etat(connexion, configuration, outils):
             assert outils.se_connecter(client).headers["location"] == "/formateur"
             return client, outils.jeton_de_page(client, "/formateur")
         assert etat == "kiosque"
-        connexion.execute("PRAGMA foreign_keys = OFF")  # la demi-journée n'existe pas avant l'étape 3
-        jeton, session = sessions.creer(connexion, configuration, 1, kiosque_demi_journee_id=1)
+        from datetime import date
+
+        from app.modeles import demi_journees, formations
+
+        formation = formations.creer(connexion, "Formation du kiosque", date(2027, 1, 11), date(2027, 1, 12))
+        seance = demi_journees.creer(connexion, formation.id, date(2027, 1, 11), "matin", "09:00")
+        jeton, session = sessions.creer(
+            connexion, configuration, 1, kiosque_demi_journee_id=seance.demi_journee_id
+        )
         client.cookies.set(sessions.NOM_COOKIE, jeton, domain="testserver.local")
         return client, session.csrf
 
@@ -295,3 +314,10 @@ def donnees(connexion):
         second=second,
         emarger=emarger,
     )
+
+
+@pytest.fixture
+def formateur(application, client_dans_l_etat):
+    """Formateur connecté en mode normal : `formateur.client` (https) et `formateur.csrf` (jeton de session)."""
+    client, jeton = client_dans_l_etat(application, "normal")
+    return SimpleNamespace(client=client, csrf=jeton)

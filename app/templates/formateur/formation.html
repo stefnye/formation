@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block titre %}{{ formation.nom }}{% endblock %}
+{% block contenu %}
+<h1>{{ formation.nom }}</h1>
+<p>Du {{ formation.date_debut | date_courte }} au {{ formation.date_fin | date_courte }}</p>
+<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/modifier">Modifier la formation</a></p>
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+
+<h2>Demi-journées</h2>
+{% if seances %}
+<div class="tableau" tabindex="0" aria-label="Liste des demi-journées">
+  <table>
+    <thead>
+      <tr><th scope="col">Date</th><th scope="col">Créneau</th><th scope="col">Heure de début</th><th scope="col">État</th><th scope="col">Liens</th></tr>
+    </thead>
+    <tbody>
+      {% for s in seances %}
+      <tr>
+        <td>{{ s.demi_journee.date | date_avec_jour }}</td>
+        <td>{{ s.demi_journee.creneau | creneau }}</td>
+        <td>{{ s.demi_journee.heure_debut }}</td>
+        <td>{% if s.verrouillee %}<span class="verrouille">Verrouillée : émargements enregistrés</span>{% endif %}</td>
+        <td>
+          <div class="actions">
+            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}">Détail</a>
+            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}/qr">QR code</a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="message-info">Aucune demi-journée pour le moment.</p>
+{% endif %}
+
+<h3>Ajouter une demi-journée</h3>
+<form class="formulaire-en-ligne" method="post" action="/formateur/formations/{{ formation.id }}/demi-journees">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="dj_date">Date</label>
+  <input type="date" id="dj_date" name="date" value="{{ saisie_demi_journee.date or '' }}" min="{{ formation.date_debut }}" max="{{ formation.date_fin }}" required>
+  <label for="dj_creneau">Créneau</label>
+  <select id="dj_creneau" name="creneau" required>
+    <option value="matin"{% if saisie_demi_journee.creneau == 'matin' %} selected{% endif %}>Matin</option>
+    <option value="apres_midi"{% if saisie_demi_journee.creneau == 'apres_midi' %} selected{% endif %}>Après-midi</option>
+  </select>
+  <label for="dj_heure">Heure de début</label>
+  <input type="time" id="dj_heure" name="heure" value="{{ saisie_demi_journee.heure or '' }}" required>
+  <button type="submit">Ajouter</button>
+</form>
+
+<h2>Candidats</h2>
+{% if homonymes %}<div class="message-avertissement" role="status"><p>{{ message_homonymes }}</p></div>{% endif %}
+{% if candidats %}
+<div class="tableau" tabindex="0" aria-label="Liste des candidats">
+  <table>
+    <thead>
+      <tr><th scope="col">Nom complet</th><th scope="col">Numéro</th><th scope="col">Libellé affiché aux candidats</th><th scope="col">Action</th></tr>
+    </thead>
+    <tbody>
+      {% for ligne in candidats %}
+      <tr>
+        <td>{{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}</td>
+        <td>{% if ligne.numero %}({{ ligne.numero }}){% endif %}</td>
+        <td class="libelle-public">{{ ligne.libelle }}</td>
+        <td><div class="actions"><a href="/formateur/candidats/{{ ligne.candidat.id }}/modifier">Modifier</a></div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="message-info">Aucun candidat pour le moment.</p>
+{% endif %}
+
+<h3>Ajouter un candidat</h3>
+<form class="formulaire-en-ligne" method="post" action="/formateur/formations/{{ formation.id }}/candidats">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="c_nom">Nom</label>
+  <input type="text" id="c_nom" name="nom" value="{{ saisie_candidat.nom or '' }}" maxlength="100" required>
+  <label for="c_prenom">Prénom</label>
+  <input type="text" id="c_prenom" name="prenom" value="{{ saisie_candidat.prenom or '' }}" maxlength="100" required>
+  <button type="submit">Ajouter</button>
+</form>
+{% endblock %}

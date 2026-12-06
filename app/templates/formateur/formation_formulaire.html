@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block titre %}{% if formation %}Modifier la formation{% else %}Nouvelle formation{% endif %}{% endblock %}
+{% block contenu %}
+<h1>{% if formation %}Modifier la formation{% else %}Nouvelle formation{% endif %}</h1>
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+<form method="post" action="/formateur/formations{% if formation %}/{{ formation.id }}/modifier{% endif %}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="nom">Nom de la formation</label>
+  <input type="text" id="nom" name="nom" value="{{ valeurs.nom or '' }}" maxlength="200" required>
+  <label for="date_debut">Date de début</label>
+  <input type="date" id="date_debut" name="date_debut" value="{{ valeurs.date_debut or '' }}" min="2000-01-01" max="2099-12-31" required>
+  <label for="date_fin">Date de fin</label>
+  <input type="date" id="date_fin" name="date_fin" value="{{ valeurs.date_fin or '' }}" min="2000-01-01" max="2099-12-31" required>
+  <div class="actions">
+    <button type="submit">Enregistrer</button>
+    <a class="bouton-secondaire" href="{% if formation %}/formateur/formations/{{ formation.id }}{% else %}/formateur{% endif %}">Annuler</a>
+  </div>
+</form>
+{% endblock %}

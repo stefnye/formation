@@ -26,7 +26,34 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur"): ("F", None),
     ("GET", "/formateur/mot-de-passe"): ("M", None),
     ("POST", "/formateur/mot-de-passe"): ("M", "synchroniseur"),
+    # Étape 3 : formations (8 à 13, 21) et candidats (22 à 24), tous réservés au formateur en mode normal.
+    ("GET", "/formateur/formations/nouvelle"): ("F", None),
+    ("POST", "/formateur/formations"): ("F", "synchroniseur"),
+    ("GET", "/formateur/formations/{formation_id}"): ("F", None),
+    ("GET", "/formateur/formations/{formation_id}/modifier"): ("F", None),
+    ("POST", "/formateur/formations/{formation_id}/modifier"): ("F", "synchroniseur"),
+    ("POST", "/formateur/formations/{formation_id}/demi-journees"): ("F", "synchroniseur"),
+    ("POST", "/formateur/formations/{formation_id}/candidats"): ("F", "synchroniseur"),
+    ("GET", "/formateur/candidats/{candidat_id}/modifier"): ("F", None),
+    ("POST", "/formateur/candidats/{candidat_id}/modifier"): ("F", "synchroniseur"),
+    ("POST", "/formateur/candidats/{candidat_id}/supprimer"): ("F", "synchroniseur"),
 }
+# Données de formulaire VALIDES de chaque POST de l'étape 3 (formation de la fixture `donnees` : 11 au 12/01/2027).
+# Toute route POST F ajoutée plus tard doit y figurer : les parcours génériques ci-dessous l'exigent.
+DONNEES_POST = {
+    "/formateur/formations": {"nom": "Nouvelle formation", "date_debut": "2027-02-01", "date_fin": "2027-02-02"},
+    "/formateur/formations/{formation_id}/modifier": {
+        "nom": "Formation renommée", "date_debut": "2027-01-11", "date_fin": "2027-01-12"
+    },
+    "/formateur/formations/{formation_id}/demi-journees": {"date": "2027-01-12", "creneau": "matin", "heure": "09:00"},
+    "/formateur/formations/{formation_id}/candidats": {"nom": "Durand", "prenom": "Luc"},
+    "/formateur/candidats/{candidat_id}/modifier": {"nom": "Martin", "prenom": "Anne"},
+    "/formateur/candidats/{candidat_id}/supprimer": {"confirmation": "oui"},
+}
+INEXISTANT = 999999
+IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1}
+IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
+TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "emargements")
 ACCES = {
     formateur_requis: "F",
     formateur_ou_changement_mdp: "M",
@@ -59,7 +86,7 @@ def test_toute_route_f_reelle_refusee_dans_les_etats_mdp_et_kiosque(
     assert routes
     client, jeton = client_dans_l_etat(application, etat)
     for route in routes:
-        chemin = route.path.replace("{", "").replace("}", "")  # aucun paramètre de chemin avant l'étape 3
+        chemin = outils.chemin_concret(route, IDS_QUELCONQUES)  # l'état de session est contrôlé avant l'identifiant
         for methode in sorted(route.methods - {"HEAD", "OPTIONS"}):
             if methode == "GET":
                 reponse = client.get(chemin, follow_redirects=False)
@@ -106,3 +133,123 @@ def test_demarrage_refuse_sans_variables(configuration):
     with pytest.raises(ErreurConfiguration):
         with TestClient(create_app(configuration, env={}), base_url="https://testserver"):
             pass
+
+
+# --- Parcours génériques des routes F (étape 3, D3 tests 2 à 4) -----------------------------------
+
+
+def routes_f(application, outils):
+    """Routes F (formateur en mode normal) de l'application ; la liste n'est jamais vide."""
+    routes = [r for r in outils.routes(application) if formateur_requis in outils.appels(r.dependant)]
+    assert len(routes) >= 10
+    return routes
+
+
+def methodes(route):
+    return sorted(route.methods - {"HEAD", "OPTIONS"})
+
+
+def ids_existants(donnees):
+    return {"formation_id": donnees.formation.id, "demi_journee_id": donnees.matin.id, "candidat_id": donnees.premier.id}
+
+
+def donnees_de(route, jeton):
+    assert route.path in DONNEES_POST, f"données valides à ajouter à DONNEES_POST pour {route.path}"
+    return {**DONNEES_POST[route.path], "csrf": jeton}
+
+
+def instantane(connexion):
+    return {t: connexion.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in TABLES_SURVEILLEES}
+
+
+@pytest.mark.parametrize(
+    "etat, destination_get",
+    [
+        ("aucune", "/connexion"),
+        ("mdp", "/formateur/mot-de-passe"),
+        ("kiosque", "/formateur/kiosque"),
+    ],
+)
+@pytest.mark.parametrize("existant", [True, False])
+def test_routes_f_fermees_hors_mode_normal(
+    application, outils, client_dans_l_etat, navigateur, donnees, etat, destination_get, existant
+):
+    """Même réponse pour un identifiant existant ou non (aucun oracle) ; POST : 403."""
+    ids = ids_existants(donnees) if existant else IDS_INEXISTANTS
+    if etat == "aucune":
+        client, jeton = navigateur, ""
+    else:
+        client, jeton = client_dans_l_etat(application, etat)
+    for route in routes_f(application, outils):
+        chemin = outils.chemin_concret(route, ids)
+        for methode in methodes(route):
+            if methode == "GET":
+                reponse = client.get(chemin, follow_redirects=False)
+                assert (reponse.status_code, reponse.headers["location"]) == (303, destination_get), chemin
+            else:
+                reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
+                assert reponse.status_code == 403, chemin
+
+
+def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees):
+    client, _ = client_dans_l_etat(application, "normal")
+    avec_get = 0
+    for route in routes_f(application, outils):
+        if "GET" not in route.methods:
+            continue
+        avec_get += 1
+        assert client.get(outils.chemin_concret(route, ids_existants(donnees))).status_code == 200, route.path
+        attendu = 404 if "{" in route.path else 200
+        assert client.get(outils.chemin_concret(route, IDS_INEXISTANTS)).status_code == attendu, route.path
+    assert avec_get >= 5
+
+
+def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_etat, connexion, donnees):
+    client, jeton = client_dans_l_etat(application, "normal")
+    autre, jeton_autre = client_dans_l_etat(application, "normal")
+    assert jeton_autre != jeton
+    avant = instantane(connexion)
+    nombre = 0
+    for route in routes_f(application, outils):
+        if "POST" not in route.methods:
+            continue
+        chemin = outils.chemin_concret(route, ids_existants(donnees))
+        valides = donnees_de(route, jeton)
+        sans_champ = {k: v for k, v in valides.items() if k != "csrf"}
+        for envoye, entetes in (
+            (sans_champ, {}),
+            ({**valides, "csrf": "0" * 43}, {}),
+            ({**valides, "csrf": jeton_autre}, {}),
+            (valides, {"Origin": "https://evil.example"}),
+        ):
+            reponse = client.post(chemin, data=envoye, headers=entetes, follow_redirects=False)
+            assert reponse.status_code == 403, (chemin, envoye.get("csrf"), entetes)
+            assert instantane(connexion) == avant, chemin
+        nombre += 1
+    assert nombre >= 6
+
+
+def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_l_etat, connexion, donnees):
+    client, jeton = client_dans_l_etat(application, "normal")
+    avant = instantane(connexion)
+    avec_parametre = 0
+    for route in routes_f(application, outils):
+        if "{" not in route.path:
+            continue
+        avec_parametre += 1
+        for methode in methodes(route):
+            for ids, attendu in (
+                (IDS_INEXISTANTS, 404),
+                (dict.fromkeys(IDS_QUELCONQUES, "abc"), 422),
+                (dict.fromkeys(IDS_QUELCONQUES, "0"), 422),
+                (dict.fromkeys(IDS_QUELCONQUES, "-1"), 422),
+                (dict.fromkeys(IDS_QUELCONQUES, "9223372036854775808"), 422),
+            ):
+                chemin = outils.chemin_concret(route, ids)
+                if methode == "GET":
+                    reponse = client.get(chemin, follow_redirects=False)
+                else:
+                    reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
+                assert reponse.status_code == attendu, (methode, chemin)
+                assert instantane(connexion) == avant, (methode, chemin)
+    assert avec_parametre >= 7

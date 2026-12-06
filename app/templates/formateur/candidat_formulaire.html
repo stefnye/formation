@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block titre %}Modifier un candidat{% endblock %}
+{% block contenu %}
+<h1>Modifier un candidat</h1>
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+<form method="post" action="/formateur/candidats/{{ candidat.id }}/modifier">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="nom">Nom</label>
+  <input type="text" id="nom" name="nom" value="{{ valeurs.nom or '' }}" maxlength="100" required>
+  <label for="prenom">Prénom</label>
+  <input type="text" id="prenom" name="prenom" value="{{ valeurs.prenom or '' }}" maxlength="100" required>
+  <div class="actions">
+    <button type="submit">Enregistrer</button>
+    <a class="bouton-secondaire" href="/formateur/formations/{{ candidat.formation_id }}">Annuler</a>
+  </div>
+</form>
+<h2>Supprimer ce candidat</h2>
+<p>La suppression est impossible si des émargements sont enregistrés pour ce candidat.</p>
+<form method="post" action="/formateur/candidats/{{ candidat.id }}/supprimer">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="confirmation"><input type="checkbox" id="confirmation" name="confirmation" value="oui"> Je confirme la suppression de ce candidat</label>
+  <button type="submit" class="bouton-danger">Supprimer</button>
+</form>
+{% endblock %}

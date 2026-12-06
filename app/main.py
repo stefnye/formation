@@ -20,6 +20,7 @@ from app import routes
 from app.securite import compte_initial
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
+from app.services import affichage
 
 DOSSIER_APP = Path(__file__).parent
 
@@ -60,6 +61,8 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.configuration = configuration
     app.state.templates = Jinja2Templates(directory=str(DOSSIER_APP / "templates"))  # autoescape actif
+    for nom_filtre in ("date_courte", "date_avec_jour", "creneau", "date_heure"):
+        app.state.templates.env.filters[nom_filtre] = getattr(affichage, nom_filtre)  # chaînes brutes : Jinja2 échappe
 
     app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
     app.mount("/static", StaticFiles(directory=str(DOSSIER_APP / "static"), check_dir=False), name="static")
