@@ -1,0 +1,304 @@
+/*
+ * Feuille de style unique de l'application d'émargement.
+ * Sobre, sans dépendance externe (polices système uniquement), sans style en ligne (CSP style-src 'self').
+ * Les gabarits n'utilisent pas de classes : le style cible les éléments HTML.
+ * Cibles tactiles : 44 px minimum. Contrastes : texte 17:1 environ, boutons 8:1 environ.
+ */
+
+/* Réglages généraux */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: #1c1c1c;
+  background: #ffffff;
+}
+
+/* Titres et texte */
+h1,
+h2,
+h3 {
+  color: #1c1c1c;
+  line-height: 1.25;
+  margin: 1.25rem 0 0.75rem;
+}
+
+h1 {
+  font-size: 1.75rem;
+}
+
+h2 {
+  font-size: 1.35rem;
+}
+
+h3 {
+  font-size: 1.15rem;
+}
+
+p {
+  margin: 0 0 1rem;
+  max-width: 40rem;
+}
+
+strong {
+  font-weight: 600;
+}
+
+small {
+  font-size: 0.875rem;
+  color: #4a4a4a;
+}
+
+/* Liens */
+a {
+  color: #0a4d8c;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  color: #083b6b;
+}
+
+/* Liens et boutons : contour visible au clavier */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+canvas:focus-visible {
+  outline: 3px solid #0a4d8c;
+  outline-offset: 2px;
+}
+
+/* En-tête et navigation (base.html) */
+header {
+  background: #f2f2f2;
+  border-bottom: 1px solid #767676;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.25rem 1rem;
+}
+
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  font-weight: 600;
+}
+
+nav form {
+  margin: 0 0 0 auto;
+}
+
+nav button {
+  color: #0a4d8c;
+  background: #ffffff;
+  border-color: #0a4d8c;
+}
+
+nav button:hover {
+  color: #ffffff;
+  background: #0a4d8c;
+}
+
+/* Contenu principal */
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+/* Formulaires */
+form {
+  margin: 0 0 1rem;
+}
+
+label {
+  display: block;
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  max-width: 30rem;
+  min-height: 44px;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  font-size: 1rem;
+  color: #1c1c1c;
+  background: #ffffff;
+  border: 1px solid #767676;
+  border-radius: 4px;
+}
+
+textarea {
+  min-height: 6rem;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0.25rem 0.5rem 0.25rem 0;
+  vertical-align: middle;
+}
+
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 400;
+}
+
+/* Boutons */
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 1.25rem;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: #0a4d8c;
+  border: 1px solid #0a4d8c;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:hover {
+  background: #083b6b;
+  border-color: #083b6b;
+}
+
+button:disabled {
+  color: #595959;
+  background: #e6e6e6;
+  border-color: #8a8a8a;
+  cursor: not-allowed;
+}
+
+button + button {
+  margin-left: 0.5rem;
+}
+
+/* Zone de signature (canvas 600 x 200 px, proportions 3:1) */
+canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  aspect-ratio: 3 / 1;
+  margin: 0 0 0.75rem;
+  background: #ffffff;
+  border: 1px solid #767676;
+  border-radius: 4px;
+  /* Le défilement de la page ne doit pas interrompre le tracé au doigt. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Tableaux et listes (feuilles, listes de candidats) */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 1rem;
+}
+
+th,
+td {
+  padding: 0.5rem;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid #b3b3b3;
+}
+
+th {
+  font-weight: 600;
+}
+
+ul,
+ol {
+  margin: 0 0 1rem;
+  padding-left: 1.5rem;
+}
+
+li {
+  margin-bottom: 0.25rem;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid #b3b3b3;
+  margin: 1.5rem 0;
+}
+
+/* Petits écrans */
+@media (max-width: 40rem) {
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  nav {
+    padding: 0.25rem 0.5rem;
+  }
+
+  nav form {
+    margin-left: 0;
+  }
+
+  main {
+    padding: 0.75rem;
+  }
+
+  input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    max-width: none;
+  }
+
+  button + button {
+    margin-left: 0;
+  }
+}
