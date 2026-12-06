@@ -480,7 +480,8 @@ form.formulaire-en-ligne {
 
 /* Page QR (projection) : fond blanc, marge blanche, QR entièrement visible
    à 1280 x 720. La hauteur retranche la position du QR (en-tête, titre,
-   fenêtre et aide : environ 349 px à 1280 x 720) et une marge de 3 rem. */
+   fenêtre et aide : environ 349 px à 1280 x 720, soit 21,8 rem) et une marge
+   d'environ 1 rem. */
 .qr {
   box-sizing: border-box;
   display: block;
