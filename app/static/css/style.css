@@ -353,6 +353,15 @@ hr {
   margin-left: 0;
 }
 
+/* Liens du tableau de bord : nom de formation dans le tableau et lien « Nouvelle formation »
+   (paragraphe seul dans main) ont la même cible tactile que les autres liens. */
+.tableau td a,
+main > p > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 /* Formulaire sur une seule ligne (ajout rapide, suppression, filtre) */
 form.formulaire-en-ligne {
   display: flex;
@@ -470,12 +479,13 @@ form.formulaire-en-ligne {
 }
 
 /* Page QR (projection) : fond blanc, marge blanche, QR entièrement visible
-   à 1280 x 720 (la hauteur retranche l'en-tête et le titre). */
+   à 1280 x 720. La hauteur retranche la position du QR (en-tête, titre,
+   fenêtre et aide : environ 349 px à 1280 x 720) et une marge de 3 rem. */
 .qr {
   box-sizing: border-box;
   display: block;
   aspect-ratio: 1 / 1;
-  width: min(80vmin, 32rem, calc(100vh - 14rem));
+  width: min(80vmin, 32rem, calc(100vh - 23rem));
   max-width: 100%;
   margin: 0 0 1rem;
   padding: 1rem;
