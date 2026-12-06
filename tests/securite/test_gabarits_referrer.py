@@ -1,7 +1,11 @@
 """Garde M18 : aucun gabarit ne redéfinit la politique de référent (conception 4.6).
 
-Une balise `<meta name="referrer">` ou un attribut `referrerpolicy` remplacerait l'en-tête
-`Referrer-Policy: same-origin` pour le document et recréerait le blocage des formulaires.
+Une balise `<meta name="referrer">` (avec ou sans guillemets, avec ou sans espaces autour du `=`),
+un attribut `referrerpolicy` ou un `rel="noreferrer"` (la spécification HTML de soumission de
+formulaire fait de `noreferrer` une politique de référent : le formulaire n'enverrait plus
+l'en-tête Origin/Referer attendu) remplaceraient l'en-tête `Referrer-Policy: same-origin` pour le
+document et recréeraient le blocage des formulaires. Le test est donc volontairement large : le mot
+`referrer` est interdit dans tout fichier du dossier des gabarits, quelle que soit son extension.
 """
 
 from pathlib import Path
@@ -9,7 +13,7 @@ from pathlib import Path
 import pytest
 
 DOSSIER_GABARITS = Path(__file__).resolve().parents[2] / "app" / "templates"
-GABARITS = sorted(DOSSIER_GABARITS.rglob("*.html"))
+GABARITS = sorted(f for f in DOSSIER_GABARITS.rglob("*") if f.is_file())
 
 
 def test_gabarits_trouves():
@@ -19,6 +23,4 @@ def test_gabarits_trouves():
 @pytest.mark.parametrize("gabarit", GABARITS, ids=lambda p: str(p.relative_to(DOSSIER_GABARITS)))
 def test_gabarit_sans_politique_referrer(gabarit):
     contenu = gabarit.read_text(encoding="utf-8").lower()
-    assert 'name="referrer"' not in contenu
-    assert "name='referrer'" not in contenu
-    assert "referrerpolicy" not in contenu
+    assert "referrer" not in contenu
