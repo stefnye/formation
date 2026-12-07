@@ -362,29 +362,39 @@ main > p > a {
   min-height: 44px;
 }
 
-/* Formulaire sur une seule ligne (ajout rapide, suppression, filtre) */
+/* Formulaire sur une seule ligne (ajout rapide, suppression, filtre).
+   Grille en colonnes : chaque libellé est sur la ligne 1, son champ juste dessous
+   sur la ligne 2, et chaque paire occupe une colonne. Le bouton d'envoi est sur la
+   ligne 2, après le dernier champ. L'ordre du HTML reste libellé, champ, libellé, champ, bouton. */
 form.formulaire-en-ligne {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.5rem 0.75rem;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: auto auto;
+  grid-auto-columns: minmax(10rem, 1fr);
+  align-items: end;
+  gap: 0.25rem 0.75rem;
   margin: 0 0 1rem;
 }
 
 .formulaire-en-ligne label {
-  flex: 1 1 12rem;
+  grid-row: 1;
+  align-self: end;
   margin: 0;
 }
 
 .formulaire-en-ligne input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
 .formulaire-en-ligne select {
-  flex: 1 1 12rem;
+  grid-row: 2;
+  justify-self: stretch;
+  min-width: 0;
   width: auto;
   max-width: 100%;
   margin: 0;
 }
 
 .formulaire-en-ligne button {
+  grid-row: 2;
+  justify-self: start;
   margin: 0;
 }
 
@@ -524,10 +534,33 @@ form.formulaire-en-ligne {
     min-width: 32rem;
   }
 
-  .formulaire-en-ligne label,
+  /* Téléphone : une seule colonne, libellé puis champ, bouton en dernier */
+  form.formulaire-en-ligne {
+    grid-auto-flow: row;
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 0.25rem;
+  }
+
+  .formulaire-en-ligne label {
+    grid-row: auto;
+    align-self: auto;
+  }
+
+  .formulaire-en-ligne label:not(:first-child) {
+    margin-top: 0.75rem;
+  }
+
   .formulaire-en-ligne input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
   .formulaire-en-ligne select {
-    flex-basis: 100%;
+    grid-row: auto;
+  }
+
+  .formulaire-en-ligne button {
+    grid-row: auto;
+    justify-self: stretch;
+    margin-top: 0.75rem;
   }
 
   .actions a,
