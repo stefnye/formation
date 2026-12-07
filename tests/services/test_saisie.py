@@ -74,6 +74,10 @@ class TestDate:
         assert saisie.date_iso("2000-01-01", "d") == date(2000, 1, 1)
         assert saisie.date_iso("2099-12-31", "d") == date(2099, 12, 31)
 
+    def test_l_expression_refuse_les_chiffres_non_ascii(self):
+        # défense en profondeur : l'expression elle-même (et non seulement le calcul de date) refuse
+        assert not saisie._DATE.fullmatch("٢٠٢٧-٠١-١١")
+
 
 class TestHeureEtCreneau:
     @pytest.mark.parametrize("valeur", ["00:00", "23:59", "09:00", "14:30"])
