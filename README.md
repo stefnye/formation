@@ -135,7 +135,6 @@ Ouvrir ensuite `http://localhost:8000/connexion`, puis :
 
 Tant que `FORMATEUR_MOT_DE_PASSE_INITIAL` reste définie, l'application affiche un avertissement au démarrage. Le mot de passe initial n'est plus lu une fois le compte créé.
 
-> Les étapes de connexion et de changement de mot de passe ne sont disponibles qu'une fois les pages correspondantes développées. Si elles ne sont pas encore présentes dans l'application, ces instructions ne s'appliquent pas encore.
 
 ---
 
@@ -192,7 +191,7 @@ Pour corriger un candidat, cliquer sur « Modifier » dans sa ligne. La suppress
 
 Le QR code n'est accepté que pendant 60 minutes à partir de l'heure de début de la demi-journée, plus la tolérance fixée dans `emargement.toml` (`tolerance_qr_minutes`, de 0 à 30 minutes). La page QR indique la fenêtre d'ouverture exacte.
 
-> L'émargement par QR code sera disponible à l'étape suivante. La page QR et son image sont déjà en place.
+> L'émargement par QR code sera disponible à l'étape suivante. La page QR et son image sont déjà en place, mais l'adresse du QR code (`/e/...`) affiche pour l'instant « Erreur 404 Page introuvable » : c'est normal tant que la page de signature des candidats n'est pas développée.
 
 ### 6.5 Régénérer un QR code
 
