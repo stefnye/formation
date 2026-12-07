@@ -710,3 +710,55 @@ def test_cibles_tactiles_du_tableau_de_bord_sur_telephone(page_mobile, site, hyg
     creer_formation(page, site, "Formation mobile")
     page.goto(f"{site.origine}/formateur")
     assert _cibles_trop_petites(page) == []
+
+
+# --- 10. alignement des formulaires « en ligne » (régression M-2) ------------------------------------
+
+
+def _geometrie_des_formulaires_en_ligne(page):
+    """Pour chaque formulaire en ligne : boîtes de chaque champ, de son libellé `label[for]` et du bouton."""
+    return page.evaluate(
+        """() => [...document.querySelectorAll('form.formulaire-en-ligne')].map(f => {
+            const boite = e => { const b = e.getBoundingClientRect();
+                return {x: b.left, haut: b.top, bas: b.bottom, h: b.height}; };
+            const champs = [...f.querySelectorAll('input:not([type=hidden]), select')].map(c => {
+                const l = f.querySelector('label[for="' + c.id + '"]');
+                return {id: c.id, champ: boite(c), libelle: l ? boite(l) : null};
+            });
+            return {champs, bouton: boite(f.querySelector('button'))};
+        })"""
+    )
+
+
+def _verifier_alignement_des_formulaires_en_ligne(page, sur_une_ligne: bool):
+    formulaires = _geometrie_des_formulaires_en_ligne(page)
+    assert len(formulaires) == 2
+    assert [len(f["champs"]) for f in formulaires] == [3, 2]
+    for numero, formulaire in enumerate(formulaires):
+        for element in formulaire["champs"]:
+            assert element["libelle"] is not None, element["id"]
+            libelle, champ = element["libelle"], element["champ"]
+            assert libelle["bas"] <= champ["haut"] + 0.5, ("libellé pas au-dessus", element["id"], libelle, champ)
+            assert abs(libelle["x"] - champ["x"]) <= 2, ("libellé pas aligné à gauche", element["id"], libelle, champ)
+            assert champ["h"] >= 44 - 0.5, ("cible trop petite", element["id"], champ)
+        assert formulaire["bouton"]["h"] >= 44 - 0.5
+        if sur_une_ligne:
+            hauts = [e["champ"]["haut"] for e in formulaire["champs"]]
+            assert max(hauts) - min(hauts) <= 2, ("champs pas sur une même ligne", numero, hauts)
+    largeurs = page.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+    assert largeurs[0] <= largeurs[1], ("défilement horizontal", largeurs)
+
+
+def test_formulaires_en_ligne_libelles_alignes_a_1280_px(formateur, site):
+    """M-2 : sur la page d'une formation, chaque libellé est juste au-dessus de son champ, aligné à gauche."""
+    page = formateur
+    page.set_viewport_size({"width": 1280, "height": 720})
+    creer_formation(page, site)
+    _verifier_alignement_des_formulaires_en_ligne(page, sur_une_ligne=True)
+
+
+def test_formulaires_en_ligne_libelles_alignes_sur_telephone(page_mobile, site, hygiene_e2e):
+    page = page_mobile
+    hygiene_e2e.append(connecter_en_mode_normal(page, site))
+    creer_formation(page, site)
+    _verifier_alignement_des_formulaires_en_ligne(page, sur_une_ligne=False)
