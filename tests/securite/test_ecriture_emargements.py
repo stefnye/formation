@@ -47,6 +47,8 @@ def _noms_du_module_et_de_la_fonction(arbre: ast.AST) -> tuple[set[str], set[str
                 if module[-1] == "modeles" or (n.module is None and n.level > 0):
                     if a.name == MODULE_MODELE:
                         modules.add(a.asname or a.name)  # from app.modeles import emargements [as x]
+                if a.name == "modeles":
+                    chemins.add(f"{a.asname or a.name}.{MODULE_MODELE}")  # from app import modeles [as m] : m.emargements.inserer
                 elif module[-1] == MODULE_MODELE and a.name == "inserer":
                     fonctions.add(a.asname or a.name)  # from app.modeles.emargements import inserer [as f]
         elif isinstance(n, ast.Import):
@@ -56,6 +58,8 @@ def _noms_du_module_et_de_la_fonction(arbre: ast.AST) -> tuple[set[str], set[str
                         modules.add(a.asname)  # import app.modeles.emargements as x
                     else:
                         chemins.add(a.name)  # import app.modeles.emargements : app.modeles.emargements.inserer(...)
+                elif a.name.split(".")[-1] == "modeles":
+                    chemins.add(f"{a.asname or a.name}.{MODULE_MODELE}")  # import app.modeles [as m] : m.emargements.inserer
     return modules, chemins, fonctions
 
 
@@ -124,6 +128,18 @@ def test_detecteurs():
     assert appels_inserer("import app.modeles.emargements as em\nem.inserer(c, 1)") == [2]
     assert appels_inserer("import app.modeles.emargements\napp.modeles.emargements.inserer(c, 1)") == [2]
     assert appels_inserer("from ..modeles import emargements as em\nem.inserer(c, 1)") == [2]
+    assert appels_inserer("from . import emargements as em\nem.inserer(c, 1)") == [2]
+    assert appels_inserer("from . import emargements\nemargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from app import modeles\nmodeles.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from app import modeles as m\nm.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from . import modeles\nmodeles.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("import app.modeles as m\nm.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("import app.modeles\napp.modeles.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from . import candidats as em\nem.inserer(c, 1)") == []
+    assert appels_inserer("from . import candidats\ncandidats.inserer(c, 1)") == []
+    assert appels_inserer("from app import modeles\nmodeles.candidats.inserer(c, 1)") == []
+    assert appels_inserer("from app import modeles as m\nm.candidats.inserer(c, 1)") == []
+    assert appels_inserer("from app import outils as modeles_autres\nmodeles_autres.emargements.inserer(c, 1)") == []
     assert appels_inserer("autre.inserer(c, 1)") == []
     assert appels_inserer("from app.modeles import candidats as em\nem.inserer(c, 1)") == []
     assert appels_inserer("from app.modeles.candidats import inserer\ninserer(c, 1)") == []

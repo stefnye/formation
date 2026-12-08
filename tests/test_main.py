@@ -45,6 +45,11 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur/demi-journees/{demi_journee_id}/qr"): ("F", None),
     ("GET", "/formateur/demi-journees/{demi_journee_id}/qr.svg"): ("F", None),
     ("POST", "/formateur/demi-journees/{demi_journee_id}/qr/regenerer"): ("F", "synchroniseur"),
+    # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
+    ("GET", "/e/{jeton}"): ("Q", None),
+    ("GET", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "émet le jeton signé"),
+    ("POST", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "jeton signé (jeton QR + candidat + expiration)"),
+    ("GET", "/e/{jeton}/confirmation"): ("Q", None),
 }
 # Données de formulaire VALIDES de chaque POST de l'étape 3 (formation de la fixture `donnees` : 11 au 12/01/2027).
 # Toute route POST F ajoutée plus tard doit y figurer : les parcours génériques ci-dessous l'exigent.
@@ -85,6 +90,13 @@ def test_liste_des_routes_et_de_leur_protection(application, outils):
     for cle in (("GET", "/connexion"), ("POST", "/connexion")):
         acces, _ = observees[cle]
         observees[cle] = (acces, ROUTES_ATTENDUES[cle][1])
+    # routes publiques à jeton QR (accès Q) : aucune dépendance de session ni de CSRF synchroniseur ;
+    # le CSRF signé est vérifié dans le corps de la route (testé par tests/routes/test_public.py)
+    publiques = [cle for cle in observees if cle[1].startswith("/e/")]
+    assert len(publiques) == 4
+    for cle in publiques:
+        assert observees[cle] == ("public", None), cle
+        observees[cle] = ("Q", ROUTES_ATTENDUES.get(cle, ("?", "?"))[1])
     assert observees == ROUTES_ATTENDUES
 
 

@@ -15,10 +15,11 @@ def rendre(request: Request, gabarit: str, contexte: dict[str, Any], status_code
 
 def enregistrer(app: FastAPI) -> None:
     # Imports locaux : les routeurs importent `rendre` depuis ce paquet.
-    from app.routes import auth, candidats, demi_journees, formations, tableau_de_bord
+    from app.routes import auth, candidats, demi_journees, formations, public, tableau_de_bord
 
     app.include_router(auth.routeur)
     app.include_router(tableau_de_bord.routeur)
     app.include_router(formations.routeur)
     app.include_router(candidats.routeur)
     app.include_router(demi_journees.routeur)
+    app.include_router(public.routeur)

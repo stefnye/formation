@@ -5,11 +5,13 @@
 
 import io
 import logging
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.modeles import jetons_qr
 from app.securite import journal_acces
 from app.securite.journal_acces import masquer_chemin
 from tests.conftest import URL_PUBLIQUE_TEST
@@ -59,10 +61,6 @@ def c(configuration):
     def essai(reste: str):
         return {"ok": True}
 
-    @app.get("/e/{jeton}")
-    def public(jeton: str):
-        return {"ok": True}
-
     @app.post("/formateur/ecrire")
     def ecrire():
         return {"ok": True}
@@ -70,22 +68,43 @@ def c(configuration):
     return TestClient(app, base_url=URL_PUBLIQUE_TEST, raise_server_exceptions=False)
 
 
-def test_ligne_d_acces_masque_le_jeton_la_requete_et_l_ip(c, caplog):
-    reponse = c.get(f"/e/{J43}?a=b&jeton={J43}")
+@pytest.fixture
+def jeton_reel(connexion, donnees, horloge_figee):
+    """Jeton QR réel de la fixture `donnees`, horloge figée à l'ouverture de la demi-journée (11/01/2027 09:00 Paris)."""
+    horloge_figee(datetime(2027, 1, 11, 8, 0, tzinfo=timezone.utc))
+    jeton = jetons_qr.lire_par_demi_journee(connexion, donnees.matin.id).jeton
+    assert len(jeton) == 43
+    return jeton
+
+
+def test_ligne_d_acces_masque_le_jeton_la_requete_et_l_ip(c, caplog, jeton_reel):
+    """Vraie route 36 : la page répond 200 (fenêtre ouverte) et la ligne d'accès masque jeton, requête et IP."""
+    reponse = c.get(f"/e/{jeton_reel}?a=b&jeton={jeton_reel}")
     assert reponse.status_code == 200
+    assert jeton_reel in reponse.text  # le jeton figure bien dans la page : il doit être absent du journal
     lignes = _lignes_acces(caplog)
     assert len(lignes) == 1
     message = lignes[0].getMessage()
     assert lignes[0].levelno == logging.INFO
     assert message.startswith("GET /e/*** 200 ") and message.endswith(" ms")
-    assert J43 not in message and "a=b" not in message and "?" not in message
+    assert jeton_reel not in message and "a=b" not in message and "?" not in message
     assert "testclient" not in message and "127.0.0.1" not in message
 
 
+def test_ligne_d_acces_masque_aussi_les_sous_chemins_du_jeton(c, caplog, jeton_reel, donnees):
+    reponse = c.get(f"/e/{jeton_reel}/candidats/{donnees.premier.id}")
+    assert reponse.status_code == 200
+    message = _lignes_acces(caplog)[0].getMessage()
+    assert message.startswith(f"GET /e/***/candidats/{donnees.premier.id} 200 ")
+    assert jeton_reel not in message
+
+
 def test_jeton_de_42_caracteres_masque_aussi(c, caplog):
-    c.get(f"/e/{J43[:42]}")
-    assert _lignes_acces(caplog)[0].getMessage().startswith("GET /e/*** ")
-    assert J43[:42] not in _lignes_acces(caplog)[0].getMessage()
+    reponse = c.get(f"/e/{J43[:42]}")
+    assert reponse.status_code == 404  # jeton mal formé : 404 générique de la vraie route
+    message = _lignes_acces(caplog)[0].getMessage()
+    assert message.startswith("GET /e/*** 404 ")
+    assert J43[:42] not in message
 
 
 def test_chemin_formateur_inchange(c, caplog):
