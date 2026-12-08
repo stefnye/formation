@@ -27,7 +27,6 @@ routeur = APIRouter()
 IdDemiJournee = Path(ge=1, le=2**63 - 1)
 
 MODES = {"qr": "QR", "assiste": "Assisté"}
-MESSAGE_HORS_BORNES = "La date doit être comprise entre les dates de début et de fin de la formation."
 MESSAGE_DOUBLON = "Une demi-journée existe déjà pour cette date et ce créneau."
 MESSAGE_VERROUILLEE_MODIFICATION = (
     "Modification impossible : des émargements sont enregistrés pour cette demi-journée."
@@ -154,8 +153,9 @@ def modifier_demi_journee(
     resultat = demi_journees.modifier(base, demi_journee_id, jour, creneau_valide, heure_valide)
     if resultat is demi_journees.Resultat.ABSENTE:
         raise HTTPException(status_code=404)
+    formation = formation_de(base, seance)
     messages = {
-        demi_journees.Resultat.HORS_BORNES: MESSAGE_HORS_BORNES,
+        demi_journees.Resultat.HORS_BORNES: saisie.message_hors_bornes(formation.date_debut, formation.date_fin),
         demi_journees.Resultat.DOUBLON: MESSAGE_DOUBLON,
         demi_journees.Resultat.VERROUILLEE: MESSAGE_VERROUILLEE_MODIFICATION,
     }

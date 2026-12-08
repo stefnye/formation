@@ -3,4 +3,7 @@
 {% block contenu %}
 <h1>Erreur {{ code }}</h1>
 <p>{{ message }}</p>
+{% if retour_formateur %}
+<p><a href="/formateur">Retour au tableau de bord</a></p>
+{% endif %}
 {% endblock %}

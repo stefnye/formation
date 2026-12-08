@@ -75,7 +75,12 @@ def create_app(
         return request.app.state.templates.TemplateResponse(
             request,
             "erreur.html",
-            {"code": code, "message": MESSAGES_ERREUR.get(code, MESSAGE_ERREUR_PAR_DEFAUT)},
+            {
+                "code": code,
+                "message": MESSAGES_ERREUR.get(code, MESSAGE_ERREUR_PAR_DEFAUT),
+                # Lien vers le tableau de bord seulement dans l'espace formateur (jamais /e/, /connexion, /static).
+                "retour_formateur": request.url.path == "/formateur" or request.url.path.startswith("/formateur/"),
+            },
             status_code=code,
         )
 

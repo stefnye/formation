@@ -35,6 +35,9 @@ def instant(annee, mois, jour, heure, minute) -> int:
     return int(datetime(annee, mois, jour, heure, minute, tzinfo=timezone.utc).timestamp())
 
 
+MESSAGE_BORNES = "La date doit être comprise entre le 11/01/2027 et le 12/01/2027 (dates de la formation)."
+
+
 def modifier(formateur, demi_journee_id, **champs):
     return formateur.client.post(
         f"{BASE}/{demi_journee_id}/modifier",
@@ -181,7 +184,7 @@ def test_modification_nominale(formateur, donnees, connexion):
 def test_modification_hors_bornes_409(formateur, donnees, connexion, jour):
     avant = instantane(connexion)
     reponse = modifier(formateur, donnees.matin.id, date=jour)
-    assert reponse.status_code == 409 and "comprise entre les dates de début et de fin" in reponse.text
+    assert reponse.status_code == 409 and MESSAGE_BORNES in reponse.text
     assert instantane(connexion) == avant
 
 
@@ -389,3 +392,11 @@ def test_xss_candidat_piege_sur_la_page_de_detail(formateur, donnees, connexion)
 def test_xss_saisie_reaffichee_echappee(formateur, donnees):
     html = modifier(formateur, donnees.matin.id, date='"><script>alert(1)</script>').text
     assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+
+
+@pytest.mark.parametrize("champ, valeur", [("date", ""), ("date", "   "), ("heure", ""), ("heure", "  ")])
+def test_modification_champ_vide_message_obligatoire(formateur, donnees, connexion, champ, valeur):
+    avant = instantane(connexion)
+    reponse = modifier(formateur, donnees.matin.id, **{champ: valeur})
+    assert reponse.status_code == 400 and "Ce champ est obligatoire." in reponse.text
+    assert instantane(connexion) == avant

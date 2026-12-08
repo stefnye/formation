@@ -11,6 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
+from app.services.affichage import date_courte
 from app.services.conservation import seuil_de_purge
 
 DATE_MINIMALE = date(2000, 1, 1)
@@ -23,6 +24,15 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _HEURE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _ESPACES = re.compile(r"\s+")
 CRENEAUX = ("matin", "apres_midi")
+MESSAGE_OBLIGATOIRE = "Ce champ est obligatoire."
+MESSAGE_HORS_BORNES = (
+    "La date doit être comprise entre le {debut} et le {fin} (dates de la formation)."
+)
+
+
+def message_hors_bornes(date_debut: str, date_fin: str) -> str:
+    """Message unique (routes 13 et 16) pour une date de demi-journée hors des bornes de sa formation."""
+    return MESSAGE_HORS_BORNES.format(debut=date_courte(date_debut), fin=date_courte(date_fin))
 
 
 class ErreurSaisie(Exception):
@@ -57,7 +67,9 @@ def texte(valeur: object, champ: str, maximum: int) -> str:
 
 def date_iso(valeur: object, champ: str) -> date:
     """`AAAA-MM-JJ` strict, entre 2000-01-01 et 2099-12-31."""
-    if not isinstance(valeur, str) or not _DATE.fullmatch(valeur):
+    if not isinstance(valeur, str) or not valeur.strip():
+        raise ErreurSaisie(champ, MESSAGE_OBLIGATOIRE)
+    if not _DATE.fullmatch(valeur):
         raise ErreurSaisie(champ, "La date n'est pas valide.")
     try:
         jour = date.fromisoformat(valeur)
@@ -70,7 +82,9 @@ def date_iso(valeur: object, champ: str) -> date:
 
 def heure(valeur: object) -> str:
     """`HH:MM` strict, 00:00 à 23:59."""
-    if not isinstance(valeur, str) or not _HEURE.fullmatch(valeur):
+    if not isinstance(valeur, str) or not valeur.strip():
+        raise ErreurSaisie("heure", MESSAGE_OBLIGATOIRE)
+    if not _HEURE.fullmatch(valeur):
         raise ErreurSaisie("heure", "L'heure n'est pas valide.")
     return valeur
 

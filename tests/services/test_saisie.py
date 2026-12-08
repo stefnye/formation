@@ -70,6 +70,18 @@ class TestDate:
     def test_dates_refusees(self, valeur):
         refuse(saisie.date_iso, valeur, "date")
 
+    @pytest.mark.parametrize("valeur", ["", "   ", "\t", "\n"])
+    def test_date_vide_ou_espaces_message_obligatoire(self, valeur):
+        assert refuse(saisie.date_iso, valeur, "date").message == "Ce champ est obligatoire."
+
+    def test_date_non_vide_invalide_garde_le_message_actuel(self):
+        assert refuse(saisie.date_iso, "2027-1-11", "date").message == "La date n'est pas valide."
+
+    def test_message_hors_bornes_unique(self):
+        assert saisie.message_hors_bornes("2027-01-11", "2027-01-12") == (
+            "La date doit être comprise entre le 11/01/2027 et le 12/01/2027 (dates de la formation)."
+        )
+
     def test_bornes_acceptees(self):
         assert saisie.date_iso("2000-01-01", "d") == date(2000, 1, 1)
         assert saisie.date_iso("2099-12-31", "d") == date(2099, 12, 31)
@@ -87,6 +99,13 @@ class TestHeureEtCreneau:
     @pytest.mark.parametrize("valeur", ["24:00", "9:00", "09:60", "09:00:00", "０９:００", "09:00\n", "", None])
     def test_heures_refusees(self, valeur):
         refuse(saisie.heure, valeur)
+
+    @pytest.mark.parametrize("valeur", ["", "   ", "\t"])
+    def test_heure_vide_ou_espaces_message_obligatoire(self, valeur):
+        assert refuse(saisie.heure, valeur).message == "Ce champ est obligatoire."
+
+    def test_heure_non_vide_invalide_garde_le_message_actuel(self):
+        assert refuse(saisie.heure, "9:00").message == "L'heure n'est pas valide."
 
     @pytest.mark.parametrize("valeur", ["matin", "apres_midi"])
     def test_creneaux_acceptes(self, valeur):

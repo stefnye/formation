@@ -395,3 +395,18 @@ def test_pages_de_donnees_ne_cachent_jamais_le_nom_dans_les_journaux(formateur, 
         f"/formateur/formations/{donnees.formation.id}/modifier",
         data={"nom": AUTRE_NOM_CANDIDAT_TEST, "date_debut": "", "date_fin": "", "csrf": formateur.csrf},
     )
+
+
+@pytest.mark.parametrize("champ, valeur", [("date", ""), ("date", "   "), ("heure", ""), ("heure", "  ")])
+def test_ajout_demi_journee_champ_vide_message_obligatoire(formateur, donnees, connexion, champ, valeur):
+    avant = instantane(connexion)
+    reponse = ajouter(formateur, donnees.formation.id, **{champ: valeur})
+    assert reponse.status_code == 400 and "Ce champ est obligatoire." in reponse.text
+    assert instantane(connexion) == avant
+
+
+@pytest.mark.parametrize("jour", ["2027-01-10", "2027-01-13"])
+def test_ajout_demi_journee_hors_bornes_message_unique(formateur, donnees, jour):
+    reponse = ajouter(formateur, donnees.formation.id, date=jour)
+    assert reponse.status_code == 409
+    assert "La date doit être comprise entre le 11/01/2027 et le 12/01/2027 (dates de la formation)." in reponse.text

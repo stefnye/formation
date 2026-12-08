@@ -230,7 +230,7 @@ def ajouter_demi_journee(
     if resultat.resultat is demi_journees.Resultat.ABSENTE:
         raise HTTPException(status_code=404)
     if resultat.resultat is demi_journees.Resultat.HORS_BORNES:
-        message = "La date de la demi-journée doit être comprise entre les dates de début et de fin de la formation."
+        message = saisie.message_hors_bornes(formation.date_debut, formation.date_fin)
     elif resultat.resultat is demi_journees.Resultat.DOUBLON:
         message = "Une demi-journée existe déjà pour cette date et ce créneau."
     else:

@@ -124,6 +124,17 @@ def test_pages_d_erreur_generiques(navigateur):
     assert "/n-existe-pas" not in reponse.text  # aucune donnée de la requête renvoyée
 
 
+def test_page_erreur_lien_retour_seulement_dans_l_espace_formateur(application, client_dans_l_etat, navigateur):
+    client, _ = client_dans_l_etat(application, "normal")
+    reponse = client.get("/formateur/formations/999999")
+    assert reponse.status_code == 404
+    assert 'href="/formateur"' in reponse.text and "Retour au tableau de bord" in reponse.text
+    for chemin in ("/e/jeton-inconnu", "/inexistant", "/connexion/inexistant", "/static/absent.css"):
+        reponse = navigateur.get(chemin, follow_redirects=False)
+        assert reponse.status_code == 404, chemin
+        assert 'href="/formateur' not in reponse.text and "Retour au tableau de bord" not in reponse.text, chemin
+
+
 def test_fichiers_statiques_publics(navigateur):
     assert navigateur.get("/static/css/style.css").status_code == 200
 
