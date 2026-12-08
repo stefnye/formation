@@ -9,7 +9,7 @@ requête refusée pour blocage n'est pas enregistrée (le blocage ne se prolonge
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import Request
 
@@ -28,8 +28,8 @@ PREFIXE_IP = "ip:"
 
 @dataclass(frozen=True)
 class Cles:
-    compte: str
-    ip: str
+    compte: str = field(repr=False)
+    ip: str = field(repr=False)
 
 
 def ip_client(request: Request, configuration: Configuration) -> str:

@@ -17,9 +17,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import db
 from app.config import Configuration, charger_configuration
 from app import routes
-from app.securite import compte_initial
+from app.securite import compte_initial, journal_acces
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
+from app.securite.journal_acces import JournalAccesMiddleware
 from app.services import affichage
 
 DOSSIER_APP = Path(__file__).parent
@@ -45,6 +46,7 @@ def create_app(
     """Crée l'application ; sans argument, lit l'environnement et le fichier TOML."""
     if configuration is None:
         configuration = charger_configuration()
+        journal_acces.configurer_affichage()  # lancement réel seulement : les tests n'attachent rien
 
     db.preparer_base(configuration.chemin_base)
 
@@ -65,6 +67,7 @@ def create_app(
         app.state.templates.env.filters[nom_filtre] = getattr(affichage, nom_filtre)  # chaînes brutes : Jinja2 échappe
 
     app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
+    app.add_middleware(JournalAccesMiddleware)  # ajouté après : s'exécute à l'extérieur (voit les 403 et 413)
     app.mount("/static", StaticFiles(directory=str(DOSSIER_APP / "static"), check_dir=False), name="static")
 
     def page_erreur(request: Request, code: int):

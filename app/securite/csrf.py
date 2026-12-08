@@ -3,6 +3,8 @@
 1. Jeton synchroniseur : un jeton aléatoire par session (`sessions.csrf`), champ caché `csrf`.
 2. Jeton signé HMAC sans session, pour `/connexion` : cookie `__Host-csrf` aléatoire
    + champ = HMAC(clé, contexte | valeur du cookie).
+3. Jeton signé public sans cookie, pour `/e/…` (E8) : champ = « expiration.HMAC(clé, emargement | jeton QR |
+   candidat | expiration) », lié au jeton QR et au candidat, valable jusqu'à la fin de la fenêtre du QR.
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ import hashlib
 import hmac
 import re
 import secrets
+from datetime import datetime, timedelta
+from enum import Enum
 
 NOM_COOKIE_CONNEXION = "__Host-csrf"
 DUREE_COOKIE_CONNEXION = 3600  # 1 h
@@ -51,3 +55,40 @@ def verifier_connexion(cle: bytes, cookie: str | None, champ: str | None) -> boo
     if not cookie_connexion_valide(cookie):
         return False
     return egaux(champ_connexion(cle, cookie), champ)
+
+
+class Verification(Enum):
+    VALIDE = "valide"
+    EXPIRE = "expire"
+    INVALIDE = "invalide"
+
+
+_FORMAT_EMARGEMENT = re.compile(r"[0-9]{10,11}\.[0-9a-f]{64}")  # `fullmatch` : aucune fin de ligne tolérée
+DUREE_MAX_CHAMP_EMARGEMENT = timedelta(minutes=90)  # 60 min + tolérance maximale de 30 min
+
+
+def _signature_emargement(cle: bytes, jeton: str, candidat_id: int, expiration: int) -> str:
+    return empreinte_hmac(cle, f"emargement|{jeton}|{candidat_id}|{expiration}")
+
+
+def champ_emargement(cle: bytes, jeton: str, candidat_id: int, expiration: int) -> str:
+    """Champ caché de la page de signature ; `expiration` en secondes Unix (fin de la fenêtre, tolérance comprise)."""
+    return f"{expiration}.{_signature_emargement(cle, jeton, candidat_id, expiration)}"
+
+
+def verifier_emargement(
+    cle: bytes, jeton: str, candidat_id: int, champ: str | None, maintenant: datetime
+) -> Verification:
+    """Format strict, puis HMAC (temps constant), puis expiration ; l'expiration n'est jugée que sur un champ authentique."""
+    if not isinstance(champ, str) or _FORMAT_EMARGEMENT.fullmatch(champ) is None:
+        return Verification.INVALIDE
+    texte_expiration, _, _ = champ.partition(".")
+    expiration = int(texte_expiration)
+    if not egaux(champ, champ_emargement(cle, jeton, candidat_id, expiration)):
+        return Verification.INVALIDE
+    instant = maintenant.timestamp()
+    if expiration <= instant:
+        return Verification.EXPIRE
+    if expiration > instant + DUREE_MAX_CHAMP_EMARGEMENT.total_seconds():
+        return Verification.INVALIDE
+    return Verification.VALIDE

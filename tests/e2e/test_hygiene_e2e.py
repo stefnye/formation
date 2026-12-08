@@ -92,3 +92,35 @@ def test_hygiene_e2e_detecte_chaque_fuite(pytester):
     reussis = {r.nodeid.split("::")[-1] for r in rapports if r.when == "call" and r.passed} - echoues
     assert FUITES - echoues == set(), "fuites non détectées"
     assert {"test_temoin_propre", "test_temoin_httpx_exclu"} <= reussis
+
+
+# --- journaux du serveur uvicorn (C6) ---
+
+import logging
+import urllib.error
+import urllib.request
+
+import pytest
+
+from tests.conftest import enregistrements_du_test
+from tests.e2e.conftest import CHAINE_43_EXCEPTION, controler_journaux
+
+
+def test_exception_du_serveur_visible_et_refusee(site_erreur_serveur, caplog):
+    """L'exception d'une route est journalisée par `uvicorn.error` (avec trace) ; le contrôle la refuse."""
+    with pytest.raises(urllib.error.HTTPError) as erreur:
+        urllib.request.urlopen(f"{site_erreur_serveur.origine}/erreur-test", timeout=10)
+    assert erreur.value.code == 500
+    enregistrements = enregistrements_du_test(caplog)
+    serveur = [r for r in enregistrements if r.name == "uvicorn.error" and r.exc_text]
+    assert serveur, "journal d'erreur uvicorn invisible (log_config/log_level du site)"
+    assert any(CHAINE_43_EXCEPTION in r.exc_text for r in serveur)
+    with pytest.raises(AssertionError):
+        controler_journaux(enregistrements, [])
+    assert not [r for r in enregistrements if r.name == "uvicorn.access"]
+
+
+def test_temoin_sans_jeton_passe():
+    enregistrement = logging.LogRecord("uvicorn.error", logging.ERROR, __file__, 1, "Exception in ASGI application", None, None)
+    enregistrement.exc_text = "RuntimeError: erreur ordinaire"
+    controler_journaux([enregistrement], ["secret-factice"])

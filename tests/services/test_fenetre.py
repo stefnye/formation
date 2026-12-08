@@ -68,3 +68,74 @@ def test_instant_sans_fuseau_refuse():
 
 def test_duree_constante():
     assert fenetre.DUREE_QR == timedelta(minutes=60)
+
+
+# --- plage de la signature assistée (M22) ---
+SECONDE = timedelta(seconds=1)
+
+
+def _plage_ouverte(jour, heure, date_fin, instant):
+    return fenetre.plage_assistee_ouverte(jour, heure, date_fin, instant)
+
+
+def test_plage_assistee_hiver():
+    debut, fin = fenetre.plage_assistee(date(2027, 1, 11), "09:00", date(2027, 1, 12))
+    assert debut == datetime(2027, 1, 11, 8, 0, tzinfo=UTC)
+    assert fin == datetime(2027, 1, 12, 23, 0, tzinfo=UTC)  # 13/01 00:00 Paris (UTC+1)
+    assert not _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), debut - SECONDE)
+    assert _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), debut)
+    assert _plage_ouverte("2027-01-11", "09:00", "2027-01-12", debut)  # chaînes ISO acceptées
+
+
+def test_plage_assistee_un_jour_ulterieur_de_la_formation():
+    assert _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 14), datetime(2027, 1, 13, 15, 0, tzinfo=UTC))
+
+
+def test_plage_assistee_date_fin_23h59m59_ouverte_lendemain_00h00_fermee():
+    # Hiver : 12/01 23:59:59 Paris = 22:59:59 UTC ; minuit Paris le 13/01 = 23:00 UTC.
+    ouverte = lambda t: _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), t)  # noqa: E731
+    assert ouverte(datetime(2027, 1, 12, 22, 59, 59, tzinfo=UTC))
+    assert not ouverte(datetime(2027, 1, 12, 23, 0, 0, tzinfo=UTC))
+    assert not ouverte(datetime(2027, 1, 13, 10, 0, tzinfo=UTC))
+
+
+def test_plage_assistee_n_est_pas_arretee_a_date_fin_00h00():
+    """Mutation « jusqu'à date_fin 00:00 » : le jour de `date_fin` à midi doit rester ouvert."""
+    assert _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), datetime(2027, 1, 12, 11, 0, tzinfo=UTC))
+
+
+def test_plage_assistee_heure_d_ete():
+    debut, fin = fenetre.plage_assistee(date(2027, 7, 12), "14:00", date(2027, 7, 13))
+    assert debut == datetime(2027, 7, 12, 12, 0, tzinfo=UTC)
+    assert fin == datetime(2027, 7, 13, 22, 0, tzinfo=UTC)  # 14/07 00:00 Paris (UTC+2)
+
+
+def test_plage_assistee_passage_a_l_heure_d_ete_et_d_hiver():
+    # Dernier jour = samedi 27/03/2027 (passage à l'heure d'été la nuit suivante) : minuit du 28 = 23:00 UTC le 27.
+    _, fin = fenetre.plage_assistee(date(2027, 3, 26), "09:00", date(2027, 3, 27))
+    assert fin == datetime(2027, 3, 27, 23, 0, tzinfo=UTC)
+    # Dernier jour = 28/03 (jour du changement, 02:00 -> 03:00) : minuit du 29 = 22:00 UTC le 28 (UTC+2).
+    _, fin = fenetre.plage_assistee(date(2027, 3, 27), "09:00", date(2027, 3, 28))
+    assert fin == datetime(2027, 3, 28, 22, 0, tzinfo=UTC)
+    # Dernier jour = 31/10/2027 (retour à l'heure d'hiver, journée de 25 h) : minuit du 01/11 = 23:00 UTC le 31.
+    _, fin = fenetre.plage_assistee(date(2027, 10, 30), "09:00", date(2027, 10, 31))
+    assert fin == datetime(2027, 10, 31, 23, 0, tzinfo=UTC)
+
+
+def test_plage_assistee_demi_journee_le_dernier_jour_a_23h30():
+    debut, fin = fenetre.plage_assistee(date(2027, 1, 12), "23:30", date(2027, 1, 12))
+    assert debut == datetime(2027, 1, 12, 22, 30, tzinfo=UTC)
+    assert fin == datetime(2027, 1, 12, 23, 0, tzinfo=UTC)
+    assert not _plage_ouverte(date(2027, 1, 12), "23:30", date(2027, 1, 12), debut - SECONDE)
+    assert _plage_ouverte(date(2027, 1, 12), "23:30", date(2027, 1, 12), fin - SECONDE)
+    assert not _plage_ouverte(date(2027, 1, 12), "23:30", date(2027, 1, 12), fin)
+
+
+def test_plage_assistee_utilise_le_meme_debut_que_la_fenetre_qr():
+    for jour, heure in [(date(2027, 1, 11), "09:00"), (date(2027, 7, 12), "14:00"), (date(2027, 3, 28), "02:30")]:
+        assert fenetre.plage_assistee(jour, heure, jour)[0] == fenetre.fenetre_qr(jour, heure, 0)[0]
+
+
+def test_plage_assistee_exige_un_instant_avec_fuseau():
+    with pytest.raises(ValueError):
+        fenetre.plage_assistee_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), datetime(2027, 1, 11, 9, 0))

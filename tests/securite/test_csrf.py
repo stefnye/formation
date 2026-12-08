@@ -180,3 +180,107 @@ def test_origine_publique_acceptee(navigateur_normal, outils, configuration):
         "/deconnexion", data={"csrf": jeton}, headers={"Origin": configuration.url_publique}, follow_redirects=False
     )
     assert reponse.status_code == 303
+
+
+# --- jeton signé public de l'émargement (E8) ---
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+JETON_QR = "Q" * 43
+MAINTENANT = datetime(2027, 1, 11, 8, 30, tzinfo=timezone.utc)
+EXPIRATION = int((MAINTENANT + timedelta(minutes=30)).timestamp())
+
+
+def _champ(jeton=JETON_QR, candidat=7, expiration=EXPIRATION, cle=CLE):
+    return csrf.champ_emargement(cle, jeton, candidat, expiration)
+
+
+def _verif(champ, jeton=JETON_QR, candidat=7, cle=CLE, maintenant=MAINTENANT):
+    return csrf.verifier_emargement(cle, jeton, candidat, champ, maintenant)
+
+
+def test_emargement_champ_valide():
+    champ = _champ()
+    assert champ.startswith(f"{EXPIRATION}.") and len(champ) == len(str(EXPIRATION)) + 1 + 64
+    assert _verif(champ) is csrf.Verification.VALIDE
+
+
+def test_emargement_lie_au_jeton_au_candidat_et_a_la_cle():
+    champ = _champ()
+    assert _verif(champ, candidat=8) is csrf.Verification.INVALIDE
+    assert _verif(champ, jeton="R" * 43) is csrf.Verification.INVALIDE
+    assert _verif(champ, cle=b"autre-cle-" * 4) is csrf.Verification.INVALIDE
+
+
+def test_emargement_separateur_du_message_signe():
+    """Sans `|`, (jeton, candidat) = ('Q..Q1', 23) et ('Q..Q', 123) donneraient le même message."""
+    assert _verif(_champ(jeton="Q" * 42 + "1", candidat=23), jeton="Q" * 42, candidat=123) is csrf.Verification.INVALIDE
+    assert _verif(_champ(candidat=12), candidat=1) is csrf.Verification.INVALIDE
+
+
+def test_emargement_expiration_modifiee_invalide():
+    champ = _champ()
+    signature = champ.split(".")[1]
+    for modifiee in (EXPIRATION + 1, EXPIRATION - 1, EXPIRATION + 3600):
+        assert _verif(f"{modifiee}.{signature}") is csrf.Verification.INVALIDE
+
+
+def test_emargement_expire():
+    assert _verif(_champ(expiration=int(MAINTENANT.timestamp()))) is csrf.Verification.EXPIRE  # expiration <= maintenant
+    assert _verif(_champ(expiration=int(MAINTENANT.timestamp()) - 3600)) is csrf.Verification.EXPIRE
+    assert _verif(_champ(expiration=int(MAINTENANT.timestamp()) + 1)) is csrf.Verification.VALIDE
+
+
+def test_emargement_expiration_au_dela_de_90_minutes_refusee():
+    limite = int((MAINTENANT + timedelta(minutes=90)).timestamp())
+    assert _verif(_champ(expiration=limite)) is csrf.Verification.VALIDE
+    assert _verif(_champ(expiration=limite + 1)) is csrf.Verification.INVALIDE  # bien signé, mais trop lointain
+
+
+def test_emargement_l_expiration_n_est_jugee_que_sur_un_champ_authentique():
+    forge = f"{int(MAINTENANT.timestamp()) - 10}." + "0" * 64
+    assert _verif(forge) is csrf.Verification.INVALIDE  # jamais EXPIRE : rien n'est révélé sans signature valide
+
+
+@pytest.mark.parametrize(
+    "transformation",
+    [
+        lambda c: c + " ",
+        lambda c: " " + c,
+        lambda c: c + "\n",
+        lambda c: c.upper(),  # hexadécimal en majuscules
+        lambda c: c.split(".")[0] + ".",  # partie signature vide
+        lambda c: "." + c.split(".")[1],  # partie expiration vide
+        lambda c: c.replace(".", ""),
+        lambda c: c[:-1],
+        lambda c: c + "0",
+        lambda c: "123456789." + c.split(".")[1],  # expiration de 9 chiffres
+        lambda c: "123456789012." + c.split(".")[1],  # 12 chiffres
+        lambda c: "",
+    ],
+)
+def test_emargement_format_altere(transformation):
+    assert _verif(transformation(_champ())) is csrf.Verification.INVALIDE
+
+
+def test_emargement_champ_absent_ou_non_texte():
+    assert _verif(None) is csrf.Verification.INVALIDE
+    assert _verif(12345) is csrf.Verification.INVALIDE
+
+
+def test_champ_de_connexion_refuse_comme_champ_d_emargement():
+    assert _verif(csrf.champ_connexion(CLE, COOKIE)) is csrf.Verification.INVALIDE
+    assert _verif(csrf.champ_connexion(CLE, JETON_QR)) is csrf.Verification.INVALIDE
+
+
+def test_contexte_emargement_distinct_de_connexion():
+    """Un champ d'émargement ne vaut pas non plus comme champ de connexion."""
+    assert csrf.verifier_connexion(CLE, JETON_QR, _champ()) is False
+    assert csrf.verifier_connexion(CLE, JETON_QR, _champ().split(".")[1]) is False
+
+
+def test_emargement_contexte_hmac_est_emargement():
+    """Un champ signé avec le contexte « connexion| » (même forme) n'est pas accepté."""
+    signature = csrf.empreinte_hmac(CLE, f"connexion|{JETON_QR}|7|{EXPIRATION}")
+    assert _verif(f"{EXPIRATION}.{signature}") is csrf.Verification.INVALIDE
+    bonne = csrf.empreinte_hmac(CLE, f"emargement|{JETON_QR}|7|{EXPIRATION}")
+    assert _verif(f"{EXPIRATION}.{bonne}") is csrf.Verification.VALIDE

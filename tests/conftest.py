@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 from datetime import datetime, timezone
@@ -198,7 +199,12 @@ def outils():
             chemin = chemin.replace("{" + nom + "}", str(ids[nom]))
         return chemin
 
+    def signature_vide() -> str:
+        """Champ `signature` d'un canvas sur lequel rien n'a été tracé."""
+        return champ_signature(_png_canvas(trait=False))
+
     return SimpleNamespace(
+        signature_vide=signature_vide,
         jeton_csrf=jeton_csrf,
         se_connecter=se_connecter,
         jeton_de_page=jeton_de_page,
@@ -283,6 +289,26 @@ def _png_de_test() -> bytes:
 
 
 PNG_TEST = _png_de_test()  # PNG valide de 100 x 50 pixels
+
+
+def _png_canvas(trait: bool = True) -> bytes:
+    """Ce que `canvas.toDataURL` produit : 600 x 200 RGBA, fond transparent, éventuellement un trait noir."""
+    from PIL import ImageDraw
+
+    image = Image.new("RGBA", (600, 200), (0, 0, 0, 0))
+    if trait:
+        ImageDraw.Draw(image).line([(50, 100), (300, 60), (550, 120)], fill=(0, 0, 0, 255), width=4)
+    sortie = BytesIO()
+    image.save(sortie, format="PNG")
+    return sortie.getvalue()
+
+
+def champ_signature(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+PNG_CANVAS_TEST = _png_canvas()  # trait de plusieurs centaines de pixels encrés
+CHAMP_SIGNATURE_TEST = champ_signature(PNG_CANVAS_TEST)
 
 
 @pytest.fixture

@@ -41,3 +41,28 @@ def qr_ouvert(jour: date | str, heure_debut: str, tolerance_minutes: int, mainte
         raise ValueError("L'instant comparé doit porter un fuseau horaire.")
     debut, fin = fenetre_qr(jour, heure_debut, tolerance_minutes)
     return debut <= maintenant < fin
+
+
+def _jour(valeur: date | str) -> date:
+    return date.fromisoformat(valeur) if isinstance(valeur, str) else valeur
+
+
+def plage_assistee(jour: date | str, heure_debut: str, date_fin: date | str) -> tuple[datetime, datetime]:
+    """(début, fin) en UTC de la signature assistée : [début de la demi-journée, lendemain de `date_fin` 00:00 Paris[.
+
+    Même `_debut_utc` que la fenêtre QR. Minuit existe toujours à Paris (les changements d'heure ont lieu la nuit,
+    à 2 h ou 3 h).
+    """
+    lendemain = _jour(date_fin) + timedelta(days=1)
+    fin = datetime.combine(lendemain, time(0, 0), tzinfo=FUSEAU).astimezone(timezone.utc)
+    return _debut_utc(jour, heure_debut), fin
+
+
+def plage_assistee_ouverte(
+    jour: date | str, heure_debut: str, date_fin: date | str, maintenant: datetime
+) -> bool:
+    """Vrai sur [début, lendemain de `date_fin` 00:00[ ; `maintenant` doit porter un fuseau."""
+    if maintenant.tzinfo is None:
+        raise ValueError("L'instant comparé doit porter un fuseau horaire.")
+    debut, fin = plage_assistee(jour, heure_debut, date_fin)
+    return debut <= maintenant < fin

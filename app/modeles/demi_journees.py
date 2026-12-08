@@ -39,6 +39,7 @@ class ResultatCreation:
 class Presence:
     """Présence enregistrée : jamais la signature (image lue uniquement par la route dédiée)."""
 
+    id: int  # identifiant de l'émargement (route de l'image de signature, « Marquer absent »)
     candidat_id: int
     signe_le: int
     mode: str
@@ -118,10 +119,10 @@ def a_des_emargements(connexion: sqlite3.Connection, demi_journee_id: int) -> bo
 def emargements(connexion: sqlite3.Connection, demi_journee_id: int) -> list[Presence]:
     """Présents de la demi-journée (sans la signature), par heure de signature."""
     lignes = connexion.execute(
-        "SELECT candidat_id, signe_le, mode FROM emargements WHERE demi_journee_id = ? ORDER BY signe_le, id",
+        "SELECT id, candidat_id, signe_le, mode FROM emargements WHERE demi_journee_id = ? ORDER BY signe_le, id",
         (demi_journee_id,),
     ).fetchall()
-    return [Presence(ligne["candidat_id"], ligne["signe_le"], ligne["mode"]) for ligne in lignes]
+    return [Presence(ligne["id"], ligne["candidat_id"], ligne["signe_le"], ligne["mode"]) for ligne in lignes]
 
 
 def modifier(connexion: sqlite3.Connection, demi_journee_id: int, jour: date, creneau: str, heure: str) -> Resultat:

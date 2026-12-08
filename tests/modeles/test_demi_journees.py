@@ -157,6 +157,10 @@ def test_emargements_sans_signature(donnees, connexion):
     donnees.emarger(donnees.premier.id, donnees.matin.id, "qr", 1_800_000_100)
     donnees.emarger(donnees.second.id, donnees.matin.id, "assiste", 1_800_000_050)
     presents = demi_journees.emargements(connexion, donnees.matin.id)
+    assert [p.id for p in presents] == [
+        connexion.execute("SELECT id FROM emargements WHERE candidat_id = ?", (c,)).fetchone()[0]
+        for c in (donnees.second.id, donnees.premier.id)
+    ]
     assert [(p.candidat_id, p.signe_le, p.mode) for p in presents] == [
         (donnees.second.id, 1_800_000_050, "assiste"), (donnees.premier.id, 1_800_000_100, "qr")]
     assert all("signature" not in nom for p in presents for nom in vars(p))

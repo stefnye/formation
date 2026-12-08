@@ -13,6 +13,7 @@ import secrets
 import socket
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -59,22 +60,12 @@ def _port_libre() -> socket.socket:
     return sock
 
 
-@pytest.fixture
-def hygiene_e2e(capsys, caplog):
-    """Aucune sortie console ; journaux sans les secrets factices du site (ajoutés par `site`) ni jeton.
+def controler_journaux(enregistrements, interdits) -> None:
+    """Contrôle des journaux de `hygiene_e2e` (extrait pour être testé seul) : échoue par `AssertionError`.
 
-    Mêmes règles que `hygiene_sortie` (tests/conftest.py) : enregistrements des trois phases, tous les
-    journaux sauf httpx/httpcore, sur le message et la trace, motif de 43 caractères. Les journaux du
-    serveur uvicorn (fil dédié) remontent au logger racine, donc au gestionnaire de `caplog`.
-    Testée par `tests/e2e/test_hygiene_e2e.py`.
+    Mêmes règles que `hygiene_sortie` (tests/conftest.py) : tous les journaux sauf httpx/httpcore, sur le
+    message et la trace, secrets factices et motif de jeton de 43 caractères.
     """
-    caplog.set_level(logging.DEBUG)
-    interdits: list[str] = []
-    yield interdits
-    sortie = capsys.readouterr()
-    assert sortie.out == ""
-    assert sortie.err == ""
-    enregistrements = enregistrements_du_test(caplog)
     texte = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in enregistrements)
     for interdit in interdits:
         assert interdit not in texte
@@ -85,13 +76,30 @@ def hygiene_e2e(capsys, caplog):
 
 
 @pytest.fixture
-def site(tmp_path, hygiene_e2e, request):
-    """Serveur uvicorn réel (fil dédié, 127.0.0.1, port libre), base temporaire, secrets aléatoires.
+def hygiene_e2e(capsys, caplog):
+    """Aucune sortie console ; journaux sans les secrets factices du site (ajoutés par `site`) ni jeton.
 
-    Paramétrage indirect facultatif : `@pytest.mark.parametrize("site", [15], indirect=True)` fixe la
-    tolérance du QR (0 par défaut).
+    Enregistrements des trois phases (`controler_journaux`). Le site de test lance uvicorn avec
+    `log_config=None` : uvicorn ne configure plus la journalisation, donc les journaux `uvicorn*` (dont les
+    traces d'exception du serveur) se propagent au logger racine, donc au gestionnaire de `caplog`, et sont
+    contrôlés comme les autres.
+    Testée par `tests/e2e/test_hygiene_e2e.py`.
     """
-    tolerance = getattr(request, "param", 0)
+    caplog.set_level(logging.DEBUG)
+    interdits: list[str] = []
+    yield interdits
+    sortie = capsys.readouterr()
+    assert sortie.out == ""
+    assert sortie.err == ""
+    controler_journaux(enregistrements_du_test(caplog), interdits)
+
+
+@contextmanager
+def _serveur(tmp_path, tolerance, interdits, preparer=None):
+    """Démarre uvicorn (fil dédié, 127.0.0.1, port libre) sur une base temporaire, secrets aléatoires.
+
+    `preparer(application)` (facultatif) est appelé avant le démarrage : ajout d'une route de test.
+    """
     sock = _port_libre()
     port = sock.getsockname()[1]
     origine = f"http://localhost:{port}"
@@ -109,7 +117,11 @@ def site(tmp_path, hygiene_e2e, request):
         "FORMATEUR_MOT_DE_PASSE_INITIAL": mdp,
     }
     application = create_app(charger_configuration(env), env=env)
-    serveur = uvicorn.Server(uvicorn.Config(application, log_level="critical", access_log=False, lifespan="on"))
+    if preparer is not None:
+        preparer(application)
+    serveur = uvicorn.Server(
+        uvicorn.Config(application, log_config=None, log_level="info", access_log=False, lifespan="on")
+    )
     fil = threading.Thread(target=serveur.run, kwargs={"sockets": [sock]}, daemon=True)
     fil.start()
     for _ in range(100):
@@ -118,13 +130,42 @@ def site(tmp_path, hygiene_e2e, request):
         time.sleep(0.05)
     else:  # pragma: no cover
         pytest.fail("Le serveur de test n'a pas démarré.")
-    hygiene_e2e.extend([cle, mdp])
+    interdits.extend([cle, mdp])
     try:
         yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3")
     finally:
         serveur.should_exit = True
         fil.join(timeout=10)
         sock.close()
+
+
+@pytest.fixture
+def site(tmp_path, hygiene_e2e, request):
+    """Serveur uvicorn réel (fil dédié, 127.0.0.1, port libre), base temporaire, secrets aléatoires.
+
+    Paramétrage indirect facultatif : `@pytest.mark.parametrize("site", [15], indirect=True)` fixe la
+    tolérance du QR (0 par défaut).
+    """
+    with _serveur(tmp_path, getattr(request, "param", 0), hygiene_e2e) as s:
+        yield s
+
+
+CHAINE_43_EXCEPTION = "Z" * 20 + "y" * 20 + "-_1"
+
+
+@pytest.fixture
+def site_erreur_serveur(tmp_path, caplog):
+    """Site dont l'application a une route `/erreur-test` qui lève une exception portant une chaîne de 43
+    caractères. Sans `hygiene_e2e` : le test lit lui-même les journaux (la fuite y est voulue)."""
+    caplog.set_level(logging.DEBUG)
+
+    def ajouter_route(application):
+        @application.get("/erreur-test")
+        def erreur_test():
+            raise RuntimeError(CHAINE_43_EXCEPTION)
+
+    with _serveur(tmp_path, 0, [], ajouter_route) as s:
+        yield s
 
 
 @pytest.fixture(scope="session")
