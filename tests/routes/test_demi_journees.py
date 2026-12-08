@@ -118,7 +118,8 @@ def test_detail_sans_signature_ni_jeton(formateur, donnees, connexion):
     donnees.emarger(donnees.premier.id, donnees.matin.id)
     reponse = formateur.client.get(f"{BASE}/{donnees.matin.id}")
     assert b"data:image" not in reponse.content and b"\x89PNG" not in reponse.content
-    assert "signature.png" not in reponse.text and "<img" not in reponse.text
+    # l'image n'est jamais intégrée en ligne : seulement une référence à la route 26 (E18)
+    assert "<img" in reponse.text and 'src="/formateur/emargements/' in reponse.text
     assert jeton_de(connexion, donnees.matin.id) not in reponse.text
 
 

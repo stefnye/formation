@@ -28,17 +28,25 @@
 <div class="tableau" tabindex="0" aria-label="Présences de la demi-journée">
   <table>
     <thead>
-      <tr><th scope="col">Candidat</th><th scope="col">Signature</th><th scope="col">Mode</th></tr>
+      <tr><th scope="col">Candidat</th><th scope="col">Signature</th><th scope="col">Mode</th><th scope="col">Action</th></tr>
     </thead>
     <tbody>
       {% for ligne in lignes %}
       <tr>
         <td>{{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}{% if ligne.numero %} ({{ ligne.numero }}){% endif %}</td>
         {% if ligne.presence %}
-        <td>{{ ligne.presence.signe_le | date_heure }}</td>
+        <td>{{ ligne.presence.signe_le | date_heure }}<br>
+          <img class="signature-apercu" src="/formateur/emargements/{{ ligne.presence.id }}/signature.png" alt="Signature de {{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}" width="300" height="100"></td>
         <td>{{ ligne.mode }}</td>
+        <td>
+          <form method="post" action="/formateur/emargements/{{ ligne.presence.id }}/supprimer">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label><input type="checkbox" name="confirmation" value="oui" required> Confirmer</label>
+            <button type="submit">Marquer absent</button>
+          </form>
+        </td>
         {% else %}
-        <td class="case-vide" colspan="2" aria-label="absent"></td>
+        <td class="case-vide" colspan="3" aria-label="absent"></td>
         {% endif %}
       </tr>
       {% endfor %}

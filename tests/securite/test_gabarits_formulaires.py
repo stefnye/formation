@@ -110,7 +110,7 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
         re.sub(r"\{[a-z_]+\}", "{}", chemin): chemin for (methode, chemin) in ROUTES_ATTENDUES if methode == "POST"
     }
     client, _ = client_dans_l_etat(application, "normal")
-    ids = ids_existants(donnees)
+    ids = ids_existants(donnees, donnees.emarger(donnees.premier.id, donnees.matin.id))  # page 14 avec un présent
     pages = 0
     actions = set()
     for route in routes_f(application, outils):
@@ -124,4 +124,5 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
             gabarit = re.sub(r"/\d+(?=/|$)", "/{}", action)
             assert gabarit in modeles, action
     assert pages >= 5
+    assert any("/emargements/" in a for a in actions)  # « Marquer absent » (route 25) rendu par la page 14
     assert any("/candidats" in a for a in actions) and "/deconnexion" in {a for a in actions} | {"/deconnexion"}

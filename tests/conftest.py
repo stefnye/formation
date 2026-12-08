@@ -335,15 +335,16 @@ def donnees(connexion):
     premier = candidats.creer(connexion, formation.id, NOM_CANDIDAT_TEST, PRENOM_CANDIDAT_TEST)
     second = candidats.creer(connexion, formation.id, AUTRE_NOM_CANDIDAT_TEST, AUTRE_PRENOM_CANDIDAT_TEST)
 
-    def emarger(candidat_id: int, demi_journee_id: int, mode: str = "qr", signe_le: int = 1_800_000_000) -> None:
+    def emarger(candidat_id: int, demi_journee_id: int, mode: str = "qr", signe_le: int = 1_800_000_000) -> int:
         formation_id = connexion.execute(
             "SELECT formation_id FROM demi_journees WHERE id = ?", (demi_journee_id,)
         ).fetchone()[0]
-        connexion.execute(
+        curseur = connexion.execute(
             "INSERT INTO emargements (formation_id, demi_journee_id, candidat_id, signature_png, signe_le, mode) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (formation_id, demi_journee_id, candidat_id, PNG_TEST, signe_le, mode),
         )
+        return curseur.lastrowid  # identifiant de l'émargement (routes 25 et 26)
 
     return SimpleNamespace(
         formation=formation,

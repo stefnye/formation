@@ -55,6 +55,9 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur/kiosque/confirmation"): ("K", None),
     ("GET", "/formateur/kiosque/sortie"): ("K", None),
     ("POST", "/formateur/kiosque/sortie"): ("K", "synchroniseur"),
+    # Étape 5 : côté formateur, « Marquer absent » (25) et image de la signature (26).
+    ("POST", "/formateur/emargements/{emargement_id}/supprimer"): ("F", "synchroniseur"),
+    ("GET", "/formateur/emargements/{emargement_id}/signature.png"): ("F", None),
     # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
     ("GET", "/e/{jeton}"): ("Q", None),
     ("GET", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "émet le jeton signé"),
@@ -76,9 +79,10 @@ DONNEES_POST = {
     "/formateur/demi-journees/{demi_journee_id}/supprimer": {"confirmation": "oui"},
     "/formateur/demi-journees/{demi_journee_id}/qr/regenerer": {},
     "/formateur/demi-journees/{demi_journee_id}/kiosque": {},
+    "/formateur/emargements/{emargement_id}/supprimer": {"confirmation": "oui"},
 }
 INEXISTANT = 999999
-IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1}
+IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1}
 IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
 TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "emargements")
 ACCES = {
@@ -195,8 +199,19 @@ def methodes(route):
     return sorted(route.methods - {"HEAD", "OPTIONS"})
 
 
-def ids_existants(donnees):
-    return {"formation_id": donnees.formation.id, "demi_journee_id": donnees.matin.id, "candidat_id": donnees.premier.id}
+def ids_existants(donnees, emargement_id):
+    return {
+        "formation_id": donnees.formation.id,
+        "demi_journee_id": donnees.matin.id,
+        "candidat_id": donnees.premier.id,
+        "emargement_id": emargement_id,
+    }
+
+
+@pytest.fixture
+def emargement_id(donnees):
+    """Un émargement existant du premier candidat (cible des routes 25 et 26 dans les parcours génériques)."""
+    return donnees.emarger(donnees.premier.id, donnees.matin.id)
 
 
 def donnees_de(route, jeton):
@@ -218,10 +233,10 @@ def instantane(connexion):
 )
 @pytest.mark.parametrize("existant", [True, False])
 def test_routes_f_fermees_hors_mode_normal(
-    application, outils, client_dans_l_etat, navigateur, donnees, etat, destination_get, existant
+    application, outils, client_dans_l_etat, navigateur, donnees, emargement_id, etat, destination_get, existant
 ):
     """Même réponse pour un identifiant existant ou non (aucun oracle) ; POST : 403."""
-    ids = ids_existants(donnees) if existant else IDS_INEXISTANTS
+    ids = ids_existants(donnees, emargement_id) if existant else IDS_INEXISTANTS
     if etat == "aucune":
         client, jeton = navigateur, ""
     else:
@@ -237,20 +252,20 @@ def test_routes_f_fermees_hors_mode_normal(
                 assert reponse.status_code == 403, chemin
 
 
-def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees):
+def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees, emargement_id):
     client, _ = client_dans_l_etat(application, "normal")
     avec_get = 0
     for route in routes_f(application, outils):
         if "GET" not in route.methods:
             continue
         avec_get += 1
-        assert client.get(outils.chemin_concret(route, ids_existants(donnees))).status_code == 200, route.path
+        assert client.get(outils.chemin_concret(route, ids_existants(donnees, emargement_id))).status_code == 200, route.path
         attendu = 404 if "{" in route.path else 200
         assert client.get(outils.chemin_concret(route, IDS_INEXISTANTS)).status_code == attendu, route.path
     assert avec_get >= 9
 
 
-def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_etat, connexion, donnees):
+def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_etat, connexion, donnees, emargement_id):
     client, jeton = client_dans_l_etat(application, "normal")
     autre, jeton_autre = client_dans_l_etat(application, "normal")
     assert jeton_autre != jeton
@@ -259,7 +274,7 @@ def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_eta
     for route in routes_f(application, outils):
         if "POST" not in route.methods:
             continue
-        chemin = outils.chemin_concret(route, ids_existants(donnees))
+        chemin = outils.chemin_concret(route, ids_existants(donnees, emargement_id))
         valides = donnees_de(route, jeton)
         sans_champ = {k: v for k, v in valides.items() if k != "csrf"}
         for envoye, entetes in (
