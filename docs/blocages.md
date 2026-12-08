@@ -59,3 +59,14 @@ Format d'une entrée :
   - **Suite** : `.venv/bin/python -m pytest -p no:warnings -rs` : 950 passés, 0 sauté, 0 échec.
   - **Reste pour R4c** (fichier de E3, non modifié ici) : `test_gabarits_scripts.py` ne détecte ni `<img/onerror="x()">` ni `<p/style="a">` (motifs `\son…=` et `\sstyle=` : le séparateur `/` est accepté par le navigateur). → Remplacer `\s` par `[\s/]` dans `GESTIONNAIRE` et `STYLE_EN_LIGNE`, avec les deux cas dans `test_detecteurs`.
   - **À noter** : un commit automatique (`d562fe5`, « travail intermédiaire non vérifié ») a capturé une version intermédiaire de ces deux fichiers (sans le correctif des deux candidats) ; aucune mutation n'y figure (mutations uniquement sur la copie).
+
+---
+
+- **Tâche** : H5, critère (b) : `aria-label` contextuel sur les liens répétés de `app/templates/formateur/formation.html` (« Détail » et « QR code », lignes 25-26 ; « Modifier », ligne 68).
+- **Agent bloqué** : haiku-assistant (escaladé à Opus par la session principale, R4c).
+- **Essais** : H5 terminée sur fbf9945 (suite verte : 1032 passés, 0 sauté) sans le critère (b) : `role="region"` posé sur les 4 `.tableau`, README section 6.7 « Émargement des candidats ».
+- **Erreur exacte** : la date et le créneau sont dans d'autres `<td>` du même `<tr>` que le lien ; la règle H5 n'autorise un `aria-label` qu'avec une expression déjà présente sur la même ligne et interdit d'en ajouter.
+- **Question précise** : autoriser le réagencement des lignes du `<tr>`, ou une autre solution ?
+- **Résolu par** : Opus (2026-12-08). Résolu par Opus : ni réagencement, ni nouvelle variable : la règle est élargie au **même `<tr>`** ; l'`aria-label` peut reprendre, à l'identique (mêmes variables, mêmes filtres), une expression déjà présente dans la même ligne de tableau, et rien d'autre ne change. Tâche H5b (haiku-assistant, fichiers exclusifs `formation.html` et `README.md`, `docs/conception.md` §12), en parallèle de C7 (fichiers disjoints).
+  - Exemples : `aria-label="Détail du {{ s.demi_journee.date | date_avec_jour }}, {{ s.demi_journee.creneau | creneau }}"`, idem « QR code du … », `aria-label="Modifier {{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}"`. → L'autoéchappement de Jinja2 vaut dans un attribut entre guillemets ; une expression déjà rendue dans la même ligne n'expose aucune donnée nouvelle (page F) ; le réagencement modifierait la structure que les tests et le CSS lisent.
+  - Écarté : `aria-labelledby` (il faudrait ajouter des `id` construits, donc de nouvelles expressions) ; texte masqué visuellement (nouvelle classe CSS pendant H4 phase B).
