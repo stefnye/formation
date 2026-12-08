@@ -309,11 +309,19 @@ hr {
 
 /* Enveloppe de tableau : défilement horizontal si la largeur manque.
    À placer sur le <div> qui entoure le <table>. */
+/* Indication de défilement sans JavaScript (report T3 b) : ombres aux bords quand le
+   contenu déborde. Les « caches » blancs sont fixés au cadre (local) et les ombres
+   suivent le contenu (scroll) : l'ombre n'apparaît que du côté où il reste du contenu. */
 .tableau {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   margin: 0 0 1rem;
+  background:
+    linear-gradient(to right, #ffffff 30%, rgba(255, 255, 255, 0)) left center / 2rem 100% no-repeat local,
+    linear-gradient(to left, #ffffff 30%, rgba(255, 255, 255, 0)) right center / 2rem 100% no-repeat local,
+    linear-gradient(to right, rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0)) left center / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0)) right center / 0.75rem 100% no-repeat scroll;
 }
 
 .tableau:focus-visible {
@@ -567,4 +575,158 @@ form.formulaire-en-ligne {
   .actions button {
     flex: 1 1 auto;
   }
+}
+
+/* Moins de 600 px : texte « Faites défiler » en tête de tableau (sans JavaScript).
+   Le texte reste collé au bord visible (sticky) pendant le défilement. */
+@media (max-width: 37.5rem) {
+  .tableau::before {
+    display: block;
+    position: sticky;
+    left: 0;
+    width: 100%;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.9375rem;
+    color: #4a4a4a;
+    background: #f2f2f2;
+    content: "Faites défiler horizontalement pour voir tout le tableau.";
+  }
+}
+
+/* ==========================================================
+   Pages de signature et kiosque (contrat H4, conception 11)
+   Classes utilisées par les gabarits des étapes 4 et suivantes.
+   ========================================================== */
+
+/* Liste de noms : boutons-liens pleine largeur, une ligne par nom, cible ≥ 48 px */
+.liste-noms {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.liste-noms li {
+  margin: 0 0 0.5rem;
+}
+
+.liste-noms a,
+.liste-noms button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: #0a4d8c;
+  background: #ffffff;
+  border: 1px solid #0a4d8c;
+  border-radius: 4px;
+}
+
+.liste-noms a:hover,
+.liste-noms button:hover:not(:disabled) {
+  color: #083b6b;
+  background: #e8f1fa;
+  border-color: #083b6b;
+}
+
+/* Zone de signature : conteneur de la zone de tracé et des boutons */
+.signature {
+  max-width: 600px;
+  margin: 0 0 1rem;
+}
+
+.signature canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  aspect-ratio: 3 / 1;
+  margin: 0 0 0.75rem;
+  background: #ffffff;
+  border: 1px solid #767676;
+  border-radius: 4px;
+  touch-action: none;
+}
+
+/* Boutons « Effacer » et « Valider ma signature » côte à côte, retour à la ligne possible */
+.signature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.signature-actions button {
+  margin: 0;
+}
+
+.signature-actions button + button {
+  margin-left: 0;
+}
+
+/* Message de réussite : gros caractères, texte d'abord, couleur ensuite */
+.confirmation {
+  max-width: 40rem;
+  margin: 0 0 1rem;
+  padding: 1rem 1.25rem;
+  font-size: clamp(1.25rem, 3vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1e4d2b;
+  background: #e6f4ea;
+  border: 1px solid #1e4d2b;
+  border-left-width: 6px;
+  border-radius: 4px;
+}
+
+/* Message de fermeture (émargement impossible) : neutre, texte lisible */
+.fermee {
+  max-width: 40rem;
+  margin: 0 0 1rem;
+  padding: 1rem 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #1c1c1c;
+  background: #e6e6e6;
+  border: 1px solid #595959;
+  border-radius: 4px;
+}
+
+/* Lien discret en bas de page : cible tactile ≥ 44 px, sans encadré */
+.lien-sortie {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 2rem 0 0;
+  padding: 0 0.5rem;
+  font-size: 0.95rem;
+  color: #0a4d8c;
+}
+
+/* Mention d'information (RGPD) : petite taille mais lisible, contraste élevé */
+.information {
+  max-width: 40rem;
+  margin: 1rem 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #4a4a4a;
+}
+
+/* Image de signature sur la page formateur (page 14) : 300 × 100, fond blanc, bordure fine */
+.signature-apercu {
+  display: block;
+  width: 300px;
+  max-width: 100%;
+  height: 100px;
+  margin: 0 0 1rem;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid #767676;
+  border-radius: 4px;
 }
