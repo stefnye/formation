@@ -103,9 +103,18 @@ def test_toute_route_formateur_porte_une_dependance_d_acces(application, outils)
 #   alors que le jeton, la fenêtre et la signature sont valides (sans le contrôle, l'émargement serait écrit).
 # Arbitrage Opus du blocage E3 (docs/blocages.md) : pas d'exclusion par préfixe.
 def _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch) -> bool:
+    """Vrai si, pour chacun des deux candidats (identifiants distincts : un candidat constant ne passe pas), l'espion
+    voit l'appel attendu, le POST sans champ CSRF répond 403 et aucun émargement n'est écrit."""
+    return all(
+        _un_post_public_refuse(application, route, contexte, candidat_id, monkeypatch)
+        for candidat_id in contexte.candidats
+    )
+
+
+def _un_post_public_refuse(application, route, contexte, candidat_id, monkeypatch) -> bool:
     from app.securite import csrf
 
-    valeurs = {"jeton": contexte.jeton, "candidat_id": str(contexte.candidat_id)}
+    valeurs = {"jeton": contexte.jeton, "candidat_id": str(candidat_id)}
     noms = re.findall(r"\{([^}]+)\}", route.path)
     if "jeton" not in noms or any(nom not in valeurs for nom in noms):
         return False  # paramètre inconnu : la garde doit être étendue, jamais contournée
@@ -125,7 +134,7 @@ def _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch) -> 
         m.setattr(csrf, "verifier_emargement", espion)
         with TestClient(application, base_url="https://testserver") as client:
             reponse = client.post(chemin, data={"signature": CHAMP_SIGNATURE_TEST}, follow_redirects=False)
-    attendu = {"cle": contexte.cle, "jeton": contexte.jeton, "candidat_id": contexte.candidat_id, "champ": ""}
+    attendu = {"cle": contexte.cle, "jeton": contexte.jeton, "candidat_id": candidat_id, "champ": ""}
     verifie = any(
         {k: lies.get(k) for k in attendu} == attendu and resultat is csrf.Verification.INVALIDE
         for lies, resultat in appels
@@ -159,7 +168,7 @@ def contexte_csrf(configuration, connexion, donnees, horloge_figee):
     return SimpleNamespace(
         cle=configuration.cle_secrete,
         jeton=jetons_qr.lire_par_demi_journee(connexion, donnees.matin.id).jeton,
-        candidat_id=donnees.premier.id,
+        candidats=(donnees.premier.id, donnees.second.id),
         nb_emargements=lambda: connexion.execute("SELECT COUNT(*) FROM emargements").fetchone()[0],
     )
 
