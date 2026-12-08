@@ -25,7 +25,7 @@
 <p>{{ nombre_presents }} présent(s) sur {{ lignes | length }} candidat(s).</p>
 <p>Une case vide indique une absence : elle n'est jamais barrée ni signée à la place du candidat.</p>
 {% if lignes %}
-<div class="tableau" tabindex="0" role="region" aria-label="Présences de la demi-journée">
+<div class="tableau" tabindex="0" aria-label="Présences de la demi-journée" role="region">
   <table>
     <thead>
       <tr><th scope="col">Candidat</th><th scope="col">Signature</th><th scope="col">Mode</th><th scope="col">Action</th></tr>

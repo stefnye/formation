@@ -199,6 +199,30 @@ Si l'adresse ou l'image d'un QR code a été diffusée en dehors de la séance, 
 
 Une demi-journée peut être modifiée ou supprimée tant qu'aucun émargement n'y est enregistré. Dès qu'un émargement existe, la page affiche « Modification impossible » : la modification et la suppression sont alors refusées.
 
+### 6.7 Émargement des candidats
+
+Chaque demi-journée a deux façons d'émarger. La page de la demi-journée affiche la colonne « Mode » : « QR » ou « Assisté ».
+
+**Émargement par QR code.** Le candidat scanne le QR code (section 6.4), choisit son nom dans la liste, puis signe au doigt ou à la souris. Un candidat ne peut émarger qu'une seule fois par demi-journée. Le QR code n'est accepté que dans sa fenêtre (section 6.4).
+
+**Signature assistée.** Pour un candidat sans téléphone ou arrivé en retard :
+
+1. Sur la page de la demi-journée, section « Signature assistée », cliquer sur « Signature assistée ». Le bouton n'apparaît que pendant la plage autorisée : de l'heure de début de la demi-journée jusqu'à 23:59 le dernier jour de la formation. Sinon, la page indique pourquoi elle n'est pas possible.
+2. Remettre l'appareil au candidat. Il choisit son nom dans la liste « Choisissez votre nom » et signe lui-même.
+3. Après chaque signature, la page « Émargement enregistré » s'affiche : rendre l'appareil au formateur, qui peut ensuite revenir à la liste. L'heure de signature et le mode « Assisté » sont enregistrés et apparaissent sur la page de la demi-journée.
+4. Pour quitter le mode assisté, cliquer sur « Sortie formateur » en bas de la liste, saisir son mot de passe et cliquer sur « Quitter le mode assisté ». Le formateur revient à la page de la demi-journée.
+
+Le mode assisté se fait sur le Mac qui exécute l'application, à `http://localhost:8000` (section 7).
+
+**Marquer absent.** Pour retirer un émargement enregistré par erreur, cliquer sur « Marquer absent » dans la ligne du candidat, cocher « Confirmer », puis valider. La ligne redevient une case vide, sans barre ni signature. Le candidat peut alors émarger de nouveau par QR code, dans la fenêtre.
+
+**Recommandations avant la signature assistée :**
+
+- Fermer les autres onglets du navigateur avant d'entrer dans le mode assisté, pour que le candidat ne voie que la liste et la page de signature.
+- Une fois l'application en ligne (HTTPS, section 10), si la signature assistée se fait sur une tablette, activer l'Accès guidé (iPad) ou épingler l'écran (Android) pour que le candidat reste sur la page de signature.
+
+**Mention d'information des candidats (RGPD).** Les listes publique et assistée affichent une mention indiquant ce qui est enregistré, sa durée de conservation et l'adresse à contacter pour exercer leurs droits. Reporter cette mention, et son texte, au registre des traitements avec les données de la section 9.
+
 ---
 
 ## 7. Lancer l'application
