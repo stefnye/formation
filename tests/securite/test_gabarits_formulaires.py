@@ -35,11 +35,69 @@ def test_formulaires_post_relatifs_avec_csrf(gabarit):
         assert 'name="csrf"' in corps, action.group(1)
 
 
+# Seule balise `<script` tolérée (E12, arbitrage Opus du blocage E3) : source locale sous /static/js/, `defer`,
+# aucun autre attribut, aucun contenu, seule dans un bloc `{% block scripts %}…{% endblock %}`. Tout autre
+# `<script`, même valide pour `test_gabarits_scripts.py`, échoue ici (double garde, défense en profondeur).
+BLOC_SCRIPTS_AUTORISE = re.compile(
+    r'\{% block scripts %\}<script src="/static/js/[a-z0-9_-]+\.js" defer></script>\{% endblock %\}'
+)
+CONTOURNEMENT = re.compile(r"\|\s*safe\b|Markup|autoescape\s+false|\{%-?\s*autoescape", re.I)
+
+
+def contournements(contenu: str) -> list[str]:
+    fautes = []
+    if CONTOURNEMENT.search(contenu):
+        fautes.append("échappement")
+    if "style=" in contenu.lower():
+        fautes.append("style=")
+    if "<script" in BLOC_SCRIPTS_AUTORISE.sub("", contenu).lower():
+        fautes.append("<script")
+    return fautes
+
+
+def test_detecteur_de_contournements():
+    """Cas fautifs connus, puis témoins (convention CLAUDE.md : toute garde a son propre test)."""
+    tolere = '{% block scripts %}<script src="/static/js/signature.js" defer></script>{% endblock %}'
+    assert contournements(tolere) == []
+    assert contournements("{% block scripts %}{% endblock %}<p>{{ nom }}</p>") == []
+    for fautif, faute in [
+        ("{{ x | safe }}", "échappement"),
+        ("{{ x|safe }}", "échappement"),
+        ("{% autoescape false %}{{ x }}{% endautoescape %}", "échappement"),
+        ("{{ Markup(x) }}", "échappement"),
+        ('<p style="color:red">', "style="),
+        ('<p/STYLE="color:red">', "style="),
+        ("<script>alert(1)</script>", "<script"),
+        ("<SCRIPT src=/static/js/signature.js defer></SCRIPT>", "<script"),
+        ('<script src="/static/js/signature.js" defer></script>', "<script"),  # hors du bloc prévu
+        ('{% block contenu %}<script src="/static/js/signature.js" defer></script>{% endblock %}', "<script"),
+        ('{% block scripts %}<script src="/static/js/signature.js"></script>{% endblock %}', "<script"),  # sans defer
+        ('{% block scripts %}<script src="/static/js/signature.js" defer>x()</script>{% endblock %}', "<script"),
+        ('{% block scripts %}<script src="/static/js/{{ f }}.js" defer></script>{% endblock %}', "<script"),
+        ('{% block scripts %}<script src="https://cdn.example/x.js" defer></script>{% endblock %}', "<script"),
+        ('{% block scripts %}<script src="//cdn.example/x.js" defer></script>{% endblock %}', "<script"),
+        ('{% block scripts %}<script src="/static/js/../x.js" defer></script>{% endblock %}', "<script"),
+        (
+            '{% block scripts %}<script src="/static/js/signature.js" defer></script>'
+            "<script>x()</script>{% endblock %}",
+            "<script",
+        ),
+        (
+            '{% block scripts %}<script src="/static/js/signature.js" defer onload="x()"></script>{% endblock %}',
+            "<script",
+        ),
+    ]:
+        assert contournements(fautif) == [faute], fautif
+
+
 @pytest.mark.parametrize("gabarit", GABARITS, ids=lambda p: str(p.relative_to(DOSSIER)))
 def test_aucun_contournement_de_l_echappement(gabarit):
-    contenu = gabarit.read_text(encoding="utf-8")
-    assert not re.search(r"\|\s*safe\b|Markup|autoescape\s+false|\{%-?\s*autoescape", contenu, re.I)
-    assert "style=" not in contenu and "<script" not in contenu.lower().replace("{% block scripts %}", "")
+    assert contournements(gabarit.read_text(encoding="utf-8")) == []
+
+
+def test_la_seule_balise_script_toleree_est_presente():
+    """La tolérance n'est pas vide : elle s'applique bien au gabarit de signature (E12)."""
+    assert any(BLOC_SCRIPTS_AUTORISE.search(g.read_text(encoding="utf-8")) for g in GABARITS)
 
 
 def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(

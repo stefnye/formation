@@ -1,11 +1,15 @@
 """Dépendances d'accès : états de session et routes protégées (menaces M20, M21)."""
 
+import inspect
 import re
+from types import SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.testclient import TestClient
 
+from app import horloge
+from app.main import create_app
 from app.securite import sessions
 from app.securite.dependances import (
     DEPENDANCES_D_ACCES,
@@ -15,6 +19,7 @@ from app.securite.dependances import (
     formateur_requis,
     verifier_csrf,
 )
+from tests.conftest import CHAMP_SIGNATURE_TEST
 
 
 def routes_formateur(app, outils):
@@ -91,11 +96,130 @@ def test_toute_route_formateur_porte_une_dependance_d_acces(application, outils)
         assert set(outils.appels(route.dependant)) & set(DEPENDANCES_D_ACCES), route.path
 
 
-def test_toute_route_post_authentifiee_verifie_le_csrf(application, outils):
-    posts = [r for r in outils.routes(application) if "POST" in r.methods and r.path != "/connexion"]
-    assert {r.path for r in posts} >= {"/deconnexion", "/formateur/mot-de-passe"}
-    for route in posts:
-        assert verifier_csrf in outils.appels(route.dependant), route.path
+# Garde CSRF de toute route POST (sauf /connexion, CSRF signé lié au cookie `__Host-csrf`, testé à part) :
+# - soit `verifier_csrf` (jeton synchroniseur lié à la session) figure dans ses dépendances ;
+# - soit c'est une route publique `/e/` dont un espion prouve qu'elle appelle réellement `csrf.verifier_emargement`
+#   avec la clé de l'application, le jeton et le candidat de son chemin, et qu'elle répond 403 à un champ absent,
+#   alors que le jeton, la fenêtre et la signature sont valides (sans le contrôle, l'émargement serait écrit).
+# Arbitrage Opus du blocage E3 (docs/blocages.md) : pas d'exclusion par préfixe.
+def _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch) -> bool:
+    from app.securite import csrf
+
+    valeurs = {"jeton": contexte.jeton, "candidat_id": str(contexte.candidat_id)}
+    noms = re.findall(r"\{([^}]+)\}", route.path)
+    if "jeton" not in noms or any(nom not in valeurs for nom in noms):
+        return False  # paramètre inconnu : la garde doit être étendue, jamais contournée
+    chemin = route.path
+    for nom in noms:
+        chemin = chemin.replace("{" + nom + "}", valeurs[nom])
+    vraie = csrf.verifier_emargement
+    appels = []
+
+    def espion(*args, **kwargs):
+        lies = inspect.signature(vraie).bind(*args, **kwargs).arguments
+        resultat = vraie(*args, **kwargs)
+        appels.append((lies, resultat))
+        return resultat
+
+    with monkeypatch.context() as m:
+        m.setattr(csrf, "verifier_emargement", espion)
+        with TestClient(application, base_url="https://testserver") as client:
+            reponse = client.post(chemin, data={"signature": CHAMP_SIGNATURE_TEST}, follow_redirects=False)
+    attendu = {"cle": contexte.cle, "jeton": contexte.jeton, "candidat_id": contexte.candidat_id, "champ": ""}
+    verifie = any(
+        {k: lies.get(k) for k in attendu} == attendu and resultat is csrf.Verification.INVALIDE
+        for lies, resultat in appels
+    )
+    return verifie and reponse.status_code == 403 and contexte.nb_emargements() == 0
+
+
+def fautes_csrf(application, outils, contexte, monkeypatch):
+    """(routes POST fautives, routes publiques `/e/` validées par l'espion)."""
+    fautes, publiques = [], []
+    for route in outils.routes(application):
+        if "POST" not in route.methods or route.path == "/connexion":
+            continue
+        if verifier_csrf in outils.appels(route.dependant):
+            continue
+        if route.path.startswith("/e/") and _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch):
+            publiques.append(route.path)
+        else:
+            fautes.append(route.path)
+    return fautes, publiques
+
+
+@pytest.fixture
+def contexte_csrf(configuration, connexion, donnees, horloge_figee):
+    """Fenêtre QR du matin ouverte, jeton et candidat réels : seul le CSRF signé peut refuser le POST."""
+    from datetime import datetime, timezone
+
+    from app.modeles import jetons_qr
+
+    horloge_figee(datetime(2027, 1, 11, 8, 10, tzinfo=timezone.utc))
+    return SimpleNamespace(
+        cle=configuration.cle_secrete,
+        jeton=jetons_qr.lire_par_demi_journee(connexion, donnees.matin.id).jeton,
+        candidat_id=donnees.premier.id,
+        nb_emargements=lambda: connexion.execute("SELECT COUNT(*) FROM emargements").fetchone()[0],
+    )
+
+
+def test_toute_route_post_verifie_le_csrf(application, outils, contexte_csrf, monkeypatch):
+    posts = {r.path for r in outils.routes(application) if "POST" in r.methods}
+    assert posts >= {"/deconnexion", "/formateur/mot-de-passe", "/e/{jeton}/candidats/{candidat_id}"}
+    fautes, publiques = fautes_csrf(application, outils, contexte_csrf, monkeypatch)
+    assert fautes == []
+    assert "/e/{jeton}/candidats/{candidat_id}" in publiques  # la branche publique n'est pas vide
+
+
+def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkeypatch, env_formateur):
+    """La garde échoue sur chaque cas fautif connu et passe sur le témoin (convention CLAUDE.md)."""
+    from fastapi import Form, HTTPException
+
+    from app.securite import csrf
+
+    def route_verifiant(cle_de, prefixe):
+        def vue(request: Request, jeton: str, candidat_id: int, champ: str = Form("", alias="csrf")):
+            cle = cle_de(request)
+            resultat = csrf.verifier_emargement(cle, jeton, candidat_id, champ, horloge.maintenant())
+            if resultat is not csrf.Verification.VALIDE:
+                raise HTTPException(status_code=403)
+            return {"ok": True}
+
+        return prefixe + "/{jeton}/essai/{candidat_id}", vue
+
+    def ignore_le_resultat(request: Request, jeton: str, candidat_id: int, champ: str = Form("", alias="csrf")):
+        csrf.verifier_emargement(request.app.state.configuration.cle_secrete, jeton, candidat_id, champ, horloge.maintenant())
+        return {"ok": True}
+
+    def sans_rien(jeton: str):
+        return {"ok": True}
+
+    cle_reelle = lambda request: request.app.state.configuration.cle_secrete  # noqa: E731
+    cas = {
+        "/e/ sans CSRF": ("/e/{jeton}/essai-nu", sans_rien),
+        "/e/ résultat ignoré": ("/e/{jeton}/essai-ignore/{candidat_id}", ignore_le_resultat),
+        "/e/ clé vide": route_verifiant(lambda request: b"", "/e"),
+        "/e/ paramètre inconnu": ("/e/{jeton}/essai/{autre}", sans_rien),
+        "hors /e/ avec CSRF signé": route_verifiant(cle_reelle, "/public"),
+        "/formateur sans verifier_csrf": ("/formateur/essai-nu", sans_rien),
+    }
+    for nom, (chemin, vue) in cas.items():
+        app_essai = create_app(application.state.configuration, env=env_formateur)
+        routeur = APIRouter()
+        routeur.post(chemin)(vue)
+        app_essai.include_router(routeur)
+        fautes, _ = fautes_csrf(app_essai, outils, contexte_csrf, monkeypatch)
+        assert fautes == [chemin], nom
+
+    temoin = create_app(application.state.configuration, env=env_formateur)
+    routeur = APIRouter()
+    chemin, vue = route_verifiant(cle_reelle, "/e")
+    routeur.post(chemin)(vue)
+    routeur.post("/formateur/essai-f", dependencies=[Depends(formateur_requis), Depends(verifier_csrf)])(sans_rien)
+    temoin.include_router(routeur)
+    fautes, publiques = fautes_csrf(temoin, outils, contexte_csrf, monkeypatch)
+    assert fautes == [] and chemin in publiques
 
 
 def test_methodes_get_et_post_uniquement(application, outils):
