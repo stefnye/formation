@@ -19,6 +19,7 @@ from app.modeles import candidats, formations
 from app.securite import mots_de_passe, sessions
 from tests.conftest import (
     CHAMP_SIGNATURE_TEST,
+    IDENTIFIANT_TEST,
     MDP_FAUX_KIOSQUE_TEST,
     MDP_INITIAL_TEST,
     NOM_AUTRE_FORMATION_TEST,
@@ -258,6 +259,36 @@ def test_liste_du_kiosque(k, autre_formation):
     assert "Sortie formateur" in reponse.text and "conservés 5 ans" in reponse.text
     assert reponse.headers["cache-control"] == "no-store" and reponse.headers["referrer-policy"] == "same-origin"
     assert "set-cookie" not in reponse.headers
+
+
+def test_lien_de_sortie_de_la_liste_porte_la_classe_lien_sortie(k):
+    """C7 point 8 : contrat H4 (`.lien-sortie`)."""
+    page = k.demarrer().client.get("/formateur/kiosque").text
+    assert '<a class="lien-sortie" href="/formateur/kiosque/sortie">' in page
+
+
+def test_page_de_sortie_champ_new_password_et_jamais_current_password(k):
+    """C7 point 1 : le navigateur ne propose pas le mot de passe enregistré (`off` serait ignoré)."""
+    page = k.demarrer().client.get(SORTIE).text
+    champ = re.search(r'<input[^>]*type="password"[^>]*>', page).group(0)
+    assert 'autocomplete="new-password"' in champ
+    assert "current-password" not in page
+
+
+def test_echappement_des_noms_dans_la_liste_et_la_page_de_signature_du_kiosque(k, connexion):
+    """C7 point 6 (M5) : nom et prénom hostiles affichés comme du texte, jamais comme des balises."""
+    hostile = candidats.creer(connexion, k.d.formation.id, "<script>alert(1)</script>", "<b>x")
+    kiosque = k.demarrer()
+    pages = [
+        kiosque.client.get("/formateur/kiosque"),
+        kiosque.client.get(f"/formateur/kiosque/candidats/{hostile.id}"),
+    ]
+    for page in pages:
+        assert page.status_code == 200
+        minuscules = page.text.casefold()
+        assert "<script>alert" not in minuscules and "<b>" not in minuscules
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in minuscules
+        assert len(re.findall(r"<script\b", minuscules)) <= 1  # seul le script de signature.js, jamais le nom
 
 
 def test_la_liste_n_indique_pas_qui_a_signe(k, connexion):
@@ -503,6 +534,82 @@ def test_deconnexion_depuis_le_kiosque_supprime_la_session(k, connexion):
     assert sessions_en_base(connexion) == []
 
 
+def test_get_connexion_en_kiosque_redirige_sans_cookie(k, connexion):
+    """C7 point 2 : le formulaire que le navigateur remplirait n'est jamais servi en kiosque."""
+    kiosque = k.demarrer()
+    avant = sessions_en_base(connexion)
+    reponse = kiosque.client.get("/connexion", follow_redirects=False)
+    assert reponse.status_code == 303
+    assert reponse.headers.get("location") == "/formateur/kiosque"
+    assert "set-cookie" not in reponse.headers and "csrf" not in reponse.text
+    assert sessions_en_base(connexion) == avant and kiosque.client.cookies.get(sessions.NOM_COOKIE) == kiosque.cookie
+
+
+def _formulaire_connexion_prealable(application, kiosque, outils):
+    """Jeton et cookie CSRF de connexion obtenus AVANT l'entrée en kiosque (formulaire ouvert dans un autre onglet)."""
+    from app.securite import csrf as csrf_connexion
+
+    vierge = TestClient(application, base_url=URL_HTTPS_TEST)
+    jeton = outils.jeton_de_page(vierge, "/connexion")
+    kiosque.client.cookies.set(csrf_connexion.NOM_COOKIE_CONNEXION, vierge.cookies.get(csrf_connexion.NOM_COOKIE_CONNEXION))
+    return jeton
+
+
+def test_post_connexion_en_kiosque_403_sans_verification_ni_tentative(k, application, connexion, monkeypatch, outils):
+    """C7 point 3 : identifiants exacts et CSRF valide, mais la session kiosque est valide : refus, rien d'écrit."""
+    kiosque = k.demarrer()
+    jeton = _formulaire_connexion_prealable(application, kiosque, outils)
+    appels = []
+    monkeypatch.setattr(mots_de_passe, "verifier", lambda *args: appels.append(args) or True)
+    monkeypatch.setattr(mots_de_passe, "verifier_factice", lambda *args: appels.append(args))
+    avant = sessions_en_base(connexion)
+    reponse = kiosque.client.post(
+        "/connexion",
+        data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_INITIAL_TEST, "csrf": jeton},
+        follow_redirects=False,
+    )
+    assert reponse.status_code == 403
+    assert appels == []  # aucun calcul argon2 (mot de passe jamais vérifié)
+    assert (lignes_tentatives(connexion, "compte:"), lignes_tentatives(connexion, "ip:")) == (0, 0)
+    assert sessions_en_base(connexion) == avant
+    assert avant[0]["kiosque_demi_journee_id"] == k.d.matin.id
+    assert not [c for c in reponse.headers.get_list("set-cookie") if c.startswith(sessions.NOM_COOKIE + "=")]
+    assert kiosque.client.cookies.get(sessions.NOM_COOKIE) == kiosque.cookie
+    assert kiosque.client.get("/formateur/kiosque").status_code == 200  # toujours verrouillé
+
+
+def test_post_connexion_en_kiosque_refuse_avant_la_limitation(k, application, connexion, outils):
+    """Après 5 échecs de sortie : 403 (et non 429) et aucun échec de plus ; le contrôle précède la réservation."""
+    kiosque = k.demarrer()
+    for _ in range(5):
+        assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
+    jeton = _formulaire_connexion_prealable(application, kiosque, outils)
+    reponse = kiosque.client.post(
+        "/connexion",
+        data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_FAUX_KIOSQUE_TEST, "csrf": jeton},
+        follow_redirects=False,
+    )
+    assert reponse.status_code == 403
+    assert lignes_tentatives(connexion, "compte:") == 5
+
+
+def test_post_connexion_en_kiosque_sans_csrf_valide_reste_403(k, connexion):
+    kiosque = k.demarrer()
+    reponse = kiosque.client.post(
+        "/connexion",
+        data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_INITIAL_TEST, "csrf": "x"},
+        follow_redirects=False,
+    )
+    assert reponse.status_code == 403 and lignes_tentatives(connexion, "compte:") == 0
+
+
+def test_apres_la_deconnexion_du_kiosque_la_connexion_normale_est_possible(k, outils):
+    kiosque = k.demarrer()
+    assert kiosque.client.post("/deconnexion", data={"csrf": kiosque.csrf}, follow_redirects=False).status_code == 303
+    reponse = outils.se_connecter(kiosque.client)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
+
+
 # --- 4. Sortie du kiosque (E16, M1, M21) ----------------------------------------------------------------
 
 
@@ -680,6 +787,28 @@ def test_aucune_page_du_kiosque_n_expose_de_signature_de_prenom_ou_de_lien_hors_
         controler_page_kiosque(reponse)
     # la page de signature ne contient aucun trait déjà tracé : le canvas est vide à chaque chargement
     assert 'id="champ-signature" value=""' in reponses[1].text
+
+
+def test_pages_d_erreur_du_kiosque_renvoient_a_la_liste_du_kiosque(k):
+    """C7 point 4 (E14) : « Retour à la liste », jamais le tableau de bord."""
+    kiosque = k.demarrer()
+    reponses = [
+        (403, kiosque.client.post(f"/formateur/kiosque/candidats/{k.d.premier.id}", data={"signature": CHAMP_SIGNATURE_TEST})),
+        (422, kiosque.client.get("/formateur/kiosque/candidats/abc")),
+        (404, kiosque.client.get("/formateur/kiosque/inconnu")),
+    ]
+    for statut, reponse in reponses:
+        assert reponse.status_code == statut
+        controler_page_kiosque(reponse)
+        assert '<a href="/formateur/kiosque">Retour à la liste</a>' in reponse.text
+        assert "tableau de bord" not in reponse.text and 'href="/formateur"' not in reponse.text
+
+
+def test_page_d_erreur_hors_kiosque_garde_le_lien_du_tableau_de_bord(k, application, client_dans_l_etat):
+    normal, _ = client_dans_l_etat(application, "normal")
+    reponse = normal.get("/formateur/inconnu")
+    assert reponse.status_code == 404
+    assert '<a href="/formateur">Retour au tableau de bord</a>' in reponse.text and "Retour à la liste" not in reponse.text
 
 
 # --- 6. CSRF des POST K -----------------------------------------------------------------------------

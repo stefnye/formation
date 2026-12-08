@@ -22,8 +22,8 @@
         <td>{% if s.verrouillee %}<span class="verrouille">Verrouillée : émargements enregistrés</span>{% endif %}</td>
         <td>
           <div class="actions">
-            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}">Détail</a>
-            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}/qr">QR code</a>
+            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}" aria-label="Détail du {{ s.demi_journee.date | date_avec_jour }}, {{ s.demi_journee.creneau | creneau }}">Détail</a>
+            <a href="/formateur/demi-journees/{{ s.demi_journee.id }}/qr" aria-label="QR code du {{ s.demi_journee.date | date_avec_jour }}, {{ s.demi_journee.creneau | creneau }}">QR code</a>
           </div>
         </td>
       </tr>
@@ -65,7 +65,7 @@
         <td>{{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}</td>
         <td>{% if ligne.numero %}({{ ligne.numero }}){% endif %}</td>
         <td class="libelle-public">{{ ligne.libelle }}</td>
-        <td><div class="actions"><a href="/formateur/candidats/{{ ligne.candidat.id }}/modifier">Modifier</a></div></td>
+        <td><div class="actions"><a href="/formateur/candidats/{{ ligne.candidat.id }}/modifier" aria-label="Modifier {{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}">Modifier</a></div></td>
       </tr>
       {% endfor %}
     </tbody>

@@ -21,6 +21,7 @@ from app.securite.dependances import (
     Contexte,
     Etat,
     configuration_de,
+    contexte_session,
     formateur_ou_changement_mdp,
     session_quelconque,
     verifier_csrf,
@@ -65,7 +66,10 @@ def _page_connexion(request: Request, erreur: str | None = None, status_code: in
 
 
 @routeur.get("/connexion")
-def formulaire_connexion(request: Request):
+def formulaire_connexion(request: Request, contexte: Contexte | None = Depends(contexte_session)):
+    # Session kiosque valide : le formulaire (que le navigateur pourrait remplir) n'est jamais servi (M21, C7).
+    if contexte is not None and contexte.etat is Etat.KIOSQUE:
+        return RedirectResponse("/formateur/kiosque", status_code=303)
     return _page_connexion(request)
 
 
@@ -73,6 +77,7 @@ def formulaire_connexion(request: Request):
 def connexion(
     request: Request,
     base: sqlite3.Connection = Depends(db.obtenir_connexion),
+    contexte: Contexte | None = Depends(contexte_session),
     identifiant: str = Form(""),
     mot_de_passe: str = Form(""),
     jeton_csrf: str = Form("", alias=csrf.CHAMP),
@@ -83,6 +88,12 @@ def connexion(
     if not csrf.verifier_connexion(
         configuration.cle_secrete, request.cookies.get(csrf.NOM_COOKIE_CONNEXION), jeton_csrf
     ):
+        raise HTTPException(status_code=403)
+
+    # 1 bis. Session kiosque valide : refus sans vérifier le mot de passe ni réserver de tentative ;
+    #        la sortie passe par la route 33 (M21, C7). Lecture seule : aucune écriture ne suit ce contrôle.
+    if contexte is not None and contexte.etat is Etat.KIOSQUE:
+        journal.warning("Connexion refusée : session kiosque")
         raise HTTPException(status_code=403)
 
     # 2. Limitation : refus AVANT tout calcul argon2, même avec le bon mot de passe.

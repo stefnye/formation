@@ -220,6 +220,7 @@ Le mode assisté se fait sur le Mac qui exécute l'application, à `http://local
 
 - Fermer les autres onglets du navigateur avant d'entrer dans le mode assisté, pour que le candidat ne voie que la liste et la page de signature.
 - Une fois l'application en ligne (HTTPS, section 10), si la signature assistée se fait sur une tablette, activer l'Accès guidé (iPad) ou épingler l'écran (Android) pour que le candidat reste sur la page de signature.
+- **N'enregistrez jamais le mot de passe formateur dans le navigateur de l'appareil utilisé pour la signature assistée.** Sinon, le candidat pourrait quitter le mode assisté grâce au remplissage automatique du mot de passe, et accéder à la session du formateur. Si le navigateur l'a déjà enregistré, supprimez-le dans les réglages du navigateur (rubrique des mots de passe enregistrés). Une fenêtre de navigation privée peut aussi proposer les mots de passe enregistrés.
 
 **Mention d'information des candidats (RGPD).** Les listes publique et assistée affichent une mention indiquant ce qui est enregistré, sa durée de conservation et l'adresse à contacter pour exercer leurs droits. Reporter cette mention, et son texte, au registre des traitements avec les données de la section 9.
 

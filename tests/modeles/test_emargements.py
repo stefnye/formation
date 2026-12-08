@@ -61,3 +61,9 @@ def test_supprimer_inexistant_ne_touche_rien(donnees, connexion):
     _inserer(donnees, connexion)
     assert emargements.supprimer(connexion, 9999) is False
     assert emargements.existe(connexion, donnees.premier.id, donnees.matin.id)
+
+
+def test_demi_journee_de(donnees, connexion):
+    identifiant = _inserer(donnees, connexion, demi_journee=donnees.apres_midi)
+    assert emargements.demi_journee_de(connexion, identifiant) == donnees.apres_midi.id
+    assert emargements.demi_journee_de(connexion, identifiant + 1000) is None

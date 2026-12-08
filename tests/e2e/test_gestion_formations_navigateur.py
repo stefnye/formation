@@ -164,7 +164,7 @@ def test_champs_de_formulaire_associes_a_un_libelle_sur_toutes_les_pages(formate
     ajouter_candidat(page, "MARTIN", "Alice")
     detail = page.get_by_role("link", name="Détail").get_attribute("href")
     page.goto(f"{site.origine}/formateur/formations/{formation_id}")
-    candidat = page.get_by_role("link", name="Modifier", exact=True).last.get_attribute("href")
+    candidat = page.get_by_role("link", name="Modifier MARTIN Alice", exact=True).get_attribute("href")
     adresses = [
         f"/formateur/formations/{formation_id}",
         "/formateur/formations/nouvelle",
@@ -672,7 +672,7 @@ def test_parcours_mobile_cibles_tactiles_et_tableaux_defilants(page_mobile, site
         assert debordement == "auto"
         assert defilement > visible  # le contenu est plus large que l'écran : il faut pouvoir le faire défiler
     # Les actions du tableau (dernière colonne) sont atteignables par défilement horizontal.
-    dernier = page.get_by_role("link", name="Modifier", exact=True).last
+    dernier = page.get_by_role("link", name="Modifier DUPONT Jean", exact=True)
     dernier.scroll_into_view_if_needed()
     boite = dernier.bounding_box()
     assert 0 <= boite["x"] and boite["x"] + boite["width"] <= 412
@@ -693,7 +693,7 @@ def test_parcours_mobile_cibles_tactiles_et_tableaux_defilants(page_mobile, site
     page.wait_for_url(re.compile(r"/modifier$"))
     assert _cibles_trop_petites(page) == [], "modification de la demi-journée"
     page.goto(formation)
-    page.get_by_role("link", name="Modifier", exact=True).last.tap()
+    page.get_by_role("link", name="Modifier DUPONT Jean", exact=True).tap()
     page.wait_for_url(re.compile(r"/candidats/\d+/modifier$"))
     assert _cibles_trop_petites(page) == [], "modification du candidat"
     page.goto(f"{site.origine}/formateur/mot-de-passe")

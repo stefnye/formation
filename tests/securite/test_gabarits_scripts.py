@@ -17,8 +17,8 @@ SOURCE_AUTORISEE = "/static/js/signature.js"
 
 BALISE_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>|<script\b[^>]*>?", re.I | re.S)
 ATTRIBUT_SRC = re.compile(r"""\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
-GESTIONNAIRE = re.compile(r"<[^>]*\son[a-z]+\s*=", re.I)
-STYLE_EN_LIGNE = re.compile(r"\sstyle\s*=", re.I)
+GESTIONNAIRE = re.compile(r"<[^>]*[\s/]on[a-z]+\s*=", re.I)
+STYLE_EN_LIGNE = re.compile(r"[\s/]style\s*=", re.I)
 PSEUDO_URL = re.compile(r"javascript\s*:", re.I)
 INTERDITS_JS = {
     "eval": re.compile(r"\beval\b"),
@@ -75,6 +75,8 @@ def test_detecteurs():
     assert fautes_gabarit("<script") == ["script en ligne"]
     assert fautes_gabarit('<button onclick="x()">') == ["gestionnaire on…="]
     assert fautes_gabarit('<img src=x onerror = "x()">') == ["gestionnaire on…="]
+    assert fautes_gabarit('<img/src="x"/onerror="x()">') == ["gestionnaire on…="]
+    assert fautes_gabarit('<p/style="a">') == ["style en ligne"]
     assert fautes_gabarit('<p style="color:red">') == ["style en ligne"]
     assert fautes_gabarit('<a href="JavaScript:alert(1)">') == ["javascript:"]
     for fautif, nom in [
@@ -103,6 +105,7 @@ def test_detecteurs():
 def test_gabarits_trouves():
     assert len(GABARITS) >= 10, "peu de gabarits trouvés : la garde passerait à vide"
     assert any(g.name == "signer.html" and g.parent.name == "public" for g in GABARITS)
+    assert any(g.name == "signer.html" and g.parent.name == "kiosque" for g in GABARITS)
     assert SIGNATURE_JS.is_file()
 
 
@@ -111,8 +114,9 @@ def test_aucun_javascript_en_ligne_dans_les_gabarits(gabarit):
     assert fautes_gabarit(gabarit.read_text(encoding="utf-8")) == []
 
 
-def test_la_page_de_signature_charge_exactement_signature_js():
-    contenu = (DOSSIER_GABARITS / "public" / "signer.html").read_text(encoding="utf-8")
+@pytest.mark.parametrize("dossier", ["public", "kiosque"])
+def test_la_page_de_signature_charge_exactement_signature_js(dossier):
+    contenu = (DOSSIER_GABARITS / dossier / "signer.html").read_text(encoding="utf-8")
     sources = [m.group(1) or m.group(2) for b in BALISE_SCRIPT.finditer(contenu) if (m := ATTRIBUT_SRC.search(b.group(1) or ""))]
     assert sources == [SOURCE_AUTORISEE]
 

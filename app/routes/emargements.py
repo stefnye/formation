@@ -26,12 +26,6 @@ routeur = APIRouter()
 IdEmargement = Path(ge=1, le=2**63 - 1)
 
 
-def demi_journee_de(base: sqlite3.Connection, emargement_id: int) -> int | None:
-    """Identifiant de la demi-journée de l'émargement (jamais la signature)."""
-    ligne = base.execute("SELECT demi_journee_id FROM emargements WHERE id = ?", (emargement_id,)).fetchone()
-    return None if ligne is None else ligne[0]
-
-
 # --- 25 : « Marquer absent » --------------------------------------------------------------------
 
 
@@ -46,7 +40,7 @@ def marquer_absent(
     base: sqlite3.Connection = Depends(db.obtenir_connexion),
     confirmation: str = Form(""),
 ):
-    demi_journee_id = demi_journee_de(base, emargement_id)
+    demi_journee_id = emargements.demi_journee_de(base, emargement_id)
     if demi_journee_id is None:
         raise HTTPException(status_code=404)
     try:

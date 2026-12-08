@@ -66,6 +66,13 @@ def test_accueil_redirige(navigateur):
     assert reponse.status_code == 303 and reponse.headers["location"] == "/formateur"
 
 
+def test_get_connexion_sans_session_ou_en_session_normale_reste_une_page_200(navigateur, outils):
+    """C7 point 2 : seul le kiosque est redirigé ; le comportement existant est inchangé."""
+    assert navigateur.get("/connexion", follow_redirects=False).status_code == 200
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert navigateur.get("/connexion", follow_redirects=False).status_code == 200
+
+
 # --- sécurité n°3 ---
 def test_mauvais_mot_de_passe_echec_generique_sans_cookie(navigateur, outils):
     reponse = outils.se_connecter(navigateur, mot_de_passe="un-mauvais-mot-de-passe")

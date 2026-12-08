@@ -41,6 +41,12 @@ def existe(connexion: sqlite3.Connection, candidat_id: int, demi_journee_id: int
     )
 
 
+def demi_journee_de(connexion: sqlite3.Connection, emargement_id: int) -> int | None:
+    """Identifiant de la demi-journée de l'émargement (jamais la signature), `None` s'il n'existe pas."""
+    ligne = connexion.execute("SELECT demi_journee_id FROM emargements WHERE id = ?", (emargement_id,)).fetchone()
+    return None if ligne is None else ligne[0]
+
+
 def lire_signature(connexion: sqlite3.Connection, emargement_id: int) -> bytes | None:
     """Seule lecture de `signature_png` de l'application (route de l'image, E19)."""
     ligne = connexion.execute("SELECT signature_png FROM emargements WHERE id = ?", (emargement_id,)).fetchone()

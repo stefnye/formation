@@ -80,6 +80,9 @@ def create_app(
                 "message": MESSAGES_ERREUR.get(code, MESSAGE_ERREUR_PAR_DEFAUT),
                 # Lien vers le tableau de bord seulement dans l'espace formateur (jamais /e/, /connexion, /static).
                 "retour_formateur": request.url.path == "/formateur" or request.url.path.startswith("/formateur/"),
+                # Sous le kiosque : retour à la liste du kiosque, jamais au tableau de bord (E14, C7).
+                "retour_kiosque": request.url.path == "/formateur/kiosque"
+                or request.url.path.startswith("/formateur/kiosque/"),
             },
             status_code=code,
         )
