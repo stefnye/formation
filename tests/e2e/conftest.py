@@ -122,6 +122,12 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None):
     serveur = uvicorn.Server(
         uvicorn.Config(application, log_config=None, log_level="info", access_log=False, lifespan="on")
     )
+    # Le serveur est lancé comme en production avec `--no-access-log` (README). Sous pytest, le gestionnaire de
+    # capture s'attache aussi à `uvicorn.access` (propagate désactivé), ce qui fait croire à uvicorn qu'il a un
+    # gestionnaire : le journal d'accès du serveur, qui écrit le jeton `/e/{jeton}`, serait alors actif. On le
+    # désactive donc explicitement (le journal applicatif `emargement.acces` masque le jeton).
+    journal_uvicorn_acces = logging.getLogger("uvicorn.access")
+    journal_uvicorn_acces.disabled = True
     fil = threading.Thread(target=serveur.run, kwargs={"sockets": [sock]}, daemon=True)
     fil.start()
     for _ in range(100):
@@ -137,6 +143,7 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None):
         serveur.should_exit = True
         fil.join(timeout=10)
         sock.close()
+        journal_uvicorn_acces.disabled = False
 
 
 @pytest.fixture

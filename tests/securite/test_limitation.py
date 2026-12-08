@@ -35,6 +35,12 @@ def test_cles_sont_des_empreintes(cles):
     assert "marie" not in cles.compte.lower() and "203.0.113.9" not in cles.ip
 
 
+def test_repr_de_cles_ne_montre_aucune_empreinte(cles):
+    texte = repr(cles)
+    assert cles.compte not in texte and cles.ip not in texte
+    assert cles.compte.split(":", 1)[1] not in texte and cles.ip.split(":", 1)[1] not in texte
+
+
 def test_cle_compte_normalisee(configuration):
     a = limitation.construire_cles(configuration, "Marie", "1.1.1.1")
     b = limitation.construire_cles(configuration, "  marie ", "1.1.1.1")

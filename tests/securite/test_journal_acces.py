@@ -1,0 +1,177 @@
+"""Journal d'accès applicatif (C6, E21) : masquage du jeton, absence d'IP et de requête, affichage.
+
+`hygiene_sortie` est active (conftest du dossier) : aucune sortie console, aucun jeton ni IP dans les journaux.
+"""
+
+import io
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.securite import journal_acces
+from app.securite.journal_acces import masquer_chemin
+from tests.conftest import URL_PUBLIQUE_TEST
+
+J43 = "Ab3" + "x" * 20 + "_-" + "Q" * 18  # 43 caractères
+assert len(J43) == 43
+
+
+# --- masquer_chemin (pur) ---
+@pytest.mark.parametrize(
+    ("entree", "attendu"),
+    [
+        (f"/e/{J43}", "/e/***"),
+        (f"/e/{J43}/candidats/7", "/e/***/candidats/7"),
+        (f"/e/{J43[:42]}", "/e/***"),
+        ("/e/abc", "/e/***"),
+        ("/e/", "/e/"),
+        ("/e", "/e"),
+        ("/formateur/demi-journees/3/qr", "/formateur/demi-journees/3/qr"),
+        ("/formateur/x/" + "a1_-" * 5, "/formateur/x/***"),
+        ("/formateur/x/" + "a" * 19, "/formateur/x/" + "a" * 19),
+        ("/", "/"),
+        ("/connexion", "/connexion"),
+        (f"/e/{J43}/{J43}", "/e/***/***"),
+        ("/e/abc\nINFO faux 200", "/e/***"),
+        ("/formateur/a\nb", "/formateur/a?b"),
+    ],
+)
+def test_masquer_chemin(entree, attendu):
+    assert masquer_chemin(entree) == attendu
+
+
+def test_masquer_chemin_borne_la_longueur():
+    assert len(masquer_chemin("/formateur/" + "é" * 5000)) <= journal_acces.LONGUEUR_MAX_CHEMIN
+
+
+# --- middleware ---
+def _lignes_acces(caplog):
+    return [r for r in caplog.get_records("call") if r.name == "emargement.acces"]
+
+
+@pytest.fixture
+def c(configuration):
+    app = create_app(configuration)
+
+    @app.get("/essai/{reste}")
+    def essai(reste: str):
+        return {"ok": True}
+
+    @app.get("/e/{jeton}")
+    def public(jeton: str):
+        return {"ok": True}
+
+    @app.post("/formateur/ecrire")
+    def ecrire():
+        return {"ok": True}
+
+    return TestClient(app, base_url=URL_PUBLIQUE_TEST, raise_server_exceptions=False)
+
+
+def test_ligne_d_acces_masque_le_jeton_la_requete_et_l_ip(c, caplog):
+    reponse = c.get(f"/e/{J43}?a=b&jeton={J43}")
+    assert reponse.status_code == 200
+    lignes = _lignes_acces(caplog)
+    assert len(lignes) == 1
+    message = lignes[0].getMessage()
+    assert lignes[0].levelno == logging.INFO
+    assert message.startswith("GET /e/*** 200 ") and message.endswith(" ms")
+    assert J43 not in message and "a=b" not in message and "?" not in message
+    assert "testclient" not in message and "127.0.0.1" not in message
+
+
+def test_jeton_de_42_caracteres_masque_aussi(c, caplog):
+    c.get(f"/e/{J43[:42]}")
+    assert _lignes_acces(caplog)[0].getMessage().startswith("GET /e/*** ")
+    assert J43[:42] not in _lignes_acces(caplog)[0].getMessage()
+
+
+def test_chemin_formateur_inchange(c, caplog):
+    c.get("/essai/page")
+    assert " /essai/page " in _lignes_acces(caplog)[0].getMessage()
+
+
+def test_origine_etrangere_journalisee_avec_403(c, caplog):
+    reponse = c.post("/formateur/ecrire", headers={"Origin": "http://autre.example"})
+    assert reponse.status_code == 403
+    lignes = _lignes_acces(caplog)
+    assert len(lignes) == 1
+    assert lignes[0].getMessage().startswith("POST /formateur/ecrire 403 ")
+
+
+def test_requete_trop_volumineuse_journalisee_avec_413(c, caplog):
+    reponse = c.post("/formateur/ecrire", content=b"x" * (600 * 1024))
+    assert reponse.status_code == 413
+    assert _lignes_acces(caplog)[0].getMessage().startswith("POST /formateur/ecrire 413 ")
+
+
+def test_exception_de_l_application_journalisee_en_500_puis_relancee(configuration, caplog):
+    app = create_app(configuration)
+
+    @app.get("/panne")
+    def panne():
+        raise RuntimeError("panne volontaire")
+
+    client = TestClient(app, base_url=URL_PUBLIQUE_TEST)  # raise_server_exceptions=True : l'exception remonte
+    with pytest.raises(RuntimeError, match="panne volontaire"):
+        client.get("/panne")
+    lignes = _lignes_acces(caplog)
+    assert len(lignes) == 1
+    assert lignes[0].getMessage().startswith("GET /panne 500 ")
+
+
+def test_une_seule_ligne_par_requete(c, caplog):
+    c.get("/essai/a")
+    c.get("/essai/b")
+    assert len(_lignes_acces(caplog)) == 2
+
+
+# --- affichage de production ---
+@pytest.fixture
+def journal_emargement_propre():
+    journal = logging.getLogger("emargement")
+    avant = (list(journal.handlers), journal.level)
+    journal.handlers = []
+    yield journal
+    journal.handlers, journal.level = avant[0], avant[1]
+
+
+def test_configurer_affichage_ecrit_une_ligne_au_format_attendu(journal_emargement_propre):
+    flux = io.StringIO()
+    journal_acces.configurer_affichage(flux)
+    logging.getLogger("emargement.acces").info("GET /e/*** 200 3 ms")
+    ligne = flux.getvalue()
+    assert ligne.count("\n") == 1
+    assert ligne.rstrip("\n").endswith(" INFO emargement.acces GET /e/*** 200 3 ms")
+    assert ligne[:4].isdigit()  # %(asctime)s en tête
+
+
+def test_configurer_affichage_idempotent(journal_emargement_propre):
+    flux = io.StringIO()
+    journal_acces.configurer_affichage(flux)
+    journal_acces.configurer_affichage(flux)
+    assert len(journal_emargement_propre.handlers) == 1
+    logging.getLogger("emargement.acces").info("une fois")
+    assert flux.getvalue().count("une fois") == 1
+
+
+def test_create_app_avec_configuration_n_ajoute_aucun_gestionnaire(configuration, journal_emargement_propre):
+    create_app(configuration)
+    assert journal_emargement_propre.handlers == []
+
+
+def test_create_app_sans_configuration_attache_l_affichage(configuration, journal_emargement_propre, monkeypatch, tmp_path):
+    monkeypatch.setenv("EMARGEMENT_CLE_SECRETE", configuration.cle_secrete.decode())
+    monkeypatch.setenv("EMARGEMENT_CONFIG", str(tmp_path / "emargement.toml"))
+    (tmp_path / "emargement.toml").write_text(
+        f'[application]\nurl_publique = "{URL_PUBLIQUE_TEST}"\n[base]\nchemin = "{tmp_path / "x.sqlite3"}"\n',
+        encoding="utf-8",
+    )
+    flux = io.StringIO()
+    monkeypatch.setattr("sys.stderr", flux)  # `StreamHandler()` lit `sys.stderr` à la création
+    create_app()
+    assert len(journal_emargement_propre.handlers) == 1
+    create_app()
+    assert len(journal_emargement_propre.handlers) == 1
