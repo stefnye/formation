@@ -8,7 +8,7 @@
 
 <h2>Demi-journées</h2>
 {% if seances %}
-<div class="tableau" tabindex="0" aria-label="Liste des demi-journées">
+<div class="tableau" tabindex="0" role="region" aria-label="Liste des demi-journées">
   <table>
     <thead>
       <tr><th scope="col">Date</th><th scope="col">Créneau</th><th scope="col">Heure de début</th><th scope="col">État</th><th scope="col">Actions</th></tr>
@@ -54,7 +54,7 @@
 <h2>Candidats</h2>
 {% if homonymes %}<div class="message-avertissement" role="status"><p>{{ message_homonymes }}</p></div>{% endif %}
 {% if candidats %}
-<div class="tableau" tabindex="0" aria-label="Liste des candidats">
+<div class="tableau" tabindex="0" role="region" aria-label="Liste des candidats">
   <table>
     <thead>
       <tr><th scope="col">Nom complet</th><th scope="col">Numéro</th><th scope="col">Libellé affiché aux candidats</th><th scope="col">Action</th></tr>
