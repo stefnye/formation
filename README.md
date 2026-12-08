@@ -191,8 +191,6 @@ Pour corriger un candidat, cliquer sur « Modifier » dans sa ligne. La suppress
 
 Le QR code n'est accepté que pendant 60 minutes à partir de l'heure de début de la demi-journée, plus la tolérance fixée dans `emargement.toml` (`tolerance_qr_minutes`, de 0 à 30 minutes). La page QR indique la fenêtre d'ouverture exacte.
 
-> L'émargement par QR code sera disponible à l'étape suivante. La page QR et son image sont déjà en place, mais l'adresse du QR code (`/e/...`) affiche pour l'instant « Erreur 404 Page introuvable » : c'est normal tant que la page de signature des candidats n'est pas développée.
-
 ### 6.5 Régénérer un QR code
 
 Si l'adresse ou l'image d'un QR code a été diffusée en dehors de la séance, cliquer sur « Régénérer le QR code » sur la page QR. L'ancien QR code ne fonctionne plus dès la régénération ; la nouvelle adresse et la nouvelle image s'affichent sur la même page. Les émargements déjà enregistrés ne sont pas touchés.
@@ -233,6 +231,57 @@ Vérifier que l'horloge du Mac est synchronisée : Réglages Système, Général
 - Tester uniquement sur un réseau privé Wi-Fi protégé en WPA2 ou WPA3, le sien, jamais sur un Wi-Fi public ou partagé.
 - En phase de test, les candidats se connectent en HTTP sur ce réseau privé.
 - **HTTPS est obligatoire avant toute mise en ligne.** Avant cette étape, ne pas exposer l'application sur Internet.
+
+#### Qui utilise quelle adresse
+
+- **Formateur** : l'espace formateur s'utilise uniquement sur le Mac qui exécute l'application, à l'adresse exacte `http://localhost:8000`. Vérifier que `origines_supplementaires` dans `emargement.toml` contient `"http://localhost:8000"`, sinon la connexion est refusée, même sur le Mac.
+- Depuis un téléphone, une tablette, ou par l'adresse IP du Mac en `http://`, la page de connexion s'affiche mais l'envoi du formulaire renvoie « Erreur 403 » (« Accès refusé »). **C'est attendu** : le cookie de connexion n'est envoyé qu'en connexion sûre (cookie `Secure`), et `http://localhost` est la seule adresse non chiffrée que le navigateur accepte comme sûre. Cela changera avec le HTTPS, à la mise en ligne.
+- La signature assistée (mode kiosque) se fait donc sur le Mac, à `http://localhost:8000`.
+- **Candidats** : ils ouvrent l'adresse du QR code, qui a la forme `http://192.168.1.20:8000/e/…` (exemple : `192.168.1.20` est l'adresse IP du Mac sur le réseau local). Aucun compte et aucun cookie : l'émargement fonctionne en `http` sur ce réseau.
+- Dans `emargement.toml`, `url_publique` doit être exactement cette adresse, sans barre oblique finale :
+
+  ```
+  url_publique = "http://192.168.1.20:8000"
+  ```
+
+  Le QR code est construit à partir de cette valeur.
+
+Pour connaître l'adresse IP du Mac sur le Wi-Fi, dans le Terminal :
+
+```
+ipconfig getifaddr en0
+```
+
+Elle est aussi affichée dans Réglages Système, Wi-Fi, bouton « Détails… » du réseau connecté.
+
+#### Si la page ne s'affiche pas sur le téléphone
+
+Vérifier dans l'ordre :
+
+1. **Même Wi-Fi.** Le téléphone doit être sur le même Wi-Fi que le Mac. En 4G ou 5G, il ne peut pas atteindre le Mac.
+2. **Pas de Wi-Fi invités.** Un Wi-Fi « invités », ou une option « isolation des clients » de la box, empêche les appareils de se joindre. Utiliser le Wi-Fi principal.
+3. **Adresse IP du Mac changée.** Elle peut changer après un redémarrage de la box ou un changement de réseau. Relever la nouvelle adresse avec la commande ci-dessus, corriger `url_publique` dans `emargement.toml`, puis redémarrer l'application. Le QR code affiché ensuite contient la nouvelle adresse. Un QR code imprimé avant le changement ne fonctionne plus : le réimprimer.
+4. **Coupe-feu macOS.** Dans Réglages Système, Réseau, Coupe-feu : s'il est activé, cliquer sur « Options… » et vérifier que les connexions entrantes sont autorisées pour Python. Si macOS demande d'autoriser Python au lancement, accepter.
+5. **Option `--host 0.0.0.0`.** Sans cette option, l'application n'écoute que sur le Mac lui-même et le téléphone ne la trouve pas. La commande de la section « Lancer l'application » la contient.
+
+#### Journal d'accès dans le Terminal
+
+Dans le Terminal où l'application tourne, une ligne est écrite pour chaque requête reçue, par exemple :
+
+```
+2026-12-08 10:15:02,431 INFO emargement.acces GET /e/*** 200 3 ms
+```
+
+Cette ligne donne la date et l'heure, la méthode (`GET` ou `POST`), le chemin, le code de réponse (`200`, `403`, `404`…) et la durée. Le jeton du QR code est remplacé par `***` : il n'apparaît jamais dans le Terminal. L'adresse IP n'est pas écrite non plus. Le journal ne s'affiche que dans le Terminal : il n'est enregistré ni dans un fichier ni dans la base.
+
+Pour vérifier qu'une requête du téléphone arrive bien :
+
+- ouvrir le QR code sur le téléphone : une ligne `GET /e/***` doit apparaître dans le Terminal ;
+- aucune ligne : la requête n'atteint pas le Mac, reprendre les points 1 à 5 ci-dessus ;
+- `GET /e/*** 404` : le QR code est inconnu ou a été régénéré, réafficher le QR code depuis l'application ;
+- `POST /e/*** 403` au moment de signer : l'adresse utilisée sur le téléphone ne correspond pas à `url_publique`.
+
+Garder `--no-access-log` dans la commande de lancement : cette option évite un second journal, qui écrirait le chemin complet avec le jeton.
 
 ---
 
