@@ -865,3 +865,80 @@ def test_coherence_entetes_servis_et_controle_origin(k, application, configurati
     assert client.post(chemin_entree, data={"csrf": csrf}, headers={"Origin": "null"}, follow_redirects=False).status_code == 403
     assert client.post(chemin_entree, data={"csrf": csrf}, headers={"Origin": origine}, follow_redirects=False).status_code == 303
     assert client.get("/formateur/kiosque").status_code == 200
+
+
+# --- 8. Ajouts C7 (T4) : le refus du kiosque ne doit jamais empêcher le formateur de se reconnecter ----------
+
+
+def _sessions_normales_et_kiosque(connexion):
+    lignes = sessions_en_base(connexion)
+    return (
+        [ligne for ligne in lignes if ligne["kiosque_demi_journee_id"] is None],
+        [ligne for ligne in lignes if ligne["kiosque_demi_journee_id"] is not None],
+    )
+
+
+def test_c7_session_kiosque_expiree_par_inactivite_la_connexion_est_normale(k, connexion, outils):
+    """Après 11 minutes d'inactivité : GET `/connexion` 200 (et non 303 vers le kiosque), session supprimée."""
+    kiosque = k.demarrer()
+    k.horloge(INSTANT + 11 * MINUTE)
+    reponse = kiosque.client.get("/connexion", follow_redirects=False)
+    assert reponse.status_code == 200 and "mot_de_passe" in reponse.text
+    assert sessions_en_base(connexion) == []  # supprimée par la lecture, jamais rétrogradée en session normale
+    reponse = outils.se_connecter(kiosque.client)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
+    normales, en_kiosque = _sessions_normales_et_kiosque(connexion)
+    assert (len(normales), en_kiosque) == (1, [])
+    assert kiosque.client.get("/formateur", follow_redirects=False).status_code == 200
+
+
+def test_c7_formulaire_obtenu_avant_l_entree_puis_session_expiree_la_connexion_aboutit(
+    k, application, connexion, outils
+):
+    """Jeton CSRF de connexion pris avant l'entrée en kiosque ; session expirée : le POST exact est accepté."""
+    kiosque = k.demarrer()
+    jeton = _formulaire_connexion_prealable(application, kiosque, outils)
+    k.horloge(INSTANT + 11 * MINUTE)
+    reponse = kiosque.client.post(
+        "/connexion",
+        data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_INITIAL_TEST, "csrf": jeton},
+        follow_redirects=False,
+    )
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
+    normales, en_kiosque = _sessions_normales_et_kiosque(connexion)
+    assert (len(normales), en_kiosque) == (1, [])
+    assert lignes_tentatives(connexion, "compte:") == 0  # la réussite remet le compteur à zéro
+
+
+@pytest.mark.parametrize("cookie_remplace", ["invalide", "x" * 5000], ids=["invalide", "5000-caracteres"])
+def test_c7_cookie_de_session_invalide_connexion_normale_sans_promouvoir_le_kiosque(
+    k, application, connexion, outils, cookie_remplace
+):
+    """Un cookie inconnu ou démesuré n'est pas une session kiosque : connexion normale, et la session kiosque
+    d'origine reste kiosque (ni supprimée ni promue en session normale)."""
+    kiosque = k.demarrer()
+    (avant,) = sessions_en_base(connexion)
+    autre = TestClient(application, base_url=URL_HTTPS_TEST)
+    autre.cookies.set(sessions.NOM_COOKIE, cookie_remplace)
+    assert autre.get("/connexion", follow_redirects=False).status_code == 200
+    reponse = outils.se_connecter(autre)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
+    normales, en_kiosque = _sessions_normales_et_kiosque(connexion)
+    assert len(normales) == 1 and normales[0]["jeton_hash"] != avant["jeton_hash"]
+    assert [ligne["jeton_hash"] for ligne in en_kiosque] == [avant["jeton_hash"]]
+    assert en_kiosque[0]["kiosque_demi_journee_id"] == k.d.matin.id
+    # le cookie kiosque d'origine ouvre toujours le kiosque, et lui seul
+    assert kiosque.client.get("/formateur/kiosque").status_code == 200
+    reponse = kiosque.client.get("/formateur", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
+
+
+def test_c7_cookie_expire_et_mauvais_mot_de_passe_401_et_un_echec_compte(k, connexion, outils):
+    kiosque = k.demarrer()
+    k.horloge(INSTANT + 11 * MINUTE)
+    reponse = outils.se_connecter(kiosque.client, mot_de_passe=MDP_FAUX_KIOSQUE_TEST)
+    assert reponse.status_code == 401  # ni 403 (refus kiosque) ni 303
+    assert sessions_en_base(connexion) == []
+    assert lignes_tentatives(connexion, "compte:") == 1
+    reponse = outils.se_connecter(kiosque.client)  # puis le bon mot de passe fonctionne
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")

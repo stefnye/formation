@@ -52,11 +52,13 @@ class Site:
     mot_de_passe_initial: str = field(repr=False)
     secrets_factices: tuple[str, ...] = field(repr=False, default=())
     base: Path | None = field(repr=False, default=None)  # fichier SQLite du site de test
+    origine_reseau: str = ""  # http://<adresse non loopback>:<port> (site_reseau_local seulement)
+    url_publique: str = ""  # url_publique configurée (site_reseau_local seulement)
 
 
-def _port_libre() -> socket.socket:
+def _port_libre(hote: str = "127.0.0.1") -> socket.socket:
     sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
+    sock.bind((hote, 0))
     return sock
 
 
@@ -95,18 +97,22 @@ def hygiene_e2e(capsys, caplog):
 
 
 @contextmanager
-def _serveur(tmp_path, tolerance, interdits, preparer=None):
-    """Démarre uvicorn (fil dédié, 127.0.0.1, port libre) sur une base temporaire, secrets aléatoires.
+def _serveur(tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", url_publique=None, origines_supp=()):
+    """Démarre uvicorn (fil dédié, `hote`, port libre) sur une base temporaire, secrets aléatoires.
 
     `preparer(application)` (facultatif) est appelé avant le démarrage : ajout d'une route de test.
+    `url_publique` reçoit le port en paramètre (fonction) ; par défaut `http://localhost:<port>`.
     """
-    sock = _port_libre()
+    sock = _port_libre(hote)
     port = sock.getsockname()[1]
     origine = f"http://localhost:{port}"
+    publique = origine if url_publique is None else url_publique(port)
+    supplementaires = ", ".join(f'"{o(port)}"' for o in origines_supp)
     cle = secrets.token_urlsafe(48)
     mdp = secrets.token_urlsafe(24)
     (tmp_path / "emargement.toml").write_text(
-        f'[application]\nurl_publique = "{origine}"\n[emargement]\ntolerance_qr_minutes = {tolerance}\n'
+        f'[application]\nurl_publique = "{publique}"\norigines_supplementaires = [{supplementaires}]\n'
+        f'[emargement]\ntolerance_qr_minutes = {tolerance}\n'
         f'[base]\nchemin = "{tmp_path / "e2e.sqlite3"}"\n',
         encoding="utf-8",
     )
@@ -138,7 +144,7 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None):
         pytest.fail("Le serveur de test n'a pas démarré.")
     interdits.extend([cle, mdp])
     try:
-        yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3")
+        yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3", url_publique=publique)
     finally:
         serveur.should_exit = True
         fil.join(timeout=10)
@@ -155,6 +161,67 @@ def site(tmp_path, hygiene_e2e, request):
     """
     with _serveur(tmp_path, getattr(request, "param", 0), hygiene_e2e) as s:
         yield s
+
+
+def adresse_non_loopback() -> str | None:
+    """Adresse IPv4 non loopback de la machine (socket UDP « connecté » : aucun paquet n'est envoyé)."""
+    sonde = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sonde.connect(("192.0.2.1", 9))
+        adresse = sonde.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        sonde.close()
+    return None if adresse.startswith("127.") or adresse == "0.0.0.0" else adresse
+
+
+HOTE_DE_REPLI = "emargement.test"  # `.test` : jamais un contexte sûr ; résolu vers 127.0.0.1 par Chromium
+
+
+@pytest.fixture
+def site_reseau_local(tmp_path, hygiene_e2e, request):
+    """Site joignable sur une origine « réseau local » `http://<A>:<port>` (non loopback, donc **pas** un contexte sûr).
+
+    `A` est une adresse IPv4 non loopback de la machine ; à défaut, le nom `emargement.test` (résolu vers
+    127.0.0.1 par le Chromium de `chromium_reseau`). Jamais `127.0.0.x` : Chromium le tient pour sûr.
+    Le serveur écoute sur toutes les interfaces. Le formateur utilise `site.origine` (`http://localhost:<port>`,
+    origine supplémentaire) ; le candidat utilise `site.origine_reseau`.
+
+    Paramétrage indirect : `"nominal"` (défaut) : `url_publique` = origine réseau ; `"divergent"` :
+    `url_publique` = `http://localhost:<port>` seulement (contre-épreuve : le POST du téléphone doit être refusé).
+    Si l'adresse n'est pas joignable : saut « non vérifié » (jamais vert).
+    """
+    variante = getattr(request, "param", "nominal")
+    adresse = adresse_non_loopback()
+    hote = adresse or HOTE_DE_REPLI
+    reseau = lambda port: f"http://{hote}:{port}"  # noqa: E731
+    local = lambda port: f"http://localhost:{port}"  # noqa: E731
+    if variante == "nominal":
+        parametres = {"url_publique": reseau, "origines_supp": (local,)}
+    else:
+        parametres = {"url_publique": local}
+    with _serveur(tmp_path, 0, hygiene_e2e, hote="0.0.0.0", **parametres) as s:
+        port = int(s.origine.rsplit(":", 1)[1])
+        try:
+            socket.create_connection((adresse or "127.0.0.1", port), timeout=3).close()
+        except OSError as erreur:
+            pytest.skip(f"NON VÉRIFIÉ : {adresse or HOTE_DE_REPLI}:{port} injoignable ({type(erreur).__name__})")
+        s.origine_reseau = reseau(port)
+        yield s
+
+
+@pytest.fixture(scope="session")
+def chromium_reseau(_playwright):
+    """Chromium qui résout `emargement.test` vers 127.0.0.1 (repli de `site_reseau_local`) et ignore tout proxy."""
+    try:
+        navigateur = _playwright.chromium.launch(
+            args=[f"--host-resolver-rules=MAP {HOTE_DE_REPLI} 127.0.0.1", "--no-proxy-server"]
+        )
+    except Exception as erreur:
+        pytest.skip(f"Chromium indisponible : {type(erreur).__name__}")
+    yield navigateur
+    navigateur.close()
 
 
 CHAINE_43_EXCEPTION = "Z" * 20 + "y" * 20 + "-_1"
