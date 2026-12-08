@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request
 from fastapi.responses import RedirectResponse, Response
@@ -34,6 +36,28 @@ MESSAGE_VERROUILLEE_MODIFICATION = (
 MESSAGE_VERROUILLEE_SUPPRESSION = (
     "Suppression impossible : des émargements sont enregistrés pour cette demi-journée."
 )
+
+
+@dataclass(frozen=True)
+class Plage:
+    """État de la plage de signature assistée (fonction unique `fenetre.plage_assistee_ouverte`)."""
+
+    ouverte: bool
+    raison: str = ""  # complète « La signature assistée n'est pas possible… : » quand la plage est fermée
+
+
+RAISON_PAS_COMMENCEE = "la demi-journée n'a pas encore commencé."
+RAISON_TERMINEE = "la formation est terminée."
+
+
+def plage_assistee_de(
+    seance: demi_journees.DemiJournee, formation: formations.Formation, maintenant: datetime
+) -> Plage:
+    """Plage assistée de la demi-journée à l'instant donné ; l'affichage et le contrôle serveur ont la même source."""
+    if fenetre.plage_assistee_ouverte(seance.date, seance.heure_debut, formation.date_fin, maintenant):
+        return Plage(True)
+    debut, _ = fenetre.plage_assistee(seance.date, seance.heure_debut, formation.date_fin)
+    return Plage(False, RAISON_PAS_COMMENCEE if maintenant < debut else RAISON_TERMINEE)
 
 
 def demi_journee_ou_404(base: sqlite3.Connection, demi_journee_id: int) -> demi_journees.DemiJournee:
@@ -81,14 +105,15 @@ def valeurs_de(seance: demi_journees.DemiJournee) -> dict[str, str]:
 # --- 14 : détail --------------------------------------------------------------------------------
 
 
-@routeur.get("/formateur/demi-journees/{demi_journee_id}")
-def detail_demi_journee(
+def page_detail(
     request: Request,
-    demi_journee_id: int = IdDemiJournee,
-    contexte: Contexte = Depends(formateur_requis),
-    base: sqlite3.Connection = Depends(db.obtenir_connexion),
+    contexte: Contexte,
+    base: sqlite3.Connection,
+    seance: demi_journees.DemiJournee,
+    erreur: str | None = None,
+    status_code: int = 200,
 ):
-    seance = demi_journee_ou_404(base, demi_journee_id)
+    """Page 14 ; `erreur` affiche un refus (entrée en mode assisté impossible, route 27)."""
     formation = formation_de(base, seance)
     presences = {p.candidat_id: p for p in demi_journees.emargements(base, seance.id)}
     lignes, _ = lignes_candidats(candidats.lister_par_formation(base, formation.id))
@@ -105,8 +130,21 @@ def detail_demi_journee(
             "formation": formation,
             "lignes": lignes,
             "nombre_presents": len(presences),
+            "plage": plage_assistee_de(seance, formation, horloge.maintenant()),
+            "erreur": erreur,
         },
+        status_code=status_code,
     )
+
+
+@routeur.get("/formateur/demi-journees/{demi_journee_id}")
+def detail_demi_journee(
+    request: Request,
+    demi_journee_id: int = IdDemiJournee,
+    contexte: Contexte = Depends(formateur_requis),
+    base: sqlite3.Connection = Depends(db.obtenir_connexion),
+):
+    return page_detail(request, contexte, base, demi_journee_ou_404(base, demi_journee_id))
 
 
 # --- 15 : formulaire de modification ------------------------------------------------------------

@@ -185,3 +185,71 @@ def test_ancien_cookie_refuse_apres_deconnexion(navigateur_normal, outils, conne
 @pytest.mark.parametrize("chemin", ["/connexion", "/formateur", "/formateur/mot-de-passe"])
 def test_pages_sensibles_no_store(navigateur_normal, chemin):
     assert navigateur_normal.get(chemin, follow_redirects=False).headers["cache-control"] == "no-store"
+
+
+# --- mode kiosque : bascule et sortie (E13, E16) ---
+def test_basculer_en_kiosque_conserve_l_expiration_et_supprime_l_ancienne(base, configuration, donnees, horloge_figee):
+    horloge_figee(T0)
+    jeton, session = sessions.creer(base, configuration, 1)
+    horloge_figee(T0 + timedelta(minutes=7))
+    nouveau, kiosque = sessions.basculer_en_kiosque(base, configuration, session, donnees.matin.id)
+    assert nouveau != jeton and kiosque.jeton_hash != session.jeton_hash and kiosque.csrf != session.csrf
+    assert kiosque.expire_le == session.expire_le  # jamais prolongée (mutation « expire_le recalculé »)
+    assert kiosque.cree_le == int((T0 + timedelta(minutes=7)).timestamp())
+    assert kiosque.kiosque_demi_journee_id == donnees.matin.id
+    assert [r["jeton_hash"] for r in base.execute("SELECT jeton_hash FROM sessions")] == [kiosque.jeton_hash]
+    assert sessions.lire(base, configuration, jeton) is None
+    assert sessions.lire(base, configuration, nouveau) is not None
+
+
+def test_basculer_en_kiosque_refuse_une_session_absente_ou_deja_kiosque(base, configuration, donnees):
+    jeton, session = sessions.creer(base, configuration, 1)
+    sessions.supprimer(base, jeton)
+    with pytest.raises(sessions.SessionDejaSupprimee):
+        sessions.basculer_en_kiosque(base, configuration, session, donnees.matin.id)
+    assert base.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0  # rien n'est créé
+    _, kiosque = sessions.creer(base, configuration, 1, kiosque_demi_journee_id=donnees.matin.id)
+    with pytest.raises(sessions.SessionDejaSupprimee):  # une session kiosque ne se « re-bascule » pas
+        sessions.basculer_en_kiosque(base, configuration, kiosque, donnees.apres_midi.id)
+    assert [r["kiosque_demi_journee_id"] for r in base.execute("SELECT kiosque_demi_journee_id FROM sessions")] == [
+        donnees.matin.id
+    ]
+
+
+def test_quitter_kiosque_cree_une_session_normale_de_duree_pleine(base, configuration, donnees, horloge_figee):
+    horloge_figee(T0)
+    _, session = sessions.creer(base, configuration, 1)
+    _, kiosque = sessions.basculer_en_kiosque(base, configuration, session, donnees.matin.id)
+    horloge_figee(T0 + timedelta(minutes=3))
+    nouveau, normale = sessions.quitter_kiosque(base, configuration, kiosque, H)
+    assert normale.kiosque_demi_journee_id is None and normale.csrf != kiosque.csrf
+    assert normale.expire_le == int((T0 + timedelta(minutes=3)).timestamp()) + configuration.duree_max_heures * 3600
+    assert [r["jeton_hash"] for r in base.execute("SELECT jeton_hash FROM sessions")] == [normale.jeton_hash]
+    assert sessions.lire(base, configuration, nouveau) is not None
+
+
+def test_quitter_kiosque_refuse_si_le_hash_a_change(base, configuration, donnees):
+    _, kiosque = sessions.creer(base, configuration, 1, kiosque_demi_journee_id=donnees.matin.id)
+    base.execute("UPDATE formateur SET mot_de_passe_hash = ? WHERE id = 1", (H.replace("aaaa", "cccc"),))
+    with pytest.raises(sessions.MotDePasseModifie):
+        sessions.quitter_kiosque(base, configuration, kiosque, H)
+    assert [r["jeton_hash"] for r in base.execute("SELECT jeton_hash FROM sessions")] == [kiosque.jeton_hash]
+
+
+def test_quitter_kiosque_est_conditionnel_a_l_existence_de_la_session_kiosque(base, configuration, donnees):
+    """Une session déjà supprimée, ou une session NORMALE, ne donne pas de nouvelle session (deux sorties simultanées)."""
+    _, kiosque = sessions.creer(base, configuration, 1, kiosque_demi_journee_id=donnees.matin.id)
+    sessions.supprimer_toutes(base, 1)
+    with pytest.raises(sessions.SessionDejaSupprimee):
+        sessions.quitter_kiosque(base, configuration, kiosque, H)
+    assert base.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+    _, normale = sessions.creer(base, configuration, 1)
+    with pytest.raises(sessions.SessionDejaSupprimee):  # une session normale n'est pas « sortie du kiosque »
+        sessions.quitter_kiosque(base, configuration, normale, H)
+    assert [r["jeton_hash"] for r in base.execute("SELECT jeton_hash FROM sessions")] == [normale.jeton_hash]
+
+
+def test_repr_de_session_sans_jeton_ni_csrf(base, configuration):
+    jeton, session = sessions.creer(base, configuration, 1)
+    texte = repr(session)
+    assert jeton not in texte and session.csrf not in texte and session.jeton_hash not in texte

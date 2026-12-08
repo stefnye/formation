@@ -1,0 +1,14 @@
+{% extends "base_sans_navigation.html" %}
+{% block titre %}Sortie formateur{% endblock %}
+{% block contenu %}
+<h1>Sortie du mode assisté</h1>
+<p>Réservé au formateur : saisissez votre mot de passe pour quitter le mode assisté.</p>
+{% if erreur %}<p class="message-erreur" role="alert">{{ erreur }}</p>{% endif %}
+<form method="post" action="/formateur/kiosque/sortie">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="mot_de_passe">Mot de passe</label>
+  <input type="password" id="mot_de_passe" name="mot_de_passe" maxlength="256" autocomplete="current-password" required>
+  <button type="submit">Quitter le mode assisté</button>
+</form>
+<p><a href="/formateur/kiosque">Retour à la liste</a></p>
+{% endblock %}

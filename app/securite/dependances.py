@@ -5,13 +5,13 @@ Une seule fonction `exiger` porte la table des états de session :
 | État de la session      | Routes autorisées            | Autre route /formateur/*              |
 | aucune / expirée        | aucune                       | GET -> 303 /connexion ; POST -> 403   |
 | mot de passe à changer  | routes M et /deconnexion     | GET -> 303 /formateur/mot-de-passe    |
-| kiosque (étape 4)       | routes K et /deconnexion     | GET -> 303 /formateur/kiosque         |
+| kiosque                 | routes K et /deconnexion     | GET -> 303 /formateur/kiosque         |
 | normal                  | routes F, M et /deconnexion  |                                       |
 
-L'état « kiosque » est déjà reconnu (colonne `kiosque_demi_journee_id`) pour qu'une session
-kiosque ne soit jamais traitée comme une session normale ; les routes K seront ajoutées à
-l'étape 4 (relecture Opus). Toutes les dépendances sont synchrones (accès SQLite, exécutées
-dans le pool de threads).
+L'état « kiosque » est reconnu par la colonne `kiosque_demi_journee_id` : une session kiosque n'est
+jamais traitée comme une session normale. Les routes K (`kiosque_requis`) n'acceptent QUE cet état ;
+aucune route K ne prend d'identifiant de demi-journée (celle de la session fait foi). Toutes les
+dépendances sont synchrones (accès SQLite, exécutées dans le pool de threads).
 """
 
 from __future__ import annotations
@@ -108,10 +108,12 @@ def exiger(*etats_autorises: Etat):
 formateur_requis = exiger(Etat.NORMAL)
 # M : formateur authentifié, y compris si le mot de passe doit être changé.
 formateur_ou_changement_mdp = exiger(Etat.NORMAL, Etat.MOT_DE_PASSE_A_CHANGER)
+# K : session verrouillée en mode kiosque (signature assistée), et seulement elle.
+kiosque_requis = exiger(Etat.KIOSQUE)
 # Déconnexion : toute session valide (la sortie du kiosque passe aussi par là).
 session_quelconque = exiger(Etat.NORMAL, Etat.MOT_DE_PASSE_A_CHANGER, Etat.KIOSQUE)
 
-DEPENDANCES_D_ACCES = (formateur_requis, formateur_ou_changement_mdp, session_quelconque)
+DEPENDANCES_D_ACCES = (formateur_requis, formateur_ou_changement_mdp, kiosque_requis, session_quelconque)
 
 
 def verifier_csrf(

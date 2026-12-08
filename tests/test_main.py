@@ -10,6 +10,7 @@ from app.main import create_app
 from app.securite.dependances import (
     formateur_ou_changement_mdp,
     formateur_requis,
+    kiosque_requis,
     session_quelconque,
     verifier_csrf,
 )
@@ -45,6 +46,15 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur/demi-journees/{demi_journee_id}/qr"): ("F", None),
     ("GET", "/formateur/demi-journees/{demi_journee_id}/qr.svg"): ("F", None),
     ("POST", "/formateur/demi-journees/{demi_journee_id}/qr/regenerer"): ("F", "synchroniseur"),
+    # Étape 4 : mode kiosque (27 à 33). 27 : entrée, depuis la page de la demi-journée (F) ; 28 à 33 : accès K,
+    # aucune ne prend d'identifiant de demi-journée (celle de la session fait foi).
+    ("POST", "/formateur/demi-journees/{demi_journee_id}/kiosque"): ("F", "synchroniseur"),
+    ("GET", "/formateur/kiosque"): ("K", None),
+    ("GET", "/formateur/kiosque/candidats/{candidat_id}"): ("K", None),
+    ("POST", "/formateur/kiosque/candidats/{candidat_id}"): ("K", "synchroniseur"),
+    ("GET", "/formateur/kiosque/confirmation"): ("K", None),
+    ("GET", "/formateur/kiosque/sortie"): ("K", None),
+    ("POST", "/formateur/kiosque/sortie"): ("K", "synchroniseur"),
     # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
     ("GET", "/e/{jeton}"): ("Q", None),
     ("GET", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "émet le jeton signé"),
@@ -65,6 +75,7 @@ DONNEES_POST = {
     "/formateur/demi-journees/{demi_journee_id}/modifier": {"date": "2027-01-12", "creneau": "matin", "heure": "09:30"},
     "/formateur/demi-journees/{demi_journee_id}/supprimer": {"confirmation": "oui"},
     "/formateur/demi-journees/{demi_journee_id}/qr/regenerer": {},
+    "/formateur/demi-journees/{demi_journee_id}/kiosque": {},
 }
 INEXISTANT = 999999
 IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1}
@@ -73,6 +84,7 @@ TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "
 ACCES = {
     formateur_requis: "F",
     formateur_ou_changement_mdp: "M",
+    kiosque_requis: "K",
     session_quelconque: "session",
 }
 
@@ -287,3 +299,42 @@ def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_
                 assert reponse.status_code == attendu, (methode, chemin)
                 assert instantane(connexion) == avant, (methode, chemin)
     assert avec_parametre >= 12
+
+
+# --- Parcours génériques des routes K (étape 4, E4 test 1) ----------------------------------------
+
+
+def routes_k(application, outils):
+    """Routes K (session kiosque) de l'application ; la liste n'est jamais vide."""
+    routes = [r for r in outils.routes(application) if kiosque_requis in outils.appels(r.dependant)]
+    assert {r.path for r in routes} == {
+        "/formateur/kiosque",
+        "/formateur/kiosque/candidats/{candidat_id}",
+        "/formateur/kiosque/confirmation",
+        "/formateur/kiosque/sortie",
+    }
+    assert sum(len(methodes(r)) for r in routes) == 6  # 4 GET + 2 POST (30 et 33)
+    return routes
+
+
+@pytest.mark.parametrize(
+    "etat, destination_get",
+    [("aucune", "/connexion"), ("mdp", "/formateur/mot-de-passe"), ("normal", "/formateur")],
+)
+def test_routes_k_fermees_hors_kiosque(application, outils, client_dans_l_etat, navigateur, donnees, etat, destination_get):
+    """Routes K sans session, en « mot de passe à changer » et en mode normal : GET -> 303, POST -> 403 (CSRF valide)."""
+    if etat == "aucune":
+        client, jeton = navigateur, ""
+    else:
+        client, jeton = client_dans_l_etat(application, etat)
+    ids = {"candidat_id": donnees.premier.id}
+    for route in routes_k(application, outils):
+        chemin = outils.chemin_concret(route, ids)
+        for methode in methodes(route):
+            if methode == "GET":
+                reponse = client.get(chemin, follow_redirects=False)
+                assert (reponse.status_code, reponse.headers["location"]) == (303, destination_get), chemin
+            else:
+                donnees_envoyees = {"csrf": jeton, "signature": "x", "mot_de_passe": "x"}
+                reponse = client.post(chemin, data=donnees_envoyees, follow_redirects=False)
+                assert reponse.status_code == 403, chemin

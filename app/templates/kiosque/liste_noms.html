@@ -1,0 +1,19 @@
+{% extends "base_sans_navigation.html" %}
+{% block titre %}Choisissez votre nom{% endblock %}
+{% block contenu %}
+<h1>Choisissez votre nom</h1>
+<p>{{ formation.nom }} — {{ demi_journee.date | date_avec_jour }}, {{ demi_journee.creneau | creneau }}</p>
+{% if message %}
+<p class="fermee">{{ message }}</p>
+{% elif lignes %}
+<ul class="liste-noms">
+  {% for ligne in lignes %}
+  <li><a class="libelle-public" href="/formateur/kiosque/candidats/{{ ligne.id }}">{{ ligne.libelle }}</a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="message-info">Aucun candidat n'est inscrit à cette formation. Adressez-vous au formateur.</p>
+{% endif %}
+<p class="information">Votre nom, votre prénom, votre signature et l'heure de signature sont enregistrés par votre formateur pour justifier votre présence. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour exercer vos droits, adressez-vous au formateur.</p>
+<p><a href="/formateur/kiosque/sortie">Sortie formateur</a></p>
+{% endblock %}

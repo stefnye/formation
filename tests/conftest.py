@@ -80,6 +80,10 @@ NOM_CANDIDAT_TEST = "Testnom-Candidat"
 PRENOM_CANDIDAT_TEST = "Prenomtest"
 AUTRE_NOM_CANDIDAT_TEST = "Autrenom-Candidat"
 AUTRE_PRENOM_CANDIDAT_TEST = "Autreprenomtest"
+# Données du mode kiosque (E4) : mot de passe faux saisi à la sortie, nom d'un candidat d'une autre formation.
+MDP_FAUX_KIOSQUE_TEST = "mauvais-mot-de-passe-kiosque-test"
+NOM_AUTRE_FORMATION_TEST = "Etranger-Candidat"
+PRENOM_AUTRE_FORMATION_TEST = "Etrangerprenom"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -95,6 +99,9 @@ INTERDITS_DANS_LES_JOURNAUX = (
     PRENOM_CANDIDAT_TEST,
     AUTRE_NOM_CANDIDAT_TEST,
     AUTRE_PRENOM_CANDIDAT_TEST,
+    MDP_FAUX_KIOSQUE_TEST,
+    NOM_AUTRE_FORMATION_TEST,
+    PRENOM_AUTRE_FORMATION_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

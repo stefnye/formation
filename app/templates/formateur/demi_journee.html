@@ -9,6 +9,18 @@
   <a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}">Retour à la formation</a>
 </p>
 
+{% if erreur %}<p class="message-erreur" role="alert">{{ erreur }}</p>{% endif %}
+<h3>Signature assistée</h3>
+{% if plage.ouverte %}
+<p>Signature assistée possible jusqu'au {{ formation.date_fin | date_courte }} à 23:59. Remettez l'appareil au candidat : il signe lui-même.</p>
+<form method="post" action="/formateur/demi-journees/{{ demi_journee.id }}/kiosque">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">Signature assistée</button>
+</form>
+{% else %}
+<p class="message-info">La signature assistée n'est pas possible : {{ plage.raison }}</p>
+{% endif %}
+
 <h3>Présences</h3>
 <p>{{ nombre_presents }} présent(s) sur {{ lignes | length }} candidat(s).</p>
 <p>Une case vide indique une absence : elle n'est jamais barrée ni signée à la place du candidat.</p>

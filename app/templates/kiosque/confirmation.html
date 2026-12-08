@@ -1,0 +1,11 @@
+{% extends "base_sans_navigation.html" %}
+{% block titre %}Émargement{% endblock %}
+{% block contenu %}
+<h1>Émargement</h1>
+{% if avertissement %}
+<p class="message-avertissement" role="alert">{{ message }}</p>
+{% else %}
+<p class="confirmation">{{ message }}</p>
+{% endif %}
+<p><a href="/formateur/kiosque">Retour à la liste</a></p>
+{% endblock %}

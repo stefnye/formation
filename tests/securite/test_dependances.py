@@ -13,10 +13,11 @@ from app.main import create_app
 from app.securite import sessions
 from app.securite.dependances import (
     DEPENDANCES_D_ACCES,
-    Etat,
-    exiger,
+    Contexte,
     formateur_ou_changement_mdp,
     formateur_requis,
+    kiosque_requis,
+    session_quelconque,
     verifier_csrf,
 )
 from tests.conftest import CHAMP_SIGNATURE_TEST
@@ -30,14 +31,12 @@ def chemin_concret(chemin):
     return re.sub(r"\{[^}]+\}", "1", chemin)
 
 
-KIOSQUE_REQUIS = exiger(Etat.KIOSQUE)  # dépendance des routes K (d'essai tant qu'aucune route K réelle n'existe)
 
 
 @pytest.fixture
 def app_avec_essais(application):
     """Application réelle + routes d'essai de chaque type (F, M, K) : mêmes dépendances que les futures routes."""
     routeur = APIRouter()
-    kiosque_requis = KIOSQUE_REQUIS
 
     @routeur.get("/formateur/essai-f", dependencies=[Depends(formateur_requis)])
     def essai_f():
@@ -204,6 +203,12 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
     def sans_rien(jeton: str):
         return {"ok": True}
 
+    def kiosque_sans_csrf(contexte: Contexte = Depends(kiosque_requis)):
+        return {"ok": True}
+
+    def formateur_sans_csrf(contexte: Contexte = Depends(formateur_requis)):
+        return {"ok": True}
+
     cle_reelle = lambda request: request.app.state.configuration.cle_secrete  # noqa: E731
     cas = {
         "/e/ sans CSRF": ("/e/{jeton}/essai-nu", sans_rien),
@@ -212,6 +217,8 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
         "/e/ paramètre inconnu": ("/e/{jeton}/essai/{autre}", sans_rien),
         "hors /e/ avec CSRF signé": route_verifiant(cle_reelle, "/public"),
         "/formateur sans verifier_csrf": ("/formateur/essai-nu", sans_rien),
+        "K authentifiée sans verifier_csrf": ("/formateur/kiosque/essai-nu", kiosque_sans_csrf),
+        "F authentifiée sans verifier_csrf": ("/formateur/essai-f-nu", formateur_sans_csrf),
     }
     for nom, (chemin, vue) in cas.items():
         app_essai = create_app(application.state.configuration, env=env_formateur)
@@ -229,6 +236,71 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
     temoin.include_router(routeur)
     fautes, publiques = fautes_csrf(temoin, outils, contexte_csrf, monkeypatch)
     assert fautes == [] and chemin in publiques
+
+
+# Routes POST du kiosque (27, 30, 33) : chacune porte EXACTEMENT une dépendance d'accès (F pour l'entrée, K pour la
+# signature et la sortie) PUIS `verifier_csrf`. Toute nouvelle route POST du kiosque doit être déclarée ici.
+POST_KIOSQUE_ATTENDUS = {
+    "/formateur/demi-journees/{demi_journee_id}/kiosque": formateur_requis,
+    "/formateur/kiosque/candidats/{candidat_id}": kiosque_requis,
+    "/formateur/kiosque/sortie": kiosque_requis,
+}
+
+
+def fautes_post_kiosque(application, outils) -> list[str]:
+    fautes = []
+    for route in outils.routes(application):
+        if "POST" not in route.methods or not (
+            route.path.startswith("/formateur/kiosque") or route.path.endswith("/kiosque")
+        ):
+            continue
+        acces = POST_KIOSQUE_ATTENDUS.get(route.path)
+        appels = outils.appels(route.dependant)
+        if (
+            acces is None
+            or {a for a in appels if a in DEPENDANCES_D_ACCES} != {acces}  # une seule dépendance d'accès, la bonne
+            or verifier_csrf not in appels
+            or appels.index(verifier_csrf) < appels.index(acces)  # accès contrôlé AVANT le CSRF
+        ):
+            fautes.append(route.path)
+    return fautes
+
+
+def test_les_post_du_kiosque_portent_l_acces_attendu_puis_le_csrf(application, outils):
+    vus = {r.path for r in outils.routes(application) if "POST" in r.methods and r.path in POST_KIOSQUE_ATTENDUS}
+    assert vus == set(POST_KIOSQUE_ATTENDUS)  # la garde n'est pas vide
+    assert fautes_post_kiosque(application, outils) == []
+
+
+def test_garde_post_kiosque_fautes_et_temoins(application, env_formateur, outils):
+    """La garde échoue sur chaque cas fautif connu (route POST du kiosque non déclarée, sans CSRF, mauvais accès,
+    CSRF avant l'accès, deux accès) et passe sur le témoin."""
+
+    def sans_rien():
+        return {"ok": True}
+
+    cas = {
+        "non déclarée": ("/formateur/kiosque/autre", [Depends(kiosque_requis), Depends(verifier_csrf)]),
+        "sans CSRF": ("/formateur/kiosque/sortie", [Depends(kiosque_requis)]),
+        "accès F au lieu de K": ("/formateur/kiosque/sortie", [Depends(formateur_requis), Depends(verifier_csrf)]),
+        "session quelconque": ("/formateur/kiosque/sortie", [Depends(session_quelconque), Depends(verifier_csrf)]),
+        "CSRF avant l'accès": ("/formateur/kiosque/sortie", [Depends(verifier_csrf), Depends(kiosque_requis)]),
+        "deux accès": (
+            "/formateur/kiosque/sortie",
+            [Depends(kiosque_requis), Depends(formateur_requis), Depends(verifier_csrf)],
+        ),
+    }
+    for nom, (chemin, dependances) in cas.items():
+        app_essai = create_app(application.state.configuration, env=env_formateur)
+        routeur = APIRouter()
+        routeur.post(chemin, dependencies=dependances)(sans_rien)
+        app_essai.include_router(routeur)
+        assert fautes_post_kiosque(app_essai, outils) == [chemin], nom
+    temoin = create_app(application.state.configuration, env=env_formateur)
+    routeur = APIRouter()
+    routeur.post("/formateur/kiosque/sortie", dependencies=[Depends(kiosque_requis), Depends(verifier_csrf)])(sans_rien)
+    temoin.include_router(routeur)
+    assert fautes_post_kiosque(temoin, outils) == []
 
 
 def test_methodes_get_et_post_uniquement(application, outils):
@@ -320,7 +392,7 @@ def test_toute_route_f_refusee_dans_les_etats_mdp_et_kiosque(
 
 def test_toute_route_k_refusee_dans_l_etat_normal(app_avec_essais, outils, client_dans_l_etat):
     """Toute route K : GET -> 303 vers le tableau de bord, POST -> 403 (même avec un jeton CSRF valide)."""
-    routes = _routes_par_acces(app_avec_essais, outils, KIOSQUE_REQUIS)
+    routes = _routes_par_acces(app_avec_essais, outils, kiosque_requis)
     assert {(r.path, m) for r in routes for m in _methodes(r)} >= {
         ("/formateur/essai-k", "GET"),
         ("/formateur/essai-k", "POST"),

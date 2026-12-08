@@ -1,0 +1,21 @@
+{% extends "base_sans_navigation.html" %}
+{% block titre %}Signature{% endblock %}
+{% block contenu %}
+<h1>Vous signez pour : <span class="libelle-public">{{ libelle }}</span></h1>
+<p>{{ formation.nom }} — {{ demi_journee.date | date_avec_jour }}, {{ demi_journee.creneau | creneau }}</p>
+{% if erreur %}<p class="message-erreur" role="alert">{{ erreur }}</p>{% endif %}
+<form method="post" action="/formateur/kiosque/candidats/{{ candidat_id }}" id="formulaire-signature">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="signature" id="champ-signature" value="">
+  <div class="signature">
+    <canvas id="zone-signature" width="600" height="200" aria-label="Zone de signature : tracez votre signature au doigt ou à la souris"></canvas>
+    <div class="signature-actions">
+      <button type="button" id="effacer" class="bouton-secondaire">Effacer</button>
+      <button type="submit" id="valider" disabled>Valider ma signature</button>
+    </div>
+  </div>
+</form>
+<noscript><p class="message-avertissement" role="alert">Activez JavaScript pour signer.</p></noscript>
+<p><a href="/formateur/kiosque">Choisir un autre nom</a></p>
+{% endblock %}
+{% block scripts %}<script src="/static/js/signature.js" defer></script>{% endblock %}
