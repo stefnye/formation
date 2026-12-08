@@ -284,3 +284,15 @@ def test_emargement_contexte_hmac_est_emargement():
     assert _verif(f"{EXPIRATION}.{signature}") is csrf.Verification.INVALIDE
     bonne = csrf.empreinte_hmac(CLE, f"emargement|{JETON_QR}|7|{EXPIRATION}")
     assert _verif(f"{EXPIRATION}.{bonne}") is csrf.Verification.VALIDE
+
+
+def test_emargement_instant_naif_refuse():
+    """`timestamp()` d'un instant naïf prendrait l'heure locale : le fuseau est exigé, même pour un champ invalide."""
+    naif = MAINTENANT.replace(tzinfo=None)
+    with pytest.raises(ValueError):
+        _verif(_champ(), maintenant=naif)
+    with pytest.raises(ValueError):
+        _verif("nimporte quoi", maintenant=naif)
+    # témoin : le même instant avec fuseau est accepté, y compris hors UTC
+    paris = MAINTENANT.astimezone(timezone(timedelta(hours=1)))
+    assert _verif(_champ(), maintenant=paris) is csrf.Verification.VALIDE

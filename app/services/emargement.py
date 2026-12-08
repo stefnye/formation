@@ -19,7 +19,7 @@ from app.services import fenetre
 
 journal = logging.getLogger("emargement.emargement")
 
-_UNICITE = "emargements.candidat_id"  # fragment du message SQLite de UNIQUE (candidat_id, demi_journee_id)
+_UNICITE = "UNIQUE constraint failed: emargements.candidat_id"  # fragment du message SQLite de UNIQUE (candidat_id, demi_journee_id)
 
 
 class Resultat(Enum):
@@ -50,11 +50,16 @@ def _ecrire(
             connexion, demi_journee.formation_id, demi_journee.id, candidat_id, png, int(maintenant.timestamp()), mode
         )
     except sqlite3.IntegrityError as erreur:
-        if _UNICITE in str(erreur):  # E7 : l'UNIQUE prend le relais du contrôle applicatif
+        if _est_unicite(erreur):  # E7 : l'UNIQUE prend le relais du contrôle applicatif
             return Resultat.DEJA_EMARGE
         raise
     journal.info("Émargement enregistré (mode %s)", mode)
     return Resultat.ENREGISTRE
+
+
+def _est_unicite(erreur: sqlite3.IntegrityError) -> bool:
+    """Seule la violation UNIQUE (candidat, demi-journée) vaut « déjà émargé » ; une NOT NULL ou une clé étrangère est relancée."""
+    return getattr(erreur, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_UNIQUE" and _UNICITE in str(erreur)
 
 
 def enregistrer_qr(

@@ -80,6 +80,8 @@ def verifier_emargement(
     cle: bytes, jeton: str, candidat_id: int, champ: str | None, maintenant: datetime
 ) -> Verification:
     """Format strict, puis HMAC (temps constant), puis expiration ; l'expiration n'est jugée que sur un champ authentique."""
+    if maintenant.tzinfo is None:  # `timestamp()` d'un instant naïf prendrait l'heure locale
+        raise ValueError("instant sans fuseau horaire")
     if not isinstance(champ, str) or _FORMAT_EMARGEMENT.fullmatch(champ) is None:
         return Verification.INVALIDE
     texte_expiration, _, _ = champ.partition(".")

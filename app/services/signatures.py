@@ -31,6 +31,9 @@ MESSAGE_ILLISIBLE = "La signature n'a pas pu être lue. Effacez et signez de nou
 Image.MAX_IMAGE_PIXELS = 1_000_000
 PngImagePlugin.MAX_TEXT_CHUNK = 64 * 1024
 PngImagePlugin.MAX_TEXT_MEMORY = 64 * 1024
+# Ce filtre n'est PAS fiable : le greffon `warnings` de pytest le retire après la collecte, et toute
+# bibliothèque qui appelle `catch_warnings` peut faire de même. La protection effective est le contrôle
+# exact des dimensions (600 x 200) sur l'en-tête, avant `load()`. Le filtre n'est qu'une ceinture.
 warnings.filterwarnings("error", category=Image.DecompressionBombWarning)
 
 

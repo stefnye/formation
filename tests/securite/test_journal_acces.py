@@ -129,8 +129,20 @@ def test_une_seule_ligne_par_requete(c, caplog):
 
 
 # --- affichage de production ---
+def _restaurer_uvicorn_access():
+    """Active `uvicorn.access` pour le test, puis restaure l'état d'origine (`create_app()` le modifie pour tout le processus)."""
+    journal = logging.getLogger("uvicorn.access")
+    avant = journal.disabled
+    journal.disabled = False
+    yield journal
+    journal.disabled = avant
+
+
+uvicorn_access_restaure = pytest.fixture(_restaurer_uvicorn_access)
+
+
 @pytest.fixture
-def journal_emargement_propre():
+def journal_emargement_propre(uvicorn_access_restaure):
     journal = logging.getLogger("emargement")
     avant = (list(journal.handlers), journal.level)
     journal.handlers = []
@@ -162,6 +174,35 @@ def test_create_app_avec_configuration_n_ajoute_aucun_gestionnaire(configuration
     assert journal_emargement_propre.handlers == []
 
 
+def test_create_app_avec_configuration_ne_touche_pas_uvicorn_access(configuration, uvicorn_access_restaure):
+    create_app(configuration)
+    assert uvicorn_access_restaure.disabled is False
+
+
+def test_neutraliser_journal_uvicorn_est_idempotent(uvicorn_access_restaure):
+    journal_acces.neutraliser_journal_uvicorn()
+    journal_acces.neutraliser_journal_uvicorn()
+    assert uvicorn_access_restaure.disabled is True
+
+
+@pytest.mark.parametrize("etat_initial", [True, False])
+def test_la_fixture_restaure_uvicorn_access(etat_initial):
+    """Garde de la fixture : elle active le journal pendant le test et remet l'état d'origine ensuite."""
+    journal = logging.getLogger("uvicorn.access")
+    origine = journal.disabled
+    try:
+        journal.disabled = etat_initial
+        generateur = _restaurer_uvicorn_access()
+        assert next(generateur) is journal and journal.disabled is False
+        journal_acces.neutraliser_journal_uvicorn()  # ce que `create_app()` ferait pendant le test
+        assert journal.disabled is True
+        with pytest.raises(StopIteration):
+            next(generateur)
+        assert journal.disabled is etat_initial
+    finally:
+        journal.disabled = origine
+
+
 def test_create_app_sans_configuration_attache_l_affichage(configuration, journal_emargement_propre, monkeypatch, tmp_path):
     monkeypatch.setenv("EMARGEMENT_CLE_SECRETE", configuration.cle_secrete.decode())
     monkeypatch.setenv("EMARGEMENT_CONFIG", str(tmp_path / "emargement.toml"))
@@ -171,7 +212,11 @@ def test_create_app_sans_configuration_attache_l_affichage(configuration, journa
     )
     flux = io.StringIO()
     monkeypatch.setattr("sys.stderr", flux)  # `StreamHandler()` lit `sys.stderr` à la création
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    assert uvicorn_access.disabled is False
     create_app()
     assert len(journal_emargement_propre.handlers) == 1
+    assert uvicorn_access.disabled is True  # lancement réel : uvicorn n'écrit jamais jeton, requête ni IP
     create_app()
     assert len(journal_emargement_propre.handlers) == 1
+    assert uvicorn_access.disabled is True

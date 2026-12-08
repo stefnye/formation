@@ -47,6 +47,7 @@ def create_app(
     if configuration is None:
         configuration = charger_configuration()
         journal_acces.configurer_affichage()  # lancement réel seulement : les tests n'attachent rien
+        journal_acces.neutraliser_journal_uvicorn()  # même branche : jeton, requête et IP ne sortent jamais
 
     db.preparer_base(configuration.chemin_base)
 

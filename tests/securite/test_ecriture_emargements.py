@@ -7,7 +7,10 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[2] / "app"
 INSERT = re.compile(r"INSERT\s+(OR\s+\w+\s+)?INTO\s+emargements\b", re.IGNORECASE)
 LECTURE_SIGNATURE = re.compile(r"\bSELECT\b[^;]*\bsignature_png\b", re.IGNORECASE | re.DOTALL)
-# Appel d'`inserer` d'un module `emargements` : `emargements.inserer(...)`.
+# `SELECT *`, `SELECT e.*`, `SELECT emargements.*` lisent aussi `signature_png` ; `COUNT(*)` non.
+COMPTE_ETOILE = re.compile(r"\(\s*\*\s*\)")
+SELECT_ETOILE = re.compile(r"\bSELECT\b[^;]*\*[^;]*\bemargements\b", re.IGNORECASE | re.DOTALL)
+MODULE_MODELE = "emargements"
 FICHIERS = sorted(RACINE.rglob("*.py"))
 
 
@@ -25,18 +28,63 @@ def insertions(source: str) -> bool:
     return any(INSERT.search(c) for c in _chaines(source))
 
 
+def _lit_signature(chaine: str) -> bool:
+    return bool(LECTURE_SIGNATURE.search(chaine) or SELECT_ETOILE.search(COMPTE_ETOILE.sub("()", chaine)))
+
+
 def lectures_de_signature(source: str) -> list[str]:
-    """Chaînes SQL qui sélectionnent `signature_png` (concaténations de chaînes constantes incluses)."""
-    return [c for c in _chaines(source) if LECTURE_SIGNATURE.search(c)]
+    """Chaînes SQL qui lisent `signature_png`, nommée ou par `*` (constantes seulement : concaténation non vue)."""
+    return [c for c in _chaines(source) if _lit_signature(c)]
+
+
+def _noms_du_module_et_de_la_fonction(arbre: ast.AST) -> tuple[set[str], set[str], set[str]]:
+    """Noms locaux du module modèle `emargements`, chemins pointés de ce module, noms locaux de sa fonction `inserer`."""
+    modules, chemins, fonctions = {MODULE_MODELE}, set(), set()
+    for n in ast.walk(arbre):
+        if isinstance(n, ast.ImportFrom):
+            module = (n.module or "").split(".")
+            for a in n.names:
+                if module[-1] == "modeles" or (n.module is None and n.level > 0):
+                    if a.name == MODULE_MODELE:
+                        modules.add(a.asname or a.name)  # from app.modeles import emargements [as x]
+                elif module[-1] == MODULE_MODELE and a.name == "inserer":
+                    fonctions.add(a.asname or a.name)  # from app.modeles.emargements import inserer [as f]
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name.split(".")[-1] == MODULE_MODELE and "." in a.name:
+                    if a.asname:
+                        modules.add(a.asname)  # import app.modeles.emargements as x
+                    else:
+                        chemins.add(a.name)  # import app.modeles.emargements : app.modeles.emargements.inserer(...)
+    return modules, chemins, fonctions
+
+
+def _chemin_pointe(n: ast.AST) -> str | None:
+    morceaux = []
+    while isinstance(n, ast.Attribute):
+        morceaux.append(n.attr)
+        n = n.value
+    if isinstance(n, ast.Name):
+        return ".".join([n.id, *reversed(morceaux)])
+    return None
 
 
 def appels_inserer(source: str) -> list[int]:
-    return [
-        n.lineno
-        for n in ast.walk(ast.parse(source))
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "inserer"
-        and isinstance(n.func.value, ast.Name) and n.func.value.id == "emargements"
-    ]
+    """Lignes des appels de `inserer` du modèle, quelle que soit la forme d'import (module, alias, nom importé)."""
+    arbre = ast.parse(source)
+    modules, chemins, fonctions = _noms_du_module_et_de_la_fonction(arbre)
+    lignes = []
+    for n in ast.walk(arbre):
+        if not isinstance(n, ast.Call):
+            continue
+        if isinstance(n.func, ast.Name) and n.func.id in fonctions:
+            lignes.append(n.lineno)
+        elif isinstance(n.func, ast.Attribute) and n.func.attr == "inserer":
+            if isinstance(n.func.value, ast.Name) and n.func.value.id in modules:
+                lignes.append(n.lineno)
+            elif _chemin_pointe(n.func.value) in chemins:
+                lignes.append(n.lineno)
+    return lignes
 
 
 def importe(source: str, *noms: str) -> list[str]:
@@ -58,8 +106,28 @@ def test_detecteurs():
     assert lectures_de_signature('c.execute("SELECT id, " + "signature_png FROM emargements")') == []  # non constante
     assert lectures_de_signature('c.execute("SELECT id, signature_png FROM emargements")')
     assert not lectures_de_signature('c.execute("SELECT id, candidat_id FROM emargements")')
+    # lecture par `*` : cas fautifs, puis témoins
+    assert lectures_de_signature('c.execute("SELECT * FROM emargements WHERE id = ?")')
+    assert lectures_de_signature('c.execute("select  *  from emargements")')
+    assert lectures_de_signature('c.execute("SELECT e.* FROM emargements e")')
+    assert lectures_de_signature('c.execute("SELECT emargements.* FROM emargements")')
+    assert lectures_de_signature('c.execute("SELECT * FROM candidats c JOIN emargements e ON e.candidat_id = c.id")')
+    assert not lectures_de_signature('c.execute("SELECT COUNT(*) FROM emargements")')
+    assert not lectures_de_signature('c.execute("SELECT count( * ) FROM emargements WHERE id = ?")')
+    assert not lectures_de_signature('c.execute("SELECT * FROM candidats")')
+    # appels d'`inserer` : toutes les formes d'import
     assert appels_inserer("emargements.inserer(c, 1)") == [1]
+    assert appels_inserer("from app.modeles import emargements\nemargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from app.modeles.emargements import inserer\ninserer(c, 1)") == [2]
+    assert appels_inserer("from app.modeles.emargements import inserer as ins\nins(c, 1)") == [2]
+    assert appels_inserer("from app.modeles import emargements as em\nem.inserer(c, 1)") == [2]
+    assert appels_inserer("import app.modeles.emargements as em\nem.inserer(c, 1)") == [2]
+    assert appels_inserer("import app.modeles.emargements\napp.modeles.emargements.inserer(c, 1)") == [2]
+    assert appels_inserer("from ..modeles import emargements as em\nem.inserer(c, 1)") == [2]
     assert appels_inserer("autre.inserer(c, 1)") == []
+    assert appels_inserer("from app.modeles import candidats as em\nem.inserer(c, 1)") == []
+    assert appels_inserer("from app.modeles.candidats import inserer\ninserer(c, 1)") == []
+    assert appels_inserer("def inserer(c): pass\ninserer(1)") == []
     assert importe("from fastapi import Request", "fastapi", "starlette")
     assert importe("import starlette.requests", "fastapi", "starlette")
     assert not importe("from app import db", "fastapi", "starlette")

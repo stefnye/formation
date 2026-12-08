@@ -80,3 +80,12 @@ def configurer_affichage(flux: TextIO | None = None) -> None:
     setattr(gestionnaire, _MARQUE, True)
     racine.addHandler(gestionnaire)
     racine.setLevel(logging.INFO)
+
+
+def neutraliser_journal_uvicorn() -> None:
+    """Désactive `uvicorn.access` : il écrit le chemin complet (jeton QR), la chaîne de requête et l'IP.
+
+    Appelée au lancement réel seulement, en plus de `--no-access-log` : une option oubliée ne doit pas
+    suffire à écrire le jeton dans les journaux (C6b).
+    """
+    logging.getLogger("uvicorn.access").disabled = True

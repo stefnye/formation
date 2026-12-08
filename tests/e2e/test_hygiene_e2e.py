@@ -4,7 +4,16 @@ Le conftest e2e est rejoué dans un dossier pytester. Les cas « fuite » doiven
 Un cas journalise depuis un autre fil (comme le serveur uvicorn des tests navigateur).
 """
 
+import logging
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+
+import pytest
+
+from tests.conftest import enregistrements_du_test
+from tests.e2e.conftest import CHAINE_43_EXCEPTION, controler_journaux
 
 pytest_plugins = ["pytester"]
 
@@ -95,16 +104,6 @@ def test_hygiene_e2e_detecte_chaque_fuite(pytester):
 
 
 # --- journaux du serveur uvicorn (C6) ---
-
-import logging
-import time
-import urllib.error
-import urllib.request
-
-import pytest
-
-from tests.conftest import enregistrements_du_test
-from tests.e2e.conftest import CHAINE_43_EXCEPTION, controler_journaux
 
 
 def test_exception_du_serveur_visible_et_refusee(site_erreur_serveur, caplog):

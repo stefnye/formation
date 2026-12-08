@@ -204,6 +204,56 @@ def test_une_autre_integrity_error_est_relancee(donnees, connexion, configuratio
     assert _lignes(connexion) == []
 
 
+def _integrity_error(message, nom=None):
+    import sqlite3
+
+    erreur = sqlite3.IntegrityError(message)
+    if nom is not None:
+        erreur.sqlite_errorname = nom
+    return erreur
+
+
+@pytest.mark.parametrize(
+    "erreur",
+    [
+        # NOT NULL sur la même colonne : le fragment nu `emargements.candidat_id` la reconnaissait à tort
+        _integrity_error("NOT NULL constraint failed: emargements.candidat_id", "SQLITE_CONSTRAINT_NOTNULL"),
+        _integrity_error("NOT NULL constraint failed: emargements.candidat_id"),
+        # bon code, mauvais fragment (autre contrainte UNIQUE) : le code seul ne suffit pas
+        _integrity_error("UNIQUE constraint failed: autre.colonne", "SQLITE_CONSTRAINT_UNIQUE"),
+        # bon fragment, code absent ou différent : le texte seul ne suffit pas
+        _integrity_error("UNIQUE constraint failed: emargements.candidat_id"),
+        _integrity_error("UNIQUE constraint failed: emargements.candidat_id", "SQLITE_CONSTRAINT_PRIMARYKEY"),
+    ],
+)
+def test_seule_l_unicite_candidat_demi_journee_est_reconnue(
+    donnees, connexion, configuration, horloge_figee, monkeypatch, erreur
+):
+    import sqlite3
+
+    horloge_figee(DEBUT_MATIN)
+    appels = []
+
+    def inserer_espion(*args, **kwargs):
+        appels.append(args)
+        raise erreur
+
+    monkeypatch.setattr(emargements, "inserer", inserer_espion)
+    with pytest.raises(sqlite3.IntegrityError) as relancee:
+        _qr(connexion, configuration, donnees)
+    assert relancee.value is erreur and len(appels) == 1  # l'espion a été appelé, l'erreur relancée telle quelle
+    assert not connexion.in_transaction  # transaction annulée
+    assert _lignes(connexion) == []
+
+
+def test_l_unicite_reelle_de_sqlite_est_reconnue(donnees, connexion, configuration, horloge_figee, monkeypatch):
+    """Témoin : la vraie erreur SQLite porte bien le code et le fragment attendus (versions de SQLite et de Python)."""
+    horloge_figee(DEBUT_MATIN)
+    assert _qr(connexion, configuration, donnees) is Resultat.ENREGISTRE
+    monkeypatch.setattr(emargements, "existe", lambda *a, **k: False)
+    assert _qr(connexion, configuration, donnees) is Resultat.DEJA_EMARGE
+
+
 # --- concurrence réelle (E6) ---
 def test_vingt_fils_un_seul_emargement(donnees, configuration, horloge_figee, connexion):
     horloge_figee(DEBUT_MATIN + timedelta(minutes=10))
