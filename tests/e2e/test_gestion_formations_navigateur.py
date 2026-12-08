@@ -207,7 +207,7 @@ def test_demi_journee_hors_bornes_et_doublon(formateur, site, suivi):
     with page.expect_response(lambda r: r.request.method == "POST") as info:
         page.get_by_role("button", name="Ajouter", exact=True).first.click()
     assert info.value.status == 409
-    assert message_d_alerte(page) == "La date de la demi-journée doit être comprise entre les dates de début et de fin de la formation."
+    assert message_d_alerte(page) == "La date doit être comprise entre le 15/03/2027 et le 17/03/2027 (dates de la formation)."
     assert page.get_by_label("Date", exact=True).input_value() == "2027-03-20"
     page.reload()  # un rechargement après un POST refusé ne renvoie rien (GET) et la liste reste vide
     expect(page.get_by_text("Aucune demi-journée pour le moment.")).to_be_visible()
