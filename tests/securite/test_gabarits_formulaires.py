@@ -133,7 +133,11 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
 # Règle P1 (CLAUDE.md) : une page atteignable depuis un appareil confié à un candidat ne doit pas proposer
 # d'enregistrer ni de remplir le mot de passe du formateur. Seule exception, nominative : `connexion.html`,
 # jamais servie à une session kiosque (C7 : GET /connexion y redirige vers la liste du kiosque).
-EXCEPTIONS_P1 = {"connexion.html"}
+EXCEPTIONS_P1 = {Path("connexion.html")}  # chemins relatifs au dossier des gabarits, jamais un simple nom
+
+
+def est_exception_p1(gabarit: Path) -> bool:
+    return gabarit.relative_to(DOSSIER) in EXCEPTIONS_P1
 
 
 class ChampsMotDePasse(HTMLParser):
@@ -182,9 +186,18 @@ def test_detecteur_p1_fautes_et_temoins():
     ) == ["current-password"]
 
 
+def test_exception_p1_est_nominative():
+    """L'exception ne couvre que `connexion.html` à la racine : ni un dossier, ni un homonyme ailleurs."""
+    assert est_exception_p1(DOSSIER / "connexion.html")
+    for autre in ("kiosque/sortie.html", "kiosque/connexion.html", "formateur/connexion.html",
+                  "formateur/mot_de_passe.html", "public/connexion.html"):
+        assert not est_exception_p1(DOSSIER / autre), autre
+    assert {g.relative_to(DOSSIER) for g in GABARITS if est_exception_p1(g)} == EXCEPTIONS_P1  # elle existe encore
+
+
 @pytest.mark.parametrize("gabarit", GABARITS, ids=lambda p: str(p.relative_to(DOSSIER)))
 def test_champs_de_mot_de_passe_en_new_password(gabarit):
-    if gabarit.name in EXCEPTIONS_P1 and gabarit.parent == DOSSIER:
+    if est_exception_p1(gabarit):
         pytest.skip("exception nominative P1 : connexion.html, jamais servie à une session kiosque")
     assert fautes_p1(gabarit.read_text(encoding="utf-8")) == [], gabarit.name
 
@@ -194,7 +207,7 @@ def test_garde_p1_n_est_pas_a_vide():
     hors_exception = [
         (g, champs_mot_de_passe(g.read_text(encoding="utf-8")))
         for g in GABARITS
-        if not (g.name in EXCEPTIONS_P1 and g.parent == DOSSIER)
+        if not est_exception_p1(g)
     ]
     assert sum(len(champs) for _, champs in hors_exception) >= 2
     assert any(g.name == "sortie.html" and champs for g, champs in hors_exception)  # sortie du kiosque couverte
