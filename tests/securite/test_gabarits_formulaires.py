@@ -6,6 +6,7 @@ correspondre à des routes POST déclarées dans `ROUTES_ATTENDUES`.
 """
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -126,3 +127,76 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
     assert pages >= 5
     assert any("/emargements/" in a for a in actions)  # « Marquer absent » (route 25) rendu par la page 14
     assert any("/candidats" in a for a in actions) and "/deconnexion" in {a for a in actions} | {"/deconnexion"}
+
+
+# --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---
+# Règle P1 (CLAUDE.md) : une page atteignable depuis un appareil confié à un candidat ne doit pas proposer
+# d'enregistrer ni de remplir le mot de passe du formateur. Seule exception, nominative : `connexion.html`,
+# jamais servie à une session kiosque (C7 : GET /connexion y redirige vers la liste du kiosque).
+EXCEPTIONS_P1 = {"connexion.html"}
+
+
+class ChampsMotDePasse(HTMLParser):
+    """Relève les balises `<input type=password>` (type insensible à la casse) et leur `autocomplete`."""
+
+    def __init__(self):
+        super().__init__()
+        self.champs: list[str | None] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "input":
+            return
+        attributs = {nom.lower(): valeur for nom, valeur in attrs}
+        if (attributs.get("type") or "").strip().lower() == "password":
+            self.champs.append(attributs.get("autocomplete"))
+
+    handle_startendtag = handle_starttag  # `<input ... />`
+
+
+def champs_mot_de_passe(contenu: str) -> list[str | None]:
+    analyseur = ChampsMotDePasse()
+    analyseur.feed(contenu)
+    analyseur.close()
+    return analyseur.champs
+
+
+def fautes_p1(contenu: str) -> list[str | None]:
+    """Valeurs d'`autocomplete` fautives (None = attribut absent) des champs de mot de passe."""
+    return [valeur for valeur in champs_mot_de_passe(contenu) if valeur != "new-password"]
+
+
+def test_detecteur_p1_fautes_et_temoins():
+    """Un témoin fautif par branche du détecteur : attribut absent, mauvaise valeur, type en majuscules."""
+    assert fautes_p1('<input type="password" name="m" autocomplete="new-password">') == []
+    assert fautes_p1('<input type="text" name="m" autocomplete="current-password">') == []  # pas un mot de passe
+    assert fautes_p1('<input type="password" name="m">') == [None]  # attribut absent
+    assert fautes_p1('<input type="password" name="m" autocomplete="current-password">') == ["current-password"]
+    assert fautes_p1('<input TYPE="PASSWORD" name="m">') == [None]  # type et attribut en majuscules
+    assert fautes_p1('<INPUT TYPE="Password" AUTOCOMPLETE="current-password">') == ["current-password"]
+    assert fautes_p1('<input type="password" name="m" autocomplete="off">') == ["off"]
+    assert fautes_p1('<input type="password" name="m" autocomplete="">') == [""]
+    assert fautes_p1('<input type="password" name="m" />') == [None]  # balise auto-fermante
+    # deux champs dont un seul fautif : exactement le fautif est relevé
+    assert fautes_p1(
+        '<input type="password" autocomplete="new-password"><input type="password" autocomplete="current-password">'
+    ) == ["current-password"]
+
+
+@pytest.mark.parametrize("gabarit", GABARITS, ids=lambda p: str(p.relative_to(DOSSIER)))
+def test_champs_de_mot_de_passe_en_new_password(gabarit):
+    if gabarit.name in EXCEPTIONS_P1 and gabarit.parent == DOSSIER:
+        pytest.skip("exception nominative P1 : connexion.html, jamais servie à une session kiosque")
+    assert fautes_p1(gabarit.read_text(encoding="utf-8")) == [], gabarit.name
+
+
+def test_garde_p1_n_est_pas_a_vide():
+    """Au moins deux champs hors exception (mot de passe du formateur, sortie du kiosque) ; l'exception existe."""
+    hors_exception = [
+        (g, champs_mot_de_passe(g.read_text(encoding="utf-8")))
+        for g in GABARITS
+        if not (g.name in EXCEPTIONS_P1 and g.parent == DOSSIER)
+    ]
+    assert sum(len(champs) for _, champs in hors_exception) >= 2
+    assert any(g.name == "sortie.html" and champs for g, champs in hors_exception)  # sortie du kiosque couverte
+    assert (DOSSIER / "connexion.html").exists()
+    assert champs_mot_de_passe((DOSSIER / "connexion.html").read_text(encoding="utf-8")) == ["current-password"]

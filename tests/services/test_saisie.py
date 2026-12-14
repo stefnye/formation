@@ -16,6 +16,33 @@ def refuse(fonction, *arguments):
     return erreur.value
 
 
+class TestCreneauEtHeure:
+    """Q21 : matin avant 13:00, après-midi à 12:00 ou plus tard."""
+
+    @pytest.mark.parametrize(
+        "creneau,heure",
+        [("matin", "00:00"), ("matin", "09:00"), ("matin", "12:59"),
+         ("apres_midi", "12:00"), ("apres_midi", "14:00"), ("apres_midi", "23:59")],
+    )
+    def test_acceptes(self, creneau, heure):
+        assert saisie.creneau_et_heure(creneau, heure) is None
+
+    @pytest.mark.parametrize(
+        "creneau,heure,message",
+        [("matin", "13:00", "Le matin doit commencer avant 13:00."),
+         ("matin", "18:00", "Le matin doit commencer avant 13:00."),
+         ("apres_midi", "11:59", "L'après-midi doit commencer à 12:00 ou plus tard."),
+         ("apres_midi", "00:00", "L'après-midi doit commencer à 12:00 ou plus tard.")],
+    )
+    def test_refuses_message_exact(self, creneau, heure, message):
+        erreur = refuse(saisie.creneau_et_heure, creneau, heure)
+        assert erreur.champ == "heure" and erreur.message == message
+
+    @pytest.mark.parametrize("creneau,heure", [("matin", "13:07"), ("apres_midi", "11:58")])
+    def test_la_valeur_saisie_n_apparait_pas_dans_le_message(self, creneau, heure):
+        assert heure not in refuse(saisie.creneau_et_heure, creneau, heure).message
+
+
 class TestTexte:
     @pytest.mark.parametrize("longueur,maximum", [(200, 200), (100, 100), (1, 100)])
     def test_longueur_acceptee_a_la_borne(self, longueur, maximum):

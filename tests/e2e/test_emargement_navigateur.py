@@ -301,6 +301,7 @@ def test_contre_epreuve_url_publique_differente_le_post_du_telephone_est_refuse(
     assert info.value.status == 403
     assert info.value.request.all_headers()["origin"] == site.origine_reseau
     expect(page.get_by_role("heading", name="Erreur 403")).to_be_visible()  # la navigation vers la page d'erreur est finie
+    expect(page.get_by_text("prévenez le formateur")).to_be_visible()
     assert emargements_en_base(site) == []
     assert "Votre émargement est enregistré" not in page.content()
     assert contexte.cookies() == []

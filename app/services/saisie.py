@@ -24,6 +24,11 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _HEURE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _ESPACES = re.compile(r"\s+")
 CRENEAUX = ("matin", "apres_midi")
+# Q21 : le matin commence avant 13:00, l'après-midi à 12:00 ou plus tard (12:00 à 12:59 : les deux).
+HEURE_FIN_MATIN = "13:00"
+HEURE_DEBUT_APRES_MIDI = "12:00"
+MESSAGE_MATIN_TROP_TARD = "Le matin doit commencer avant 13:00."
+MESSAGE_APRES_MIDI_TROP_TOT = "L'après-midi doit commencer à 12:00 ou plus tard."
 MESSAGE_OBLIGATOIRE = "Ce champ est obligatoire."
 MESSAGE_HORS_BORNES = (
     "La date doit être comprise entre le {debut} et le {fin} (dates de la formation)."
@@ -93,6 +98,14 @@ def creneau(valeur: object) -> str:
     if not isinstance(valeur, str) or valeur not in CRENEAUX:
         raise ErreurSaisie("creneau", "Le créneau n'est pas valide.")
     return valeur
+
+
+def creneau_et_heure(creneau: str, heure: str) -> None:
+    """Q21 : cohérence entre créneau et heure, valeurs déjà validées (`HH:MM` : comparaison de chaînes)."""
+    if creneau == "matin" and not heure < HEURE_FIN_MATIN:
+        raise ErreurSaisie("heure", MESSAGE_MATIN_TROP_TARD)
+    if creneau == "apres_midi" and not heure >= HEURE_DEBUT_APRES_MIDI:
+        raise ErreurSaisie("heure", MESSAGE_APRES_MIDI_TROP_TOT)
 
 
 def formation(nom: object, date_debut: object, date_fin: object, aujourd_hui: date) -> FormationValidee:

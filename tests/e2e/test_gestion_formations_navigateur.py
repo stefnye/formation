@@ -374,9 +374,17 @@ def test_demi_journee_modification_suppression(formateur, site):
     expect(page.get_by_text("Aucun candidat dans cette formation.")).to_be_visible()
     page.get_by_role("link", name="Modifier la demi-journée").click()
     # Passer le matin à l'après-midi : doublon refusé avec message.
+    # L'heure est portée à 14:30 pour rester cohérente avec l'après-midi (Q21) et garder le message de doublon.
     page.get_by_label("Créneau").select_option("apres_midi")
+    page.get_by_label("Heure de début").fill("14:30")
     page.get_by_role("button", name="Enregistrer").click()
     expect(page.get_by_role("alert")).to_have_text("Une demi-journée existe déjà pour cette date et ce créneau.")
+    # Après-midi à 09:00 : incohérent (Q21), refusé avec message exact.
+    page.get_by_label("Heure de début").fill("09:00")
+    page.get_by_role("button", name="Enregistrer").click()
+    expect(page.get_by_role("alert")).to_have_text(
+        "Heure de début : L'après-midi doit commencer à 12:00 ou plus tard."
+    )
     # Heure modifiée : acceptée.
     page.get_by_label("Créneau").select_option("matin")
     page.get_by_label("Heure de début").fill("08:30")

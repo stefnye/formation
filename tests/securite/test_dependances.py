@@ -304,7 +304,9 @@ def test_garde_post_kiosque_fautes_et_temoins(application, env_formateur, outils
 
 
 def test_methodes_get_et_post_uniquement(application, outils):
-    for route in outils.routes(application):
+    routes = outils.routes(application)
+    assert routes
+    for route in routes:
         assert route.methods <= {"GET", "POST"}, route.path
 
 

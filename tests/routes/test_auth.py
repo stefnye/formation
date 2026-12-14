@@ -111,7 +111,9 @@ def test_routes_d_authentification_ne_sont_pas_asynchrones(application, outils):
     """`verifier` est bloquant : jamais appelé depuis une fonction `async def`."""
     import inspect
 
-    for route in outils.routes(application):
+    routes = outils.routes(application)
+    assert routes
+    for route in routes:
         assert not inspect.iscoroutinefunction(route.endpoint), route.path
 
 

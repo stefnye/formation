@@ -267,6 +267,8 @@ REFUS_DEMI_JOURNEE = [
     ("heure avec secondes", {"heure": "09:00:00"}, 400),
     ("créneau Matin", {"creneau": "Matin"}, 400),
     ("créneau vide", {"creneau": ""}, 400),
+    ("matin à 13:00", {"creneau": "matin", "heure": "13:00"}, 400),
+    ("après-midi à 11:59", {"creneau": "apres_midi", "heure": "11:59"}, 400),
     ("date invalide", {"date": "2027-01-1"}, 400),
     ("date compacte", {"date": "20270112"}, 400),
 ]
@@ -283,7 +285,38 @@ def test_ajout_demi_journee_refuse_sans_ecriture(formateur, donnees, connexion, 
 
 def test_ajout_demi_journee_bornes_exactes_acceptees(formateur, donnees):
     assert ajouter(formateur, donnees.formation.id, date="2027-01-11", creneau="apres_midi", heure="15:00").status_code == 409
-    assert ajouter(formateur, donnees.formation.id, date="2027-01-12", creneau="apres_midi").status_code == 303
+    assert ajouter(formateur, donnees.formation.id, date="2027-01-12", creneau="apres_midi", heure="14:00").status_code == 303
+
+
+MESSAGES_COHERENCE = [
+    ({"creneau": "matin", "heure": "13:00"}, "Heure de début : Le matin doit commencer avant 13:00."),
+    (
+        {"creneau": "apres_midi", "heure": "11:59"},
+        "Heure de début : L&#39;après-midi doit commencer à 12:00 ou plus tard.",
+    ),
+]
+
+
+@pytest.mark.parametrize("champs, message", MESSAGES_COHERENCE, ids=["matin", "après-midi"])
+def test_ajout_demi_journee_incoherente_message_exact(formateur, donnees, connexion, champs, message):
+    """Q21 : date libre et dans les bornes, seule la cohérence refuse ; contrôlée avant le modèle (doublon, bornes)."""
+    avant = instantane(connexion)
+    reponse = ajouter(formateur, donnees.formation.id, **champs)
+    assert reponse.status_code == 400 and message in reponse.text
+    assert instantane(connexion) == avant
+    # même saisie incohérente sur une date hors bornes ou en doublon : 400 de saisie, jamais 409
+    assert ajouter(formateur, donnees.formation.id, date="2027-01-13", **champs).status_code == 400
+    assert ajouter(formateur, donnees.formation.id, date="2027-01-11", **champs).status_code == 400
+    assert instantane(connexion) == avant
+
+
+def test_ajout_demi_journee_bornes_de_coherence_ecrites(formateur, donnees, connexion):
+    assert ajouter(formateur, donnees.formation.id, creneau="matin", heure="12:59").status_code == 303
+    assert ajouter(formateur, donnees.formation.id, creneau="apres_midi", heure="12:00").status_code == 303
+    lignes = connexion.execute(
+        "SELECT creneau, heure_debut FROM demi_journees WHERE date = '2027-01-12' ORDER BY creneau"
+    ).fetchall()
+    assert [tuple(ligne) for ligne in lignes] == [("apres_midi", "12:00"), ("matin", "12:59")]
 
 
 # --- Ajout d'un candidat (route 21) --------------------------------------------------------------

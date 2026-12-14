@@ -36,6 +36,9 @@ if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and Path("/opt/pw-browsers").is_
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/pw-browsers"
 
 IDENTIFIANT = "formateur-e2e"
+# Noms et prénoms fictifs saisis par les parcours (`preparer_seance_ouverte`, `bureau`, gestion) : donnée
+# personnelle de candidat, jamais attendue dans un journal. Ajoutés aux interdits de `hygiene_e2e` par `_serveur`.
+NOMS_CANDIDATS_E2E = ("DUPONT", "MARTIN", "Marie", "Paul", "Jean", "Jacques", "Alice", "Alicia")
 
 
 def pytest_collection_modifyitems(items):
@@ -142,7 +145,7 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", ur
         time.sleep(0.05)
     else:  # pragma: no cover
         pytest.fail("Le serveur de test n'a pas démarré.")
-    interdits.extend([cle, mdp])
+    interdits.extend([cle, mdp, IDENTIFIANT, *NOMS_CANDIDATS_E2E])
     try:
         yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3", url_publique=publique)
     finally:

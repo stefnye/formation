@@ -30,7 +30,7 @@ ENTETES_FIXES = {
 METHODES_SANS_EFFET = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _PAGES_ERREUR = {
-    403: "Accès refusé.",
+    403: "Accès refusé. Si le problème persiste, prévenez le formateur.",
     413: "Requête trop volumineuse.",
 }
 
@@ -54,6 +54,8 @@ def _page_erreur(code: int) -> bytes:
     message = _PAGES_ERREUR[code]
     return (
         '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<link rel="stylesheet" href="/static/css/style.css">'
         f"<title>Erreur {code}</title></head><body><h1>Erreur {code}</h1><p>{message}</p></body></html>"
     ).encode("utf-8")
 

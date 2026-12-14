@@ -221,6 +221,7 @@ def ajouter_demi_journee(
         jour = saisie.date_iso(date, "date")
         creneau_valide = saisie.creneau(creneau)
         heure_valide = saisie.heure(heure)
+        saisie.creneau_et_heure(creneau_valide, heure_valide)
     except saisie.ErreurSaisie as erreur:
         return page_formation(
             request, contexte, base, formation, message_d_erreur(erreur, LIBELLES_DEMI_JOURNEE),

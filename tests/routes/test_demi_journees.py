@@ -147,22 +147,29 @@ def test_formulaire_prerempli_et_verrouillage_indique(formateur, donnees):
     ids=["date seule", "heure seule", "créneau seul"],
 )
 def test_modification_refusee_si_emargements(formateur, donnees, connexion, champs):
-    """Chaque valeur change seule, vers une valeur libre et dans les bornes : seul le verrou peut refuser."""
+    """Chaque valeur change seule, vers une valeur libre, dans les bornes et cohérente (Q21) : seul le verrou peut refuser."""
     formation = formations.creer(connexion, "Trois jours", date(2027, 3, 1), date(2027, 3, 3))
-    seance = demi_journees.creer(connexion, formation.id, date(2027, 3, 2), "matin", "09:00")
+    seance = demi_journees.creer(connexion, formation.id, date(2027, 3, 2), "matin", "12:30")
     candidat = candidats.creer(connexion, formation.id, "Candidat", "Trois")
     donnees.emarger(candidat.id, seance.demi_journee_id)
     avant = instantane(connexion)
-    reponse = modifier(formateur, seance.demi_journee_id, **{"date": "2027-03-02", **champs})
+    reponse = modifier(formateur, seance.demi_journee_id, **{"date": "2027-03-02", "heure": "12:30", **champs})
     assert reponse.status_code == 409 and "émargements sont enregistrés" in reponse.text
     assert instantane(connexion) == avant
-    # témoin : sans émargement, la même modification est acceptée (le refus vient bien du verrou)
-    libre = demi_journees.creer(connexion, formation.id, date(2027, 3, 2), "apres_midi", "14:00")
+    # témoin : sans émargement, la même modification est acceptée et écrite (le refus vient bien du verrou)
+    libre = demi_journees.creer(connexion, formation.id, date(2027, 3, 1), "matin", "12:30")
     reponse = modifier(
         formateur, libre.demi_journee_id,
-        **{"date": "2027-03-02", "creneau": "apres_midi", "heure": "14:00", **champs},
+        **{"date": "2027-03-01", "creneau": "matin", "heure": "12:30", **champs},
     )
     assert reponse.status_code == 303
+    ecrite = demi_journees.lire(connexion, libre.demi_journee_id)
+    attendu = {"date": "2027-03-01", "creneau": "matin", "heure_debut": "12:30"}
+    attendu.update({("heure_debut" if k == "heure" else k): v for k, v in champs.items()})
+    assert (ecrite.date, ecrite.creneau, ecrite.heure_debut) == (
+        attendu["date"], attendu["creneau"], attendu["heure_debut"]
+    )
+    assert (ecrite.date, ecrite.creneau, ecrite.heure_debut) != ("2027-03-01", "matin", "12:30")
 
 
 def test_modification_valeurs_identiques_sur_demi_journee_verrouillee(formateur, donnees, connexion):
@@ -191,7 +198,7 @@ def test_modification_hors_bornes_409(formateur, donnees, connexion, jour):
 
 def test_modification_doublon_409(formateur, donnees, connexion):
     avant = instantane(connexion)
-    reponse = modifier(formateur, donnees.matin.id, date="2027-01-11", creneau="apres_midi")
+    reponse = modifier(formateur, donnees.matin.id, date="2027-01-11", creneau="apres_midi", heure="14:30")
     assert reponse.status_code == 409 and "existe déjà" in reponse.text
     assert instantane(connexion) == avant
 
@@ -205,6 +212,84 @@ def test_modification_saisie_invalide_400(formateur, donnees, connexion, champs)
     reponse = modifier(formateur, donnees.matin.id, **champs)
     assert reponse.status_code == 400 and 'role="alert"' in reponse.text
     assert instantane(connexion) == avant
+
+
+MESSAGE_MATIN = "Heure de début : Le matin doit commencer avant 13:00."
+MESSAGE_APRES_MIDI = "Heure de début : L&#39;après-midi doit commencer à 12:00 ou plus tard."
+
+
+@pytest.mark.parametrize(
+    "champs, message",
+    [
+        ({"creneau": "matin", "heure": "13:00"}, MESSAGE_MATIN),
+        ({"creneau": "apres_midi", "heure": "11:59"}, MESSAGE_APRES_MIDI),
+    ],
+    ids=["matin à 13:00", "après-midi à 11:59"],
+)
+def test_modification_incoherente_400_sans_ecriture(formateur, donnees, connexion, champs, message):
+    """Q21 : date libre et dans les bornes ; seule la cohérence créneau / heure peut refuser."""
+    avant = instantane(connexion)
+    reponse = modifier(formateur, donnees.matin.id, date="2027-01-12", **champs)
+    assert reponse.status_code == 400 and message in reponse.text and 'role="alert"' in reponse.text
+    assert instantane(connexion) == avant
+
+
+def test_modification_coherence_controlee_avant_le_modele(formateur, donnees, connexion):
+    """Incohérente ET hors bornes ou doublon : 400 de saisie, pas 409 du modèle."""
+    avant = instantane(connexion)
+    assert modifier(formateur, donnees.matin.id, date="2027-01-13", heure="13:00").status_code == 400
+    assert modifier(formateur, donnees.matin.id, date="2027-01-11", creneau="apres_midi", heure="09:00").status_code == 400
+    assert instantane(connexion) == avant
+
+
+def test_modification_bornes_de_coherence_acceptees(formateur, donnees, connexion):
+    assert modifier(formateur, donnees.matin.id, date="2027-01-12", creneau="matin", heure="12:59").status_code == 303
+    assert demi_journees.lire(connexion, donnees.matin.id).heure_debut == "12:59"
+    assert modifier(formateur, donnees.matin.id, date="2027-01-12", creneau="apres_midi", heure="12:00").status_code == 303
+    d = demi_journees.lire(connexion, donnees.matin.id)
+    assert (d.creneau, d.heure_debut) == ("apres_midi", "12:00")
+
+
+@pytest.fixture
+def incoherente(donnees, connexion):
+    """Demi-journée déjà incohérente (matin à 14:00), insérée par le modèle qui ne contrôle pas (aucune migration)."""
+    return demi_journees.creer(connexion, donnees.formation.id, date(2027, 1, 12), "matin", "14:00").demi_journee_id
+
+
+def test_incoherente_non_verrouillee_envoi_identique_sans_ecriture(formateur, incoherente, connexion):
+    avant = instantane(connexion)
+    reponse = modifier(formateur, incoherente, date="2027-01-12", creneau="matin", heure="14:00")
+    assert reponse.status_code == 303 and reponse.headers["location"] == f"{BASE}/{incoherente}"
+    assert instantane(connexion) == avant
+
+
+def test_incoherente_non_verrouillee_date_seule_refusee_creneau_corrige_ecrit(formateur, incoherente, connexion):
+    avant = instantane(connexion)
+    reponse = modifier(formateur, incoherente, date="2027-01-11", creneau="matin", heure="14:00")
+    assert reponse.status_code == 400 and MESSAGE_MATIN in reponse.text
+    assert instantane(connexion) == avant
+    reponse = modifier(formateur, incoherente, date="2027-01-12", creneau="apres_midi", heure="14:00")
+    assert reponse.status_code == 303
+    d = demi_journees.lire(connexion, incoherente)
+    assert (d.date, d.creneau, d.heure_debut) == ("2027-01-12", "apres_midi", "14:00")
+
+
+def test_incoherente_verrouillee_reste_telle_quelle(formateur, donnees, incoherente, connexion):
+    donnees.emarger(donnees.premier.id, incoherente)
+    avant = instantane(connexion)
+    identique = modifier(formateur, incoherente, date="2027-01-12", creneau="matin", heure="14:00")
+    assert identique.status_code == 303 and instantane(connexion) == avant
+    incoherent = modifier(formateur, incoherente, date="2027-01-12", creneau="matin", heure="15:00")
+    assert incoherent.status_code == 400 and instantane(connexion) == avant
+    coherent = modifier(formateur, incoherente, date="2027-01-12", creneau="apres_midi", heure="14:00")
+    assert coherent.status_code == 409 and "émargements sont enregistrés" in coherent.text
+    assert instantane(connexion) == avant
+
+
+def test_incoherente_pages_inchangees(formateur, incoherente):
+    assert formateur.client.get(f"{BASE}/{incoherente}").status_code == 200
+    page = formateur.client.get(f"{BASE}/{incoherente}/qr")
+    assert page.status_code == 200 and "14:00" in page.text
 
 
 def test_suppression_sans_confirmation_400(formateur, donnees, connexion):

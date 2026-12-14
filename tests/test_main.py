@@ -55,7 +55,7 @@ ROUTES_ATTENDUES = {
     ("GET", "/formateur/kiosque/confirmation"): ("K", None),
     ("GET", "/formateur/kiosque/sortie"): ("K", None),
     ("POST", "/formateur/kiosque/sortie"): ("K", "synchroniseur"),
-    # Étape 5 : côté formateur, « Marquer absent » (25) et image de la signature (26).
+    # Étape 4 : côté formateur, « Marquer absent » (25) et image de la signature (26).
     ("POST", "/formateur/emargements/{emargement_id}/supprimer"): ("F", "synchroniseur"),
     ("GET", "/formateur/emargements/{emargement_id}/signature.png"): ("F", None),
     # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
@@ -136,9 +136,10 @@ def test_toute_route_f_reelle_refusee_dans_les_etats_mdp_et_kiosque(
 
 
 def test_toute_route_sous_formateur_est_protegee(application, outils):
-    for route in outils.routes(application):
-        if route.path.startswith("/formateur"):
-            assert set(outils.appels(route.dependant)) & set(ACCES), route.path
+    routes = [r for r in outils.routes(application) if r.path.startswith("/formateur")]
+    assert routes  # un parcours vide passerait sans rien contrôler
+    for route in routes:
+        assert set(outils.appels(route.dependant)) & set(ACCES), route.path
 
 
 def test_documentation_automatique_desactivee(navigateur):
@@ -168,7 +169,9 @@ def test_fichiers_statiques_publics(navigateur):
 
 
 def test_aucune_route_asynchrone_dans_les_routes_applicatives(application, outils):
-    for route in outils.routes(application):
+    routes = outils.routes(application)
+    assert routes
+    for route in routes:
         assert not inspect.iscoroutinefunction(route.endpoint), route.path
 
 

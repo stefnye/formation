@@ -183,6 +183,9 @@ def modifier_demi_journee(
         jour = saisie.date_iso(date, "date")
         creneau_valide = saisie.creneau(creneau)
         heure_valide = saisie.heure(heure)
+        # Q21 : triplet identique à l'enregistré = rien à écrire (D8), donc rien à refuser.
+        if (jour.isoformat(), creneau_valide, heure_valide) != (seance.date, seance.creneau, seance.heure_debut):
+            saisie.creneau_et_heure(creneau_valide, heure_valide)
     except saisie.ErreurSaisie as erreur:
         return page_formulaire(
             request, contexte, base, seance, valeurs,

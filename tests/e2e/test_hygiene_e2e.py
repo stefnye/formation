@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import enregistrements_du_test
-from tests.e2e.conftest import CHAINE_43_EXCEPTION, controler_journaux
+from tests.e2e.conftest import CHAINE_43_EXCEPTION, NOMS_CANDIDATS_E2E, controler_journaux
 
 pytest_plugins = ["pytester"]
 
@@ -127,3 +127,12 @@ def test_temoin_sans_jeton_passe():
     enregistrement = logging.LogRecord("uvicorn.error", logging.ERROR, __file__, 1, "Exception in ASGI application", None, None)
     enregistrement.exc_text = "RuntimeError: erreur ordinaire"
     controler_journaux([enregistrement], ["secret-factice"])
+
+
+def test_le_site_ajoute_ses_secrets_et_les_donnees_fictives_aux_interdits(site, hygiene_e2e):
+    """Branchement `_serveur` -> `hygiene_e2e` (R4d, mutation survivante) : sans lui, aucun test ne le voyait."""
+    assert site.mot_de_passe_initial and site.identifiant and site.secrets_factices
+    assert set(site.secrets_factices) <= set(hygiene_e2e)  # clé de session et mot de passe initial
+    assert site.identifiant in hygiene_e2e
+    assert {"DUPONT", "MARTIN", "Marie", "Paul"} <= set(hygiene_e2e)
+    assert set(NOMS_CANDIDATS_E2E) <= set(hygiene_e2e)

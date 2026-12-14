@@ -70,3 +70,11 @@ Format d'une entrée :
 - **Résolu par** : Opus (2026-12-08). Résolu par Opus : ni réagencement, ni nouvelle variable : la règle est élargie au **même `<tr>`** ; l'`aria-label` peut reprendre, à l'identique (mêmes variables, mêmes filtres), une expression déjà présente dans la même ligne de tableau, et rien d'autre ne change. Tâche H5b (haiku-assistant, fichiers exclusifs `formation.html` et `README.md`, `docs/conception.md` §12), en parallèle de C7 (fichiers disjoints).
   - Exemples : `aria-label="Détail du {{ s.demi_journee.date | date_avec_jour }}, {{ s.demi_journee.creneau | creneau }}"`, idem « QR code du … », `aria-label="Modifier {{ ligne.candidat.nom }} {{ ligne.candidat.prenom }}"`. → L'autoéchappement de Jinja2 vaut dans un attribut entre guillemets ; une expression déjà rendue dans la même ligne n'expose aucune donnée nouvelle (page F) ; le réagencement modifierait la structure que les tests et le CSS lisent.
   - Écarté : `aria-labelledby` (il faudrait ajouter des `id` construits, donc de nouvelles expressions) ; texte masqué visuellement (nouvelle classe CSS pendant H4 phase B).
+
+---
+
+- **Tâche** : T5, garde P1 (`tests/securite/test_gabarits_formulaires.py`).
+- **Agent bloqué** : sonnet-testeur (à arbitrer par Opus ; pas un défaut de sécurité exploitable).
+- **Essais** : garde écrite selon 12.4 (seule exception nominative : `connexion.html`). Elle échoue sur le gabarit réel `app/templates/formateur/mot_de_passe.html` : le champ `mot_de_passe_actuel` porte `autocomplete="current-password"` (les deux autres champs portent `new-password`).
+- **Erreur exacte** : `test_champs_de_mot_de_passe_en_new_password[formateur/mot_de_passe.html]` : `assert ['current-password'] == []`.
+- **Question précise** : (a) sonnet-developpeur change la valeur en `new-password` (suite à P1 stricte), ou (b) Opus ajoute `formateur/mot_de_passe.html` aux exceptions nominatives en justifiant que la page est fermée au kiosque (états « kiosque » : 303 vers `/formateur/kiosque`) ? La garde n'est ni affaiblie ni désactivée ; elle reste rouge jusqu'à la décision.

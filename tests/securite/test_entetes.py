@@ -1,3 +1,4 @@
+import re
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
@@ -188,3 +189,46 @@ def test_origine_supplementaire_acceptee(configuration):
 def test_origin_etranger_sur_get_ignore(c):
     # Le contrôle vise les requêtes qui modifient ; un GET ne modifie rien.
     assert c.get("/ailleurs", headers={"origin": "http://pirate.example"}).status_code == 200
+
+
+# --- C8 : page d'erreur du middleware lisible sur téléphone, statique ---
+
+VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1">'
+
+
+def _page_403(c):
+    return c.post("/formateur/ecrire?x=secret_chemin", content=b"x", headers={"origin": "https://evil.example"})
+
+
+def _page_413(c):
+    return c.post("/formateur/ecrire?x=secret_chemin", content=b"x" * (TAILLE_MAX_REQUETE + 1))
+
+
+@pytest.mark.parametrize("fabrique", [_page_403, _page_413], ids=["403", "413"])
+def test_page_erreur_viewport_feuille_et_aucune_donnee_de_la_requete(c, fabrique):
+    r = fabrique(c)
+    assert r.status_code in (403, 413)
+    assert VIEWPORT in r.text
+    assert '<link rel="stylesheet" href="/static/css/style.css">' in r.text
+    assert f"Erreur {r.status_code}" in r.text
+    for interdit in ("evil.example", "https://evil", "/formateur/ecrire", "secret_chemin", "<script"):
+        assert interdit not in r.text
+
+
+def test_page_403_consigne_au_candidat(c):
+    assert "Accès refusé. Si le problème persiste, prévenez le formateur." in _page_403(c).text
+
+
+def test_page_413_texte_inchange(c):
+    assert "Requête trop volumineuse." in _page_413(c).text
+
+
+def test_page_403_feuille_autorisee_par_sa_propre_csp(c):
+    """Cohérence en-tête servi / page : la CSP du 403 autorise la feuille citée, qui est servie en CSS."""
+    r = _page_403(c)
+    assert "style-src 'self'" in r.headers["content-security-policy"]
+    href = re.search(r'<link rel="stylesheet" href="([^"]+)"', r.text).group(1)
+    assert href.startswith("/static/") and not href.startswith("//")
+    css = c.get(href)
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
