@@ -775,16 +775,15 @@ Validés par les réponses du formateur ou découlant de la conception. Les anci
 17. **Rappel de purge** sur le tableau de bord 30 jours avant (configurable).
 18. **Migration de schéma** par `PRAGMA user_version`.
 19. **`Referrer-Policy: same-origin`** au lieu de `no-referrer` (4.6, M18). → `no-referrer` rendait toute soumission de formulaire impossible en navigateur réel (`Origin: null`) ; `same-origin` n'envoie toujours rien hors de l'origine.
-20. **Mention d'information des candidats** sur les listes publique et kiosque (12, E25, Q22). → Information RGPD au moment de la collecte ; un texte, aucune donnée ni fonctionnalité nouvelle.
-21. **Journal d'accès applicatif affiché en production** (12, E21), sans IP ni jeton. → Remplace le journal d'uvicorn désactivé (4.7) et sert au diagnostic réseau de la phase de test.
+20. **Mention d'information des candidats** sur les listes publique et kiosque (12, E25, Q22 ; texte final H8, 12.4). → Information RGPD au moment de la collecte ; un texte, aucune donnée ni fonctionnalité nouvelle. **Plus un écart** : règle P3 ajoutée à CLAUDE.md (accord du formateur, 2026-12-14).
+23. **Cohérence créneau / heure** (Q21, E6) : matin avant 13:00, après-midi à 12:00 ou plus tard. → Décision du formateur (2026-12-14) ; règle métier non écrite dans CLAUDE.md (proposée au formateur, 12.4).
+21. **Journal d'accès applicatif affiché en production** (12, E21), sans IP ni jeton. → Remplace le journal d'uvicorn désactivé (4.7) et sert au diagnostic réseau de la phase de test. **Plus un écart** : règle P2 ajoutée à CLAUDE.md (accord du formateur, 2026-12-14).
 22. **Rotation de session à l'entrée du kiosque**, durée absolue conservée (12, E13). → Renforce 4.3.
 
 ### 10.2 Questions encore ouvertes pour le formateur
 Aucune ne bloque l'étape 2.
 - **Q8 — Sauvegardes** : reportées ; à concevoir avant la mise en ligne, avec une rotation bornée pour respecter la purge à 5 ans.
-- **Q20 — Durée maximale d'une formation** (posée avec l'étape 3, ne la bloque pas) : faut-il plafonner l'écart entre `date_debut` et `date_fin` (par exemple 1 an) ? Une `date_fin` lointaine prolonge la plage du mode assisté (M22) et retarde la purge. Décision provisoire (11.1, D10) : pas de plafond, seulement les bornes 2000–2099 et le seuil de conservation.
-- **Q22 — Mention d'information des candidats** et **Q23 — « Marquer absent » sans limite de temps** : posées avec l'étape 4, non bloquantes (12.3).
-- **Q21 — Cohérence créneau / heure de début** (posée avec l'étape 3, ne la bloque pas) : faut-il refuser un « matin » commençant à 13:00 ou plus, ou un « après-midi » commençant avant 12:00 ? Décision provisoire (11.1, D11) : aucun contrôle, l'heure saisie fait foi pour la fenêtre QR et elle est affichée en clair sur la page QR.
+- Q20 à Q25 : **tranchées par le formateur le 2026-12-14** (10.4).
 
 ### 10.3 Questions tranchées en révision 3 (rappel)
 - Q14 : réinitialisation par `FORMATEUR_REINITIALISER=1` + nouveau mot de passe, une seule fois (4.2, M25), dans S2.
@@ -793,6 +792,15 @@ Aucune ne bloque l'étape 2.
 - Q17 : CLAUDE.md mis à jour (périmètre 1, 6, 8, 9 ; règles métier ; sécurité « contrôle serveur » ; RGPD données collectées et purge).
 - Q18 : table `parametres` dans le schéma dès S1, page à l'étape 5, case de signature vide à signer à la main (2.5, 6.2).
 - Q19 : phase de test sur réseau privé, M16 accepté pour cette phase uniquement (4.3).
+
+### 10.4 Questions tranchées à la validation de l'étape 4 (formateur, 2026-12-14)
+- **Q20 — Plafond de durée d'une formation : aucun.** D10 devient définitive (bornes 2000–2099 et seuil de conservation seulement). → Choix métier du formateur ; la plage assistée longue (M22) reste bornée par `date_fin` et tracée par le mode et l'heure réelle sur la feuille.
+- **Q21 — Cohérence créneau / heure : OUI.** Un « matin » doit commencer avant 13:00 ; un « après-midi » à 12:00 ou plus tard (12:00 à 12:59 acceptés pour les deux). Contrôle serveur aux routes 13 et 16 : tâche E6 (12.4). D11 est remplacée. → Une heure mal saisie décale la fenêtre QR et ne se corrige plus après le premier émargement.
+- **Q22 — Mention d'information des candidats : texte complété par Opus** (accord du formateur sur le principe : « les informations qui te paraissent le mieux »), conforme à l'article 13 du RGPD et à CLAUDE.md : texte en 12.4 (H8), remplace celui d'E25. → L'ancien texte ne citait ni la date, ni la présence, ni le mode d'émargement, ni le responsable, ni la réclamation CNIL.
+- **Q23 — « Marquer absent » sans limite de temps : confirmé**, avec la case de confirmation (E20 inchangée). → Décision du formateur ; CLAUDE.md « sans historique » respecté.
+- **Q24 — Page « Accès refusé » : corrigée avant les premiers essais réels avec des candidats**, donc dans la clôture de l'étape 4 (C8, 12.4), avant l'étape 5.
+- **Q25 — Règles P1, P2 (Sécurité) et P3 (RGPD) : acceptées** et ajoutées à CLAUDE.md par opus-architecte (accord du formateur, 2026-12-14). → Elles décrivent l'existant (C6, C7, E25) : aucune correction de code, une garde structurelle P1 ajoutée par T5.
+- **Safari et Brave sur `http://localhost:8000` : fonctionnent** (essai du formateur, cookie `Secure` accepté). → Aucune modification de l'attribut `Secure` ; entrée de `docs/retours.md` fermée.
 
 ---
 
@@ -815,8 +823,8 @@ Hors étape 3 : routes `/e/...` (émargement candidat), kiosque et plage du mode
 | D7 | **Ordre des listes** : tableau de bord : formations par `date_debut` décroissante puis `id` décroissant ; demi-journées : `date` croissante, matin avant après-midi (`CASE`, car `'apres_midi' < 'matin'` en ordre alphabétique), puis `id` ; candidats : clé `affichage.cle_de_tri` (nom puis prénom normalisés comme en 5.3, puis `id`), triés en Python, pas en SQL. | Formation en cours en tête ; ordre chronologique des séances ; un seul ordre des candidats pour l'interface, les listes publique et kiosque (étape 4) et le PDF, insensible aux accents (`COLLATE NOCASE` ne l'est pas). |
 | D8 | **Verrouillage après émargement, atomique** : suppression d'une demi-journée ou d'un candidat = `DELETE … WHERE id = ? AND NOT EXISTS (SELECT 1 FROM emargements WHERE …)` ; modification de date, créneau ou heure d'une demi-journée = `UPDATE … WHERE … AND NOT EXISTS (…)` ; `rowcount = 0` → relecture dans la même transaction pour distinguer 404 (absent) et 409 (verrouillé). Valeurs identiques soumises sur une demi-journée verrouillée → 303 sans écriture. Le nom et le prénom d'un candidat restent modifiables. | Les cascades `ON DELETE` effaceraient des signatures : une lecture « aucun émargement » suivie d'un `DELETE` séparé laisserait une signature de l'étape 4 disparaître entre les deux. |
 | D9 | **Suppression avec case de confirmation** : les formulaires de suppression (routes 17, 24) portent une case obligatoire `confirmation=oui` ; absente ou autre valeur → 400 sans suppression. Aucune page de confirmation, aucun JavaScript. | Évite la suppression par clic involontaire sans route supplémentaire ni script (CSP). |
-| D10 | **Pas de plafond de durée** d'une formation en v1 (question Q20 au formateur). | Aucune règle ne l'exige ; c'est un choix métier. |
-| D11 | **Pas de contrôle de cohérence créneau / heure** (question Q21 au formateur). | Aucune règle ne l'exige ; une formation à horaires décalés est possible. |
+| D10 | **Pas de plafond de durée** d'une formation en v1 (question Q20 au formateur ; **confirmée le 2026-12-14**, 10.4). | Aucune règle ne l'exige ; c'est un choix métier. |
+| D11 | **Pas de contrôle de cohérence créneau / heure** (question Q21 au formateur). **Remplacée le 2026-12-14** (Q21 : OUI, tâche E6, 12.4). | Aucune règle ne l'exige ; une formation à horaires décalés est possible. |
 | D12 | **Avertissement d'homonymie complète calculé à l'affichage** : la page de la formation affiche l'avertissement de 5.3 tant qu'au moins deux candidats sont homonymes complets ; aucun message « flash », aucun paramètre dans l'URL. | Pas d'état de présentation à stocker ; l'avertissement reste visible tant que la situation dure. |
 | D13 | **Colonne « Libellé affiché aux candidats »** (résultat de `libelles_publics`) dans la liste des candidats de la page formation, à côté du nom complet et du numéro d'homonyme. | Le formateur voit avant l'étape 4 ce que verront les candidats ; l'échappement des libellés allongés est testable dès l'étape 3. Pas une fonctionnalité nouvelle : un affichage de 5.3. |
 | D14 | **Le jeton QR n'apparaît que sur la page QR (route 18) et dans le SVG (route 19)** : jamais sur la page formation, la page demi-journée ni dans un journal. | Moins d'exposition (écran partagé, capture) ; la page QR est la seule faite pour être projetée. |
@@ -1043,7 +1051,7 @@ Le QR scanné mène désormais à une vraie page : la note README « 404 attendu
 | E22 | **Cache et retour arrière** : `Cache-Control: no-store` déjà servi sur `/formateur/*` et `/e/*` (4.6) ; après chaque POST réussi, 303 vers une page de confirmation (PRG) ; le canvas est vide à chaque chargement. | Le bouton « retour » ne réaffiche ni une signature ni la page d'un autre candidat. |
 | E23 | **Erreur de signature au POST** (vide, mal formée, trop grande dans la limite de 512 Kio) : page de signature réaffichée, statut 400, message, **nouveau** jeton CSRF (public) ou même CSRF (kiosque) ; aucune donnée renvoyée au navigateur (le tracé est perdu). Requête > 512 Kio → 413 (middleware). | La signature n'est jamais renvoyée au client (6.1) ; message compréhensible plutôt qu'une page générique. |
 | E24 | **Messages en français** (textes fixes, sans valeur saisie) : ceux de E3, E10, E11, E14, E16, E17, E23 ; « La signature n'a pas pu être lue. Effacez et signez de nouveau. » (format) ; titre de la liste publique « Choisissez votre nom » ; page de signature « Vous signez pour : NOM P. » ; confirmation publique « Votre émargement est enregistré. Vous pouvez fermer cette page. » ; entrée en kiosque « Remettez l'appareil au candidat : il signe lui-même. » H5 peut reformuler sans changer le sens ; les tests visent des fragments stables (fixés dans les tâches). | Interface uniquement en français ; un seul endroit pour la reformulation (H5). |
-| E25 | **Mention d'information des candidats (RGPD, art. 13)** sur la liste publique et la liste kiosque, texte court par défaut : « Votre nom, votre prénom, votre signature et l'heure de signature sont enregistrés par votre formateur pour justifier votre présence. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour exercer vos droits, adressez-vous au formateur. » Question Q22 au formateur pour la formulation (non bloquante). | Les personnes doivent être informées au moment de la collecte ; aucune donnée ni fonctionnalité nouvelle, un texte. |
+| E25 | **Mention d'information des candidats (RGPD, art. 13)** sur la liste publique et la liste kiosque, texte court par défaut : « Votre nom, votre prénom, votre signature et l'heure de signature sont enregistrés par votre formateur pour justifier votre présence. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour exercer vos droits, adressez-vous au formateur. » Question Q22 au formateur pour la formulation (non bloquante). **Texte remplacé par celui de H8 (12.4), Q22 tranchée le 2026-12-14.** | Les personnes doivent être informées au moment de la collecte ; aucune donnée ni fonctionnalité nouvelle, un texte. |
 | E26 | **Aucune limitation de débit propre à `/e/…`** en v1. | Jeton de 256 bits, fenêtre d'une heure, Pillow derrière le CSRF signé, 512 Kio par requête ; en ligne, limitation au proxy inverse (M15). |
 
 Précisions apportées aux sections antérieures (sans en changer le sens) : 6.1 points 4 et 5 précisés par E2 et E3 ; 4.3 « rotation » complété par E13 ; 4.7 « journal applicatif » précisé par E21 ; section 3, route 39 précisée par E10.
@@ -1065,7 +1073,7 @@ Précisions apportées aux sections antérieures (sans en changer le sens) : 6.1
 | H5 — textes français, accessibilité des gabarits | haiku-assistant | E5 | R4c | relecture du diff (R4d) |
 | T4 — tests navigateur (origine non loopback, téléphone, kiosque) et régression | sonnet-testeur | H5, R4c acceptée, C7 acceptée, H4 fusionnée (toutes levées, 576ea1e) | — | — |
 | R4d — revue de fin d'étape | opus-architecte | T4 | — | — |
-| C8, T5 (début étape 5), H7 — reports R4d, non bloquants | sonnet-developpeur, sonnet-testeur, haiku-assistant | R4d | C8 ∥ T5 (fichiers disjoints) ; H7 après C8 | relecture du diff (C8) |
+| C8, T5, H7 — reports R4d, **avancés en clôture de l'étape 4 (Q24, 12.4)** avec E6, H8, T6, R4e | sonnet-developpeur, sonnet-testeur, haiku-assistant | R4d | C8 ∥ T5 (fichiers disjoints) ; H7 après C8 | relecture du diff (C8) |
 
 - **Phase A, en parallèle** (worktrees séparés recommandés) : C6, E1, H4. Fichiers disjoints (listes ci-dessous). Ordre de fusion : C6, puis E1 (E1 relance `python3 -m pytest -rs` après fusion de C6 : le journal d'accès ajoute des enregistrements contrôlés par `hygiene_sortie`).
 - **Phase B** : E2 et H6 dès que C6 est acceptée ; E2 partage `app/main.py` avec C6 (d'où l'ordre), aucun fichier avec E1. Puis **E3 → E4 → E5, strictement séquentielles** : fichiers communs `app/routes/__init__.py`, `tests/test_main.py`, `tests/conftest.py`, `app/templates/base_sans_navigation.html`, `app/routes/demi_journees.py`, `app/templates/formateur/demi_journee.html`. Aucune route publique avant l'acceptation de C6 (le journal qui masque le jeton doit exister avant la première route qui le porte dans le chemin).
@@ -1327,19 +1335,19 @@ Constats R4d (mineurs, non bloquants) :
 3. Commentaire faux dans `ROUTES_ATTENDUES` (`tests/test_main.py`) : « Étape 5 : côté formateur » pour les routes 25-26, livrées à l'étape 4.
 4. README : (i) §7 « `--no-access-log` : aucun journal d'accès » contredit la sous-section « Journal d'accès dans le Terminal » (préciser : aucun journal d'accès **d'uvicorn** ; l'application écrit le sien, masqué) ; (ii) la ligne réelle d'un POST est `POST /e/***/candidats/<n> 403`, et un 403 peut aussi être « émargement fermé » (page « fermé ») : distinguer la page « Accès refusé. » (adresse) ; (iii) « Marquer absent » : le candidat peut aussi signer en mode assisté, pas seulement par QR ; (iv) §9 affirme que la purge « est lancée au démarrage, puis chaque jour » : faux jusqu'à l'étape 6 (antérieur à l'étape 4) ; (v) mention RGPD : « l'adresse à contacter » → « à qui s'adresser (le formateur) » ; (vi) une ligne sur le message de console COOP en `http` hors localhost.
 
-### C8 — Page d'erreur du middleware lisible sur téléphone (sonnet-developpeur, début de l'étape 5) — **fichier de sécurité, relecture du diff par Opus**
+### C8 — Page d'erreur du middleware lisible sur téléphone (sonnet-developpeur, **clôture de l'étape 4**, Q24 ; voir 12.4) — **fichier de sécurité, relecture du diff par Opus**
 Fichiers exclusifs : `app/securite/entetes.py` (`_page_erreur` seulement), `tests/securite/test_entetes.py`, `tests/e2e/test_emargement_navigateur.py` (contre-épreuve : une assertion).
 - `_page_erreur(code)` reste statique (aucune donnée de la requête) ; ajoute dans `<head>` `<meta name="viewport" content="width=device-width, initial-scale=1">` et `<link rel="stylesheet" href="/static/css/style.css">` (CSP `style-src 'self'` inchangée) ; textes : 403 « Accès refusé. Si le problème persiste, prévenez le formateur. » ; 413 « Requête trop volumineuse. » inchangé. Titre `Erreur {code}` inchangé (tests existants).
 - Tests : 403 (Origin étranger) et 413 : corps contient la balise `viewport` exacte et le texte ; ne contient ni l'`Origin` envoyé (`https://evil.example`), ni le chemin, ni `<script` ; contre-épreuve e2e : `expect(page.get_by_text("prévenez le formateur")).to_be_visible()`.
 - Mutations (copie hors dépôt) : `viewport` retiré → test 403 échoue ; `Origin` reflété dans la page → test échoue.
 
-### T5 — Corrections de tests R4d (sonnet-testeur, avec C8, fichiers disjoints)
+### T5 — Corrections de tests R4d (sonnet-testeur, avec C8, fichiers disjoints ; **clôture de l'étape 4**, complétée en 12.4)
 Fichiers exclusifs : `tests/test_main.py`, `tests/securite/test_dependances.py`, `tests/routes/test_auth.py`, `tests/e2e/conftest.py`, `tests/e2e/test_hygiene_e2e.py`.
 1. `assert routes` (liste non vide) en tête des quatre parcours du constat R4d n° 1 ; commentaire « Étape 5 » corrigé (n° 3).
 2. `_serveur` ajoute aussi `IDENTIFIANT` aux interdits ; `preparer_seance_ouverte` et la fixture `bureau` y ajoutent les noms et prénoms des candidats créés (vérifier d'abord qu'aucun journal légitime ne les contient).
 3. `test_hygiene_e2e.py` : test qui démarre `site` et affirme que la clé, le mot de passe initial et l'identifiant figurent dans la liste de `hygiene_e2e`. Mutation : `interdits.extend(...)` retiré → ce test échoue.
 
-### H7 — README, imprécisions R4d (haiku-assistant, après C8)
+### H7 — README, imprécisions R4d (haiku-assistant, **clôture de l'étape 4**, complétée en 12.4)
 Fichier exclusif : `README.md`. Points (i) à (vi) du constat R4d n° 4, sans renvoi numérique nouveau ; pour (iv), « la purge automatique sera ajoutée à l'étape 6 ; d'ici là, aucune donnée n'est supprimée automatiquement ».
 
 ### 12.3 Questions pour le formateur
@@ -1354,3 +1362,84 @@ Aucune question ne bloque le **démarrage** d'une tâche de l'étape 4.
 **État R4d (2026-12-08)** : Q20 à Q23 restent sans réponse ; aucune ne bloque la validation de l'étape 4 (décisions provisoires D10, D11, texte E25 par défaut, « Marquer absent » sans limite avec confirmation). Elles sont reposées au formateur avec la validation, ainsi que :
 - **Q24 — Page « Accès refusé » (constat T4 a)** : correction C8 au début de l'étape 5 (défaut) ou avant vos premiers essais réels avec des candidats ?
 - **Q25 — Propositions de règles de sécurité et RGPD pour CLAUDE.md** (non appliquées sans votre accord) : (P1, Sécurité) « Tout champ de mot de passe d'une page atteignable depuis un appareil confié à un candidat porte `autocomplete="new-password"`, et le formulaire de connexion n'est jamais servi à une session kiosque. » ; (P2, Sécurité) « Le journal d'accès est écrit par l'application : méthode, chemin masqué (jeton QR et segments longs), statut, durée ; jamais d'IP, de chaîne de requête ni d'en-tête ; le journal d'accès du serveur reste désactivé par l'application elle-même. » ; (P3, RGPD) « Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats sur la liste publique et sur la liste du kiosque, au moment de la collecte. » Pour Q22, la mention actuelle ne cite pas le mode d'émargement (QR ou assisté) ni la date : à compléter si vous le souhaitez.
+
+**Réponses du formateur (2026-12-14, validation de l'étape 4)** : Q20 aucun plafond ; Q21 OUI ; Q22 texte laissé au choix d'Opus ; Q23 « Marquer absent » sans limite de temps ; Q24 page « Accès refusé » corrigée avant les essais réels avec des candidats ; Q25 P1, P2, P3 acceptées ; Safari et Brave fonctionnent sur `http://localhost:8000`. Détail et conséquences : 10.4 ; tâches : 12.4. **Aucune question ouverte pour l'étape 4** (Q8 sauvegardes reste ouverte, avant la mise en ligne).
+
+### 12.4 Clôture de l'étape 4 (avant l'étape 5, sans PDF)
+
+Rédigé par opus-architecte (2026-12-14), après validation de l'étape 4 par le formateur. Départ : **5dd2777** (dernier commit vérifié, suite 1054 passés, 0 sauté). Périmètre : C8, T5, H7 (définies en R4d) et deux tâches nouvelles, E6 (Q21) et H8 (Q22). Rien de l'étape 5 (PDF, paramètres, organisme) n'est anticipé. → Le formateur fait ses premiers essais réels avec des candidats avant l'étape 5 (Q24) : page d'erreur, mention et contrôle de saisie doivent être en place avant.
+
+#### Ordonnancement et fichiers exclusifs
+
+| Ordre | Tâche | Agent | Fichiers exclusifs | Relecture Opus |
+|---|---|---|---|---|
+| 1 (parallèle) | C8 — page « Accès refusé » | sonnet-developpeur (instance 1) | `app/securite/entetes.py` (`_page_erreur` seulement), `tests/securite/test_entetes.py`, `tests/e2e/test_emargement_navigateur.py` | diff (fichier de sécurité) |
+| 1 (parallèle) | E6 — cohérence créneau / heure (Q21) | sonnet-developpeur (instance 2) | `app/services/saisie.py`, `app/routes/formations.py`, `app/routes/demi_journees.py`, `tests/services/test_saisie.py`, `tests/routes/test_formations.py`, `tests/routes/test_demi_journees.py`, `tests/e2e/test_gestion_formations_navigateur.py` | dans R4e |
+| 1 (parallèle) | T5 — tests R4d et garde P1 | sonnet-testeur | `tests/test_main.py`, `tests/securite/test_dependances.py`, `tests/routes/test_auth.py`, `tests/e2e/conftest.py`, `tests/e2e/test_hygiene_e2e.py`, `tests/securite/test_gabarits_formulaires.py` | dans R4e |
+| 1 (parallèle) | H8 — mention d'information (Q22) | haiku-assistant | `app/templates/_mention_information.html` (nouveau), `app/templates/public/liste_noms.html`, `app/templates/kiosque/liste_noms.html`, `tests/test_gabarits_mention.py` (nouveau) | diff (gabarit du kiosque, RGPD) |
+| 2 | H7 — README (R4d, Q21, Q22, C8) | haiku-assistant | `README.md` | diff |
+| 3 | T6 — passe navigateur réel et régression | sonnet-testeur | `tests/e2e/test_cloture_etape4_navigateur.py` (nouveau), `docs/retours.md` (ajouts) | — |
+| 4 | R4e — relecture de clôture | opus-architecte | `docs/conception.md`, `docs/retours.md`, `CLAUDE.md` (hors règles de sécurité et RGPD) | — |
+
+- **Phase 1** : C8, E6, T5, H8 en parallèle, une branche ou un worktree par tâche ; les quatre listes sont disjointes (vérifié : aucun fichier commun ; T5 lit `ROUTES_ATTENDUES` sans que E6 le modifie, E6 n'ajoute aucune route). → Quatre agents, aucun fichier partagé. Deux instances de sonnet-developpeur sont admises parce que leurs fichiers sont disjoints.
+- **Fusion** dans l'ordre C8, E6, T5, H8 ; après chaque fusion, `python3 -m pytest -rs` sur la branche fusionnée (la garde P1 de T5 et `test_formulaires_post_relatifs_avec_csrf` parcourent tous les gabarits, dont le nouveau `_mention_information.html`). → Une garde générique peut réagir à un fichier d'une autre tâche.
+- **Phase 2** : H7 après la fusion de C8, E6 et H8 (le README cite leurs textes exacts).
+- **Phase 3** : T6 après H7 ; tout défaut → `docs/blocages.md` (sécurité) ou `docs/retours.md`, corrigé par sonnet-developpeur sur les seuls fichiers de la tâche d'origine, puis T6 rejoue ses parcours.
+- **Phase 4** : R4e, puis rapport au formateur ; l'étape 5 ne commence qu'après R4e.
+- Chaque tâche finit par `.venv/bin/python -m pytest -rs` ; C8, E6 et H8 (formulaire, en-tête ou page de liste) lancent aussi `-m navigateur -rs`. Nombres exécutés **et sautés** dans chaque rapport. Mutations sur une copie hors dépôt (scratchpad), « ancien code » = **5dd2777**. Aucune dépendance nouvelle. Blocage : `docs/organisation.md` §3 ; un agent qui doit toucher un fichier hors de sa liste s'arrête et le signale avant.
+
+#### C8 — complément (Q24)
+Définition R4d ci-dessus inchangée, plus :
+- Test de cohérence hors navigateur (CLAUDE.md, en-têtes) : sur la réponse 403 du middleware, la CSP servie contient `style-src 'self'` et le `href` de la feuille est un chemin relatif `/static/…` ; `GET /static/css/style.css` → 200, `text/css`. → La page ne doit pas citer une feuille que sa propre CSP bloquerait.
+- Mutation supplémentaire : `href` absolu vers une autre origine (`http://exemple.invalid/style.css`) → le test de cohérence échoue.
+
+#### E6 — Cohérence créneau / heure, routes 13 et 16 (sonnet-developpeur, Q21)
+Fichiers exclusifs : voir le tableau. Aucune modification de modèle, de schéma ni de gabarit.
+- **Règle** : fonction pure `saisie.creneau_et_heure(creneau, heure) -> None` appelée après `saisie.creneau` et `saisie.heure` (valeurs déjà validées), avec les constantes `HEURE_FIN_MATIN = "13:00"` (matin : `heure < "13:00"`) et `HEURE_DEBUT_APRES_MIDI = "12:00"` (après-midi : `heure >= "12:00"`). Comparaison de chaînes `HH:MM` déjà validées par `_HEURE` (zéros en tête garantis). → Une seule définition, testable sans route.
+- **Messages exacts** (`ErreurSaisie("heure", …)`, statut **400**, page de formulaire réaffichée, affichage « Heure de début : … » par `message_d_erreur`) :
+  - matin : « Le matin doit commencer avant 13:00. » → affiché « Heure de début : Le matin doit commencer avant 13:00. »
+  - après-midi : « L'après-midi doit commencer à 12:00 ou plus tard. » → affiché « Heure de début : L'après-midi doit commencer à 12:00 ou plus tard. »
+  Textes fixes, sans la valeur saisie. → Convention de `saisie.py`.
+- **Ordre des contrôles** : format (date, créneau, heure) → cohérence → modèle (bornes, doublon, verrou). → Une saisie incohérente est une erreur de saisie (400), quel que soit l'état de la demi-journée ; aucune écriture n'a lieu avant.
+- **Route 13 (ajout)** : contrôle toujours appliqué.
+- **Route 16 (modification)** : contrôle appliqué **sauf si** le triplet soumis (date, créneau, heure) est identique à celui de la demi-journée lue (`seance`) ; dans ce cas, comportement actuel (D8 : 303 sans écriture). → Un formulaire renvoyé sans changement n'écrit rien : il n'y a rien à refuser.
+- **Demi-journées existantes déjà incohérentes** : **aucune migration, aucune correction automatique, aucun blocage d'affichage**. Pages 10, 14, 18, liste publique et kiosque inchangées ; la fenêtre QR reste calculée sur l'heure enregistrée. Une demi-journée non verrouillée se corrige par le formulaire (toute modification doit alors être cohérente, y compris un changement de date seul). → Modifier une heure en base décalerait une fenêtre QR déjà affichée aux candidats ; seul le formateur sait quelle valeur est la bonne.
+- **Demi-journée verrouillée par un émargement : reste telle quelle**, même incohérente (D8 inchangé : 409 sur tout changement ; envoi identique → 303 sans écriture). → Les signatures ont été recueillies dans la fenêtre calculée sur cette heure ; changer le créneau ou l'heure après coup rendrait la feuille incohérente avec les heures réelles de signature qu'elle imprime (6.2) et modifierait un document probant après signature. Seule voie : « Marquer absent » de tous, ce que l'application ne doit pas inciter à faire pour une étiquette.
+- **Tests** (`hygiene_sortie` active par les `conftest` existants) :
+  - `test_saisie` : acceptés matin 00:00, 09:00, 12:59 et après-midi 12:00, 14:00, 23:59 ; refusés matin 13:00 et 18:00, après-midi 11:59 et 00:00, avec `champ == "heure"` et message exact ; refus avec 13:07 et 11:58 → la valeur saisie n'apparaît pas dans le message.
+  - Route 13 (`test_formations`) : ajout à `REFUS_DEMI_JOURNEE` de « matin à 13:00 » et « après-midi à 11:59 » (400, message exact, aucune écriture) ; bornes acceptées : matin 12:59 et après-midi 12:00 → 303, valeurs lues en base ; corriger `test_ajout_demi_journee_bornes_exactes_acceptees` (après-midi par défaut à 09:00 → donner `heure="14:00"`).
+  - Route 16 (`test_demi_journees`) : refus 400 + message exact + `instantane` inchangé pour matin → 13:00 et après-midi → 11:59 ; demi-journée incohérente insérée par `demi_journees.creer` (le modèle ne contrôle pas) : non verrouillée → envoi identique 303 sans écriture, date seule changée 400, créneau corrigé 303 et écrit ; verrouillée → envoi identique 303 sans écriture, heure changée → refus sans écriture ; GET 14 et 18 de cette demi-journée → 200 avec ses heures d'ouverture.
+  - Tests existants à réécrire sans affaiblir leur intention : `test_modification_refusee_si_emargements` (« créneau seul » doit rester cohérent, ex. séance au matin 12:30 → après-midi 12:30 ; le témoin doit produire une écriture réelle, vérifiée en base, pour chaque paramètre) ; `test_modification_doublon_409` (après-midi avec `heure="14:30"`).
+  - Aides e2e existantes : `heure_de_seance` (matin si l'heure est avant 12:00, sinon après-midi) respecte déjà la règle ; aucune modification de `tests/e2e/conftest.py` (fichier de T5).
+  - e2e (`test_gestion_formations_navigateur.py::test_demi_journee_modification_suppression`) : l'étape « doublon » passe l'heure à 14:30 pour garder le message de doublon ; nouvelle étape : après-midi à 09:00 → `role="alert"` exact « Heure de début : L'après-midi doit commencer à 12:00 ou plus tard. », puis la suite du parcours. → Le message est atteignable sans retirer `novalidate` (aucune contrainte native entre deux champs).
+- **Mutations** (copie hors dépôt, départ 5dd2777 + E6) : `<` → `<=` à 13:00 ; `>=` → `>` à 12:00 ; créneaux inversés ; appel retiré de la route 13 seule ; appel retiré de la route 16 seule ; exception « triplet identique » retirée ; exception élargie à (créneau, heure) seuls ; contrôle déplacé après l'appel au modèle ; valeur saisie ajoutée au message. Chacune doit faire échouer au moins un test nommé dans le rapport.
+
+#### T5 — complément (garde P1)
+Points 1 à 3 de R4d inchangés, plus :
+4. `tests/securite/test_gabarits_formulaires.py` : garde P1 par `html.parser` (pas d'expression régulière sur les attributs) : tout `<input type="password">` des gabarits porte `autocomplete="new-password"`, sauf `connexion.html` (liste d'exceptions nominative, justifiée : jamais servi à une session kiosque, C7). Affirme d'abord qu'au moins deux champs de mot de passe hors exception sont trouvés. Témoins fautifs, un par branche : attribut absent ; valeur `current-password` ; `TYPE="PASSWORD"` en majuscules ; témoin sain qui passe. → CLAUDE.md : chaque branche d'un détecteur a son témoin.
+- Mutations : `new-password` → `current-password` dans `kiosque/sortie.html` ; exception étendue à tout le dossier `kiosque/` → la garde échoue.
+
+#### H8 — Mention d'information des candidats (haiku-assistant, Q22) — relecture du diff par Opus
+- `_mention_information.html` contient **un seul** `<p class="information">` avec exactement le texte ci-dessous, sans lien, sans expression `{{ }}`, sans balise autre que `<p>` ; les deux listes remplacent leur `<p class="information">…</p>` par `{% include "_mention_information.html" %}` à la même place (seule modification permise des balises Jinja). → Un seul texte à maintenir ; aucun lien hors du kiosque (M21).
+- Texte (Q22) :
+  > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
+  → Article 13 : responsable, données, finalité, destinataire éventuel, durée, droits, réclamation ; CLAUDE.md : liste exacte des données collectées. Les sous-chaînes vérifiées par `test_public::test_mention_d_information_sur_la_liste` et `test_kiosque` (« conservés 5 ans après la fin de la formation », « adressez-vous au formateur ») sont conservées : ces tests prouvent la présence sur chaque page.
+- `tests/test_gabarits_mention.py` : texte du fichier (espaces normalisés, balises retirées) **égal** au texte ci-dessus ; aucun `<a`, `{{`, `<script` dans le fichier ; chacune des deux listes contient l'`include`. Mutations : « et le mode d'émargement » retiré → échec ; `include` retiré de la liste du kiosque → échec (et `test_kiosque` échoue aussi).
+- Base légale : non nommée dans la mention (choix du formateur au registre : obligation de justifier la formation ou intérêt légitime) ; « justifier votre présence » est la finalité. → À confirmer par le formateur dans son registre ; texte à réviser à l'étape 5 si l'organisme doit y figurer.
+
+#### H7 — complément (haiku-assistant, après C8, E6, H8)
+Points (i) à (vi) de R4d, plus : (vii) section « Données personnelles (RGPD) » et paragraphe de la mention : reproduire le texte H8 à reporter au registre, avec la base légale à choisir par le formateur ; (viii) section « Utilisation » : « Matin : début avant 13:00 ; après-midi : début à 12:00 ou plus tard » ; (ix) page « Accès refusé. Si le problème persiste, prévenez le formateur. » : cause probable (adresse du QR différente de `url_publique`), renvoi à la section de diagnostic existante.
+
+#### T6 — Passe navigateur réel et régression (sonnet-testeur, après H7)
+Fichier exclusif : `tests/e2e/test_cloture_etape4_navigateur.py` (nouveau), via les fixtures `site` / `site_reseau_local` (donc `hygiene_e2e` active) ; noms et prénoms de test ajoutés aux interdits.
+- Page « Accès refusé » (contre-épreuve `url_publique` ≠ adresse ouverte, contexte Pixel 7 sans cookie, adresse non loopback) : texte « prévenez le formateur » visible, feuille de style chargée (`document.styleSheets.length >= 1` et une règle de `style.css` appliquée), aucun défilement horizontal à 360 × 640, aucune erreur console CSP.
+- Mention : liste publique (Pixel 7) et liste du kiosque : texte exact H8 visible après défilement ; aucun lien dans le paragraphe.
+- Q21 route 13 par le formulaire de la page formation : matin à 13:00 → message exact ; après-midi à 12:00 → ajouté.
+- Régression : `python3 -m pytest -rs` et `python3 -m pytest -m navigateur -rs`, nombres exécutés et sautés ; un saut de `site_reseau_local` est « non vérifié ».
+- Défauts rapportés selon CLAUDE.md (URL, ordre des actions, état de l'onglet, événements reçus), rejoués sur un parcours neuf avant tout correctif.
+
+#### R4e — Relecture de clôture (opus-architecte)
+- Diffs C8 (fichier de sécurité), H8 (gabarit du kiosque), H7 ; E6, T5, T6 relus contre 12.4.
+- Menaces touchées (§7) retrouvées : M18 et M4 (C8 : contre-épreuve, `test_entetes`), M14 (T5 : interdits `hygiene_e2e`), M21 (H8 : aucun lien sur la liste du kiosque, `test_kiosque`), M5 (C8 : page statique sans donnée de la requête).
+- Règles P1, P2, P3 vérifiées sur le code : P1 garde T5 et tests C7 ; P2 `test_journal_acces` et `hygiene_sortie` ; P3 tests de présence sur les deux listes et `test_gabarits_mention`.
+- Mutations rejouées sur copie (départ 5dd2777 cité) : au moins une par tâche ; rapport au formateur, puis ouverture de l'étape 5.

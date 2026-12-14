@@ -42,11 +42,14 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Secrets (clé de session, mot de passe initial) uniquement dans des variables d'environnement, jamais dans le dépôt.
 - HTTPS obligatoire dès la mise en ligne.
 - Logs sans données personnelles.
+- Tout champ de mot de passe d'une page atteignable depuis un appareil confié à un candidat (kiosque) porte `autocomplete="new-password"` ; le formulaire de connexion n'est jamais servi à une session kiosque (accord du formateur, 2026-12-14).
+- Le journal d'accès est écrit par l'application : méthode, chemin masqué (jeton QR et segments longs), statut, durée ; jamais d'IP, de chaîne de requête ni d'en-tête. Le journal d'accès du serveur est désactivé par l'application elle-même, pas seulement par une option de lancement (accord du formateur, 2026-12-14).
 
 ## Conformité RGPD / CNIL
 - Données collectées sur les candidats : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ. (Le nom du formateur et son organisme sont stockés pour l'en-tête des feuilles : données du responsable de traitement, pas des candidats.)
 - Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (tâche de purge interne à l'application, au démarrage puis chaque jour).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
+- Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats au moment de la collecte, sur la liste publique et sur la liste du kiosque (accord du formateur, 2026-12-14).
 
 ## Stack technique proposée
 - Backend : Python 3 et FastAPI.
