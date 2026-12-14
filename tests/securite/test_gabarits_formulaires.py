@@ -131,42 +131,57 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
 
 # --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---
 # Règle P1 (CLAUDE.md) : une page atteignable depuis un appareil confié à un candidat ne doit pas proposer
-# d'enregistrer ni de remplir le mot de passe du formateur. Seule exception, nominative : `connexion.html`,
-# jamais servie à une session kiosque (C7 : GET /connexion y redirige vers la liste du kiosque).
-EXCEPTIONS_P1 = {Path("connexion.html")}  # chemins relatifs au dossier des gabarits, jamais un simple nom
+# d'enregistrer ni de remplir le mot de passe du formateur. Exceptions nominatives par (gabarit, champ), chacune
+# associée à la route GET qui sert le gabarit (arbitrage Opus P1/T5b) :
+#   - `connexion.html`, champ `mot_de_passe` : jamais servie à une session kiosque (C7 : GET /connexion y
+#     redirige vers la liste du kiosque) ;
+#   - `formateur/mot_de_passe.html`, champ `mot_de_passe_actuel` seulement : la page est sous
+#     `formateur_ou_changement_mdp` (Etat.NORMAL, Etat.MOT_DE_PASSE_A_CHANGER) ; le kiosque obtient 303 / 403.
+# Les chemins sont relatifs au dossier des gabarits, jamais un simple nom ; les autres champs restent stricts.
+EXCEPTIONS_P1 = {
+    (Path("connexion.html"), "mot_de_passe"): "/connexion",
+    (Path("formateur/mot_de_passe.html"), "mot_de_passe_actuel"): "/formateur/mot-de-passe",
+}
 
 
-def est_exception_p1(gabarit: Path) -> bool:
-    return gabarit.relative_to(DOSSIER) in EXCEPTIONS_P1
+def est_exception_p1(gabarit: Path, champ: str | None) -> bool:
+    return (gabarit.relative_to(DOSSIER), champ) in EXCEPTIONS_P1
 
 
 class ChampsMotDePasse(HTMLParser):
-    """Relève les balises `<input type=password>` (type insensible à la casse) et leur `autocomplete`."""
+    """Relève les balises `<input type=password>` (type insensible à la casse) : (name, autocomplete)."""
 
     def __init__(self):
         super().__init__()
-        self.champs: list[str | None] = []
+        self.champs: list[tuple[str | None, str | None]] = []
 
     def handle_starttag(self, tag, attrs):
         if tag != "input":
             return
         attributs = {nom.lower(): valeur for nom, valeur in attrs}
         if (attributs.get("type") or "").strip().lower() == "password":
-            self.champs.append(attributs.get("autocomplete"))
+            self.champs.append((attributs.get("name"), attributs.get("autocomplete")))
 
     handle_startendtag = handle_starttag  # `<input ... />`
 
 
-def champs_mot_de_passe(contenu: str) -> list[str | None]:
+def champs_mot_de_passe(contenu: str) -> list[tuple[str | None, str | None]]:
     analyseur = ChampsMotDePasse()
     analyseur.feed(contenu)
     analyseur.close()
     return analyseur.champs
 
 
-def fautes_p1(contenu: str) -> list[str | None]:
-    """Valeurs d'`autocomplete` fautives (None = attribut absent) des champs de mot de passe."""
-    return [valeur for valeur in champs_mot_de_passe(contenu) if valeur != "new-password"]
+def fautes_p1(contenu: str, gabarit: Path | None = None) -> list[str | None]:
+    """Valeurs d'`autocomplete` fautives (None = attribut absent) ; ignore seulement le champ exempté de `gabarit`.
+
+    `gabarit` est relatif au dossier des gabarits (ex. `Path("connexion.html")`) ; sans lui, aucune exception.
+    """
+    return [
+        valeur
+        for nom, valeur in champs_mot_de_passe(contenu)
+        if valeur != "new-password" and (gabarit, nom) not in EXCEPTIONS_P1
+    ]
 
 
 def test_detecteur_p1_fautes_et_temoins():
@@ -186,30 +201,119 @@ def test_detecteur_p1_fautes_et_temoins():
     ) == ["current-password"]
 
 
+MOT_DE_PASSE = Path("formateur/mot_de_passe.html")
+
+
+def test_detecteur_p1_exceptions_par_gabarit_et_par_champ():
+    """T5b point 2 : une exception ne vaut que pour son gabarit ET son nom de champ."""
+    def champ(nom, valeur="current-password"):
+        return f'<input type="password" name="{nom}" autocomplete="{valeur}">'
+
+    # témoins sains : champ exempté en current-password dans son gabarit
+    assert fautes_p1(champ("mot_de_passe_actuel"), MOT_DE_PASSE) == []
+    assert fautes_p1(champ("mot_de_passe"), Path("connexion.html")) == []
+    # nouveau champ en current-password dans le gabarit exempté : relevé
+    assert fautes_p1(champ("nouveau_mot_de_passe"), MOT_DE_PASSE) == ["current-password"]
+    assert fautes_p1(champ("confirmation"), MOT_DE_PASSE) == ["current-password"]
+    # champ exempté ailleurs : relevé
+    assert fautes_p1(champ("mot_de_passe_actuel"), Path("kiosque/sortie.html")) == ["current-password"]
+    assert fautes_p1(champ("mot_de_passe_actuel"), Path("formateur/connexion.html")) == ["current-password"]
+    # champ exempté d'un autre gabarit, ou autre nom dans ce gabarit : relevé
+    assert fautes_p1(champ("mot_de_passe"), MOT_DE_PASSE) == ["current-password"]
+    assert fautes_p1(champ("mot_de_passe_actuel"), Path("connexion.html")) == ["current-password"]
+    # sans gabarit : aucune exception
+    assert fautes_p1(champ("mot_de_passe")) == ["current-password"]
+
+
 def test_exception_p1_est_nominative():
-    """L'exception ne couvre que `connexion.html` à la racine : ni un dossier, ni un homonyme ailleurs."""
-    assert est_exception_p1(DOSSIER / "connexion.html")
-    for autre in ("kiosque/sortie.html", "kiosque/connexion.html", "formateur/connexion.html",
-                  "formateur/mot_de_passe.html", "public/connexion.html"):
-        assert not est_exception_p1(DOSSIER / autre), autre
-    assert {g.relative_to(DOSSIER) for g in GABARITS if est_exception_p1(g)} == EXCEPTIONS_P1  # elle existe encore
+    """Ni un dossier, ni un homonyme ailleurs, ni un autre champ du même gabarit."""
+    assert est_exception_p1(DOSSIER / "connexion.html", "mot_de_passe")
+    assert est_exception_p1(DOSSIER / "formateur/mot_de_passe.html", "mot_de_passe_actuel")
+    for autre, champ in (
+        ("mot_de_passe.html", "mot_de_passe_actuel"),  # racine
+        ("kiosque/mot_de_passe.html", "mot_de_passe_actuel"),
+        ("formateur/connexion.html", "mot_de_passe"),
+        ("public/connexion.html", "mot_de_passe"),
+        ("kiosque/sortie.html", "mot_de_passe"),
+        ("formateur/mot_de_passe.html", "nouveau_mot_de_passe"),
+        ("formateur/mot_de_passe.html", "confirmation"),
+        ("formateur/mot_de_passe.html", None),
+        ("connexion.html", "mot_de_passe_actuel"),
+    ):
+        assert not est_exception_p1(DOSSIER / autre, champ), (autre, champ)
+    assert set(EXCEPTIONS_P1) == {
+        (Path("connexion.html"), "mot_de_passe"),
+        (Path("formateur/mot_de_passe.html"), "mot_de_passe_actuel"),
+    }
 
 
 @pytest.mark.parametrize("gabarit", GABARITS, ids=lambda p: str(p.relative_to(DOSSIER)))
 def test_champs_de_mot_de_passe_en_new_password(gabarit):
-    if est_exception_p1(gabarit):
-        pytest.skip("exception nominative P1 : connexion.html, jamais servie à une session kiosque")
-    assert fautes_p1(gabarit.read_text(encoding="utf-8")) == [], gabarit.name
+    """Tous les gabarits sont contrôlés champ par champ (aucun saut)."""
+    assert fautes_p1(gabarit.read_text(encoding="utf-8"), gabarit.relative_to(DOSSIER)) == [], gabarit.name
 
 
 def test_garde_p1_n_est_pas_a_vide():
-    """Au moins deux champs hors exception (mot de passe du formateur, sortie du kiosque) ; l'exception existe."""
-    hors_exception = [
-        (g, champs_mot_de_passe(g.read_text(encoding="utf-8")))
-        for g in GABARITS
-        if not est_exception_p1(g)
-    ]
-    assert sum(len(champs) for _, champs in hors_exception) >= 2
-    assert any(g.name == "sortie.html" and champs for g, champs in hors_exception)  # sortie du kiosque couverte
-    assert (DOSSIER / "connexion.html").exists()
-    assert champs_mot_de_passe((DOSSIER / "connexion.html").read_text(encoding="utf-8")) == ["current-password"]
+    contenus = {g.relative_to(DOSSIER): champs_mot_de_passe(g.read_text(encoding="utf-8")) for g in GABARITS}
+    hors_exception = {
+        chemin: [(n, a) for n, a in champs if (chemin, n) not in EXCEPTIONS_P1] for chemin, champs in contenus.items()
+    }
+    assert hors_exception[Path("kiosque/sortie.html")]  # sortie du kiosque contrôlée
+    assert len(hors_exception[MOT_DE_PASSE]) >= 2  # nouveau_mot_de_passe et confirmation
+    # les champs exemptés existent bel et bien, avec la valeur qui justifie l'exception
+    for (chemin, nom) in EXCEPTIONS_P1:
+        assert (nom, "current-password") in contenus[chemin], (chemin, nom)
+
+
+# --- Les gabarits d'exception ne sont jamais servis au kiosque (T5b points 3 et 4) ---
+def sert_un_mot_de_passe(client, chemin: str) -> bool:
+    """Vrai si la page répond 200 avec au moins un champ de mot de passe (sans suivre les redirections)."""
+    reponse = client.get(chemin, follow_redirects=False)
+    return reponse.status_code == 200 and bool(champs_mot_de_passe(reponse.text))
+
+
+def test_exceptions_p1_jamais_servies_au_kiosque(application, client_dans_l_etat):
+    client, csrf = client_dans_l_etat(application, "kiosque")
+    assert EXCEPTIONS_P1
+    # témoin fautif : une page kiosque avec champ de mot de passe est bien reconnue (la vérification n'est pas à vide)
+    assert sert_un_mot_de_passe(client, "/formateur/kiosque/sortie")
+    for chemin in EXCEPTIONS_P1.values():
+        assert not sert_un_mot_de_passe(client, chemin), chemin
+        reponse = client.get(chemin, follow_redirects=False)
+        assert reponse.status_code == 303, chemin
+        assert reponse.headers["location"] == "/formateur/kiosque", chemin
+        assert 'type="password"' not in reponse.text, chemin
+    reponse = client.post(
+        "/formateur/mot-de-passe",
+        data={"csrf": csrf, "mot_de_passe_actuel": "x", "nouveau_mot_de_passe": "y", "confirmation": "y"},
+        follow_redirects=False,
+    )
+    assert reponse.status_code == 403
+
+
+def fichiers_qui_citent(nom: str, racine: Path) -> list[Path]:
+    """Fichiers `.py` sous `racine` contenant la chaîne `"nom"` ou `'nom'`, une entrée par occurrence."""
+    trouves = []
+    for fichier in sorted(racine.rglob("*.py")):
+        contenu = fichier.read_text(encoding="utf-8")
+        trouves += [fichier.relative_to(racine)] * (contenu.count(f'"{nom}"') + contenu.count(f"'{nom}'"))
+    return trouves
+
+
+def test_fichiers_qui_citent_temoins(tmp_path):
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "auth.py").write_text('render("formateur/mot_de_passe.html")\n', encoding="utf-8")
+    assert fichiers_qui_citent("formateur/mot_de_passe.html", tmp_path) == [Path("routes/auth.py")]  # témoin sain
+    (tmp_path / "routes" / "kiosque.py").write_text("render('formateur/mot_de_passe.html')\n", encoding="utf-8")
+    assert fichiers_qui_citent("formateur/mot_de_passe.html", tmp_path) == [
+        Path("routes/auth.py"),
+        Path("routes/kiosque.py"),
+    ]  # témoin fautif
+    assert fichiers_qui_citent("connexion.html", tmp_path) == []  # un homonyme préfixé n'est pas une citation
+
+
+def test_gabarits_d_exception_rendus_par_auth_seulement():
+    app = DOSSIER.parent
+    assert app.name == "app" and (app / "routes" / "auth.py").exists()
+    for chemin, _ in EXCEPTIONS_P1:
+        assert fichiers_qui_citent(chemin.as_posix(), app) == [Path("routes/auth.py")], chemin

@@ -165,7 +165,7 @@ Toutes les pages sont accessibles après connexion, à l'adresse `http://localho
 1. Cliquer sur « Nouvelle formation ».
 2. Renseigner le nom, la date de début et la date de fin, puis cliquer sur « Enregistrer ».
 
-Une formation dont la date de fin est trop ancienne est refusée : elle serait supprimée tout de suite par la purge (conservation de 5 ans après la fin de la formation, section 9).
+Une formation dont la date de fin est trop ancienne est refusée, avec le message « Cette formation serait supprimée immédiatement (conservation de 5 ans dépassée). » (conservation de 5 ans après la fin de la formation, section 9).
 
 ### 6.2 Ajouter les demi-journées
 
@@ -176,6 +176,13 @@ Sur la page de la formation, section « Ajouter une demi-journée » :
 3. saisir l'heure de début, puis cliquer sur « Ajouter ».
 
 Une demi-journée déjà prévue à la même date et au même créneau est refusée.
+
+L'heure de début doit correspondre au créneau :
+
+- « Matin » : l'heure doit être avant 13:00 ;
+- « Après-midi » : l'heure doit être à 12:00 ou plus tard.
+
+Sinon, l'application refuse l'ajout et affiche, à côté du champ « Heure de début » : « Le matin doit commencer avant 13:00. » ou « L'après-midi doit commencer à 12:00 ou plus tard. ». Rien n'est enregistré dans ce cas.
 
 ### 6.3 Ajouter les candidats
 
@@ -214,7 +221,7 @@ Chaque demi-journée a deux façons d'émarger. La page de la demi-journée affi
 
 Le mode assisté se fait sur le Mac qui exécute l'application, à `http://localhost:8000` (section 7).
 
-**Marquer absent.** Pour retirer un émargement enregistré par erreur, cliquer sur « Marquer absent » dans la ligne du candidat, cocher « Confirmer », puis valider. La ligne redevient une case vide, sans barre ni signature. Le candidat peut alors émarger de nouveau par QR code, dans la fenêtre.
+**Marquer absent.** Pour retirer un émargement enregistré par erreur, cliquer sur « Marquer absent » dans la ligne du candidat, cocher « Confirmer », puis valider. La ligne redevient une case vide, sans barre ni signature. Le candidat peut alors signer de nouveau, par QR code dans la fenêtre, ou en signature assistée pendant la plage autorisée.
 
 **Recommandations avant la signature assistée :**
 
@@ -222,7 +229,9 @@ Le mode assisté se fait sur le Mac qui exécute l'application, à `http://local
 - Une fois l'application en ligne (HTTPS, section 10), si la signature assistée se fait sur une tablette, activer l'Accès guidé (iPad) ou épingler l'écran (Android) pour que le candidat reste sur la page de signature.
 - **N'enregistrez jamais le mot de passe formateur dans le navigateur de l'appareil utilisé pour la signature assistée.** Sinon, le candidat pourrait quitter le mode assisté grâce au remplissage automatique du mot de passe, et accéder à la session du formateur. Si le navigateur l'a déjà enregistré, supprimez-le dans les réglages du navigateur (rubrique des mots de passe enregistrés). Une fenêtre de navigation privée peut aussi proposer les mots de passe enregistrés.
 
-**Mention d'information des candidats (RGPD).** Les listes publique et assistée affichent une mention indiquant ce qui est enregistré, sa durée de conservation et l'adresse à contacter pour exercer leurs droits. Reporter cette mention, et son texte, au registre des traitements avec les données de la section 9.
+**Mention d'information des candidats (RGPD).** Les listes publique et assistée affichent une mention indiquant ce qui est enregistré, sa durée de conservation et à qui s'adresser (le formateur) pour exercer leurs droits. Texte affiché, à reporter au registre des traitements (section 9) :
+
+> Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
 ---
 
@@ -237,7 +246,7 @@ uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000 --no-access-log
 - `--factory app.main:create_app` : l'application est construite par la fabrique `create_app`.
 - `--host 0.0.0.0` : l'application écoute sur le réseau local, pour que les candidats puissent scanner le QR code et signer depuis leur appareil. Tout appareil connecté au même Wi-Fi peut alors l'atteindre, y compris la page de connexion : n'utiliser que sur un réseau privé (voir « Phase de test ») et arrêter l'application en dehors des séances.
 - `--port 8000` : port utilisé dans `url_publique` et `origines_supplementaires`. Garder ces trois valeurs identiques.
-- `--no-access-log` : aucun journal d'accès, car les adresses des QR codes contiennent un jeton.
+- `--no-access-log` : désactive le journal d'accès d'uvicorn, qui écrirait les adresses des QR codes, donc leur jeton. L'application écrit son propre journal, masqué (section « Journal d'accès dans le Terminal »).
 - `--workers 1` : un seul processus. Ne pas modifier cette valeur.
 
 Arrêter l'application avec `Ctrl+C`.
@@ -271,6 +280,8 @@ Vérifier que l'horloge du Mac est synchronisée : Réglages Système, Général
 
   Le QR code est construit à partir de cette valeur.
 
+En `http`, hors de `localhost`, la console du navigateur affiche un avertissement sur l'en-tête `Cross-Origin-Opener-Policy`. Il n'a aucun effet et disparaît avec le HTTPS.
+
 Pour connaître l'adresse IP du Mac sur le Wi-Fi, dans le Terminal :
 
 ```
@@ -289,6 +300,8 @@ Vérifier dans l'ordre :
 4. **Coupe-feu macOS.** Dans Réglages Système, Réseau, Coupe-feu : s'il est activé, cliquer sur « Options… » et vérifier que les connexions entrantes sont autorisées pour Python. Si macOS demande d'autoriser Python au lancement, accepter.
 5. **Option `--host 0.0.0.0`.** Sans cette option, l'application n'écoute que sur le Mac lui-même et le téléphone ne la trouve pas. La commande de la section « Lancer l'application » la contient.
 
+Si le téléphone affiche la page « Erreur 403 » avec la phrase « Accès refusé. Si le problème persiste, prévenez le formateur. », l'adresse ouverte sur le téléphone ne correspond probablement pas à `url_publique` : c'est la cause la plus probable. Le plus souvent, le QR code a été imprimé avant un changement d'adresse IP (point 3 ci-dessus). Ce message n'est pas celui de la connexion en `http` décrite dans « Qui utilise quelle adresse ». Le diagnostic à suivre est celui du point 3 et la section « Journal d'accès dans le Terminal ».
+
 #### Journal d'accès dans le Terminal
 
 Dans le Terminal où l'application tourne, une ligne est écrite pour chaque requête reçue, par exemple :
@@ -304,7 +317,10 @@ Pour vérifier qu'une requête du téléphone arrive bien :
 - ouvrir le QR code sur le téléphone : une ligne `GET /e/***` doit apparaître dans le Terminal ;
 - aucune ligne : la requête n'atteint pas le Mac, reprendre les points 1 à 5 ci-dessus ;
 - `GET /e/*** 404` : le QR code est inconnu ou a été régénéré, réafficher le QR code depuis l'application ;
-- `POST /e/*** 403` au moment de signer : l'adresse utilisée sur le téléphone ne correspond pas à `url_publique`.
+- `POST /e/*** 403` au moment de signer : le statut seul ne suffit pas, il faut lire la page affichée sur le téléphone :
+  - « Accès refusé. Si le problème persiste, prévenez le formateur. » : l'adresse utilisée sur le téléphone ne correspond pas à `url_publique` (voir « Si la page ne s'affiche pas sur le téléphone », point 3) ;
+  - « Émargement fermé » : l'émargement par QR code n'est plus accepté pour cette demi-journée ;
+  - « Accès refusé. » seul : autre cas, prévenez le formateur.
 
 Garder `--no-access-log` dans la commande de lancement : cette option évite un second journal, qui écrirait le chemin complet avec le jeton.
 
@@ -336,8 +352,12 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 ## 9. Données personnelles (RGPD)
 
 - Données collectées : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR code ou assisté). Aucun autre champ.
-- Durée de conservation : 5 ans après la fin de la formation. Les données sont ensuite supprimées automatiquement : l'application lance la purge au démarrage, puis chaque jour.
-- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
+- Durée de conservation : 5 ans après la fin de la formation. La purge automatique sera ajoutée à l'étape 6 ; d'ici là, aucune donnée n'est supprimée automatiquement.
+- Mention d'information affichée aux candidats (texte exact, sur les listes publique et assistée) :
+
+  > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
+
+- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
 - Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager.
 
 ---
