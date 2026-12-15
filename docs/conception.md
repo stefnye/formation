@@ -1773,6 +1773,11 @@ Mutations (copie hors dépôt, témoin d'abord) : `attachment` → `inline` (le 
 | M27 | Ressources externes ou actives | voir §7 |
 | M28 | Taille et déni de service | voir §7 |
 | M29 | Cache, nom de fichier, métadonnées | voir §7 |
+| M31 | Logo et cachet téléversés (Q29) | voir §7 ; `tests/services/test_images_entete.py`, `tests/securite/test_images_entete_garde.py`, `tests/securite/test_images_entete_hostiles.py`, `tests/routes/test_parametres.py` (routes 43-45), `tests/test_db.py` (`CHECK`, migration) |
+| M32 | Cachet apposé sans acte du formateur | voir §7 ; `tests/services/test_pdf.py` (X2b, test 3), `tests/routes/test_exports.py` (X6, case à 0), `tests/routes/test_parametres.py` (CSRF 42 à 44) |
+| M5, M21 | Identité du responsable sous la mention (Q30) : échappée, sans lien, sur les deux listes seulement (P3) | `tests/test_gabarits_mention.py` (H11), `tests/routes/test_public.py` et `tests/routes/test_kiosque.py` (X7), `tests/securite/test_identite_mention.py` (T9), e2e T8 parcours 7 |
+| M14 | Journaux des routes 43-45 : nature et code seuls ; nom de fichier, EXIF et numéro jamais journalisés | `hygiene_sortie` avec les interdits F37 ; `tests/routes/test_parametres.py` |
+| M20, M30 | Routes 43, 44, 45 en F | `tests/test_main.py` (`ROUTES_ATTENDUES`, parcours générique) |
 
 ### 13.5 Dépendances
 
@@ -1782,14 +1787,22 @@ Mutations (copie hors dépôt, témoin d'abord) : `attachment` → `inline` (le 
 | `pypdf` (extra `test`) | `~=6.21` | Extraction du texte et des métadonnées dans les tests | F19 ; Python pur, aucune dépendance ; jamais importée par `app/` (garde : `test_pdf_garde` vérifie l'absence d'import de `pypdf` dans `app/`) | `pip install -e '.[test]'` l'installe ; rien de plus |
 | Police DejaVu Sans 2.37 (fichier, pas un paquet) | empreinte F2 | Rendu des noms accentués | F2 ; licence libre jointe | Mention de la licence (H10, iv) |
 
+**Q29/Q30 : aucune dépendance nouvelle** (Pillow, déjà présent pour les signatures, fournit `ImageOps` et les décodeurs PNG et JPEG ; `python-multipart`, déjà présent, lit l'envoi de fichier).
+
 Non retenus : WeasyPrint (F1) ; `fpdf2` (même famille que ReportLab, moins éprouvée ici, et ReportLab est déjà la dépendance prévue) ; `pdfminer.six` pour les tests (plus lourd que `pypdf`).
 
 ### 13.6 Questions au formateur (étape 5)
 
-Aucune ne bloque le démarrage : chaque tâche suit la recommandation (décision provisoire) ; changer d'avis ensuite ne touche qu'une constante ou un texte, sauf Q30.
-- **Q26 — Orientation de la feuille** : portrait ou paysage ? **Recommandation : portrait** (11 à 13 candidats par page au lieu de 6 à 8, impression usuelle ; cases de signature de 54 × 18 mm). Provisoire : portrait (F3).
-- **Q27 — Noms sur la feuille** : nom et prénom complets, ou « NOM P. » comme sur les listes publiques ? **Recommandation : complets**, tels que saisis (identification exigée par un financeur ; le libellé court ne sert qu'à l'écran public). Provisoire : complets (F5).
-- **Q28 — Feuille d'une demi-journée à venir** : autoriser l'export avant la séance (feuille vierge, imprimable en secours si le réseau tombe) ? **Recommandation : oui** ; la feuille porte l'heure d'édition, et une signature sur papier reste hors de l'application (à joindre à la feuille exportée après la séance). Provisoire : oui (F14).
-- **Q29 — Logo, cachet, numéro de déclaration d'activité** : hors périmètre v1. **Recommandation : pas de champ nouveau** ; si un financeur exige le numéro de déclaration d'activité, l'écrire dans le champ « Organisme » (200 caractères, par exemple « Organisme — NDA … ») ; un logo (image importée) ajouterait un envoi de fichier et sa validation : à décider pour une version ultérieure.
-- **Q30 — Identité du responsable dans la mention d'information** : la mention actuelle dit « votre formateur » ; l'article 13 du RGPD demande l'identité et les coordonnées du responsable. Afficher, sous la mention, le nom du formateur et l'organisme saisis dans les paramètres (quand ils sont renseignés) ? **Recommandation : oui**, dans une tâche courte après X1 (texte H8 inchangé, une ligne ajoutée, gardes H8 adaptées, relecture Opus : gabarit du kiosque et règle P3). Sans réponse : rien ne change (F23). Le nom du formateur deviendrait visible des candidats sur les listes publique et kiosque : c'est sa propre donnée, à son choix.
-- Rappel (inchangé) : **Q8 — Sauvegardes**, avant la mise en ligne ; les PDF exportés sont aussi des copies à durée de conservation bornée (README, H10 v).
+**Réponses du formateur (2026-12-15)** — « Q26 portrait, Q27 noms prenoms complets, Q28 oui, Q29 à ajouter dans la configuration generale dans le site, Q30 oui à mettre dans les configurations dans le site » (consignées en 10.4) :
+- **Q26 — Orientation : portrait** (recommandation confirmée ; F3 définitive).
+- **Q27 — Noms et prénoms complets** (recommandation confirmée ; F5 définitive).
+- **Q28 — Feuille d'une demi-journée à venir : oui** (recommandation confirmée ; F14 définitive).
+- **Q29 — Logo, cachet, numéro de déclaration d'activité : à ajouter dans les paramètres du site** (recommandation « pas de champ » écartée par le formateur ; en-tête élargi, point 8 du périmètre : 2.5 bis, F25 à F38, M31, M32).
+- **Q30 — Identité du responsable sous la mention : oui, réglée dans les mêmes paramètres** (F39 à F41).
+
+**Nouvelles questions** (aucune ne bloque : chaque tâche suit la recommandation, décision provisoire) :
+- **Q31 — Cachet : imprimé d'office dès qu'il est enregistré, ou seulement si une case est cochée ?** **Recommandation : case « Imprimer le cachet sur les feuilles », décochée par défaut.** → Un cachet authentifie la feuille : il ne doit pas apparaître sur toute feuille exportée sans un choix explicite (même raison que l'absence de signature du formateur stockée, Q18). Le cachet imprimé est une reproduction : il ne remplace ni la signature à la main dans la case, ni un cachet original si un financeur l'exige. Provisoire : case, décochée (F29).
+- **Q32 — Coordonnées pour exercer les droits, sous la mention ?** L'article 13 du RGPD demande l'identité **et les coordonnées** du responsable ; la mention dit « adressez-vous au formateur », ce qui suffit pendant la formation, mais les données sont gardées 5 ans. **Recommandation : oui**, un champ facultatif « Contact pour les données personnelles » (adresse électronique ou postale de l'organisme, 200 caractères au plus), affiché sous l'identité en texte brut, sans lien, sur les deux listes seulement (pas sur la feuille). Provisoire : pas de champ (rien n'est ajouté sans accord).
+- **Q33 — Règles de CLAUDE.md (sections « Sécurité » et « Conformité RGPD », modifiables seulement avec votre accord)** : ajouter **P4** « Les images envoyées par le formateur (logo, cachet) sont en PNG ou JPEG, contrôlées en taille et en dimensions avant décodage, ré-encodées sans métadonnées, stockées en base, jamais servies sous leur nom ni leur type d'origine » ; compléter **RGPD** : « Le nom du formateur et l'organisme sont aussi affichés aux candidats sous la mention d'information ; le logo, le cachet et le numéro de déclaration d'activité sont des données de l'organisme, non purgées avec les formations, supprimables depuis les paramètres. » **Recommandation : oui** (elles décrivent la conception 2.5 bis, F26 à F41 ; sans accord, la conception s'applique quand même, mais la règle ne protège pas les évolutions futures).
+- **Vérification (pas un choix)** : votre numéro de déclaration d'activité comporte-t-il bien **11 chiffres** (forme « 11 75 12345 75 » du récépissé) ? Si non, le contrôle F28 devient un champ libre de 20 caractères au plus.
+- Rappel (inchangé) : **Q8 — Sauvegardes**, avant la mise en ligne ; les PDF exportés et la copie de la base faite avant la migration n° 2 sont aussi des copies à durée de conservation bornée (README, H10 v et viii).
