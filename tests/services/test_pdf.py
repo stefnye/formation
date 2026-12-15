@@ -32,9 +32,9 @@ LEGENDE = (
 )
 
 
-def png_signature(graine: int = 0, taille=(600, 200), mode="LA") -> bytes:
-    """Signature distincte par graine (ReportLab fusionne les images identiques)."""
-    image = Image.new("LA", taille, (255, 0))
+def png_signature(graine: int = 0, taille=(600, 200), mode="LA", fond_gris: int = 255) -> bytes:
+    """Signature distincte par graine (ReportLab fusionne les images identiques) ; fond transparent."""
+    image = Image.new("LA", taille, (fond_gris, 0))
     ImageDraw.Draw(image).line([(10, 10 + graine), (taille[0] - 20, taille[1] - 30 - graine)], fill=(0, 255), width=4)
     if mode != "LA":
         image = image.convert(mode)
@@ -313,8 +313,9 @@ def test_caractere_absent_de_la_police_n_arrete_pas_l_export():
 
 
 def test_caracteres_de_controle_et_substituts_isoles_n_arretent_pas_l_export():
-    lignes = [pdf.LigneCandidat(1, "A\x00B\x0bC\ud800", "D\x1fE")]
-    assert construire(lignes, intitule="X\x00Y").startswith(b"%PDF")
+    bizarres = "A\x00B\x0bC\ud800D\x1fE\x08\x85\u202e\ufffe\U0010ffff\t\r\n"
+    lignes = [pdf.LigneCandidat(1, bizarres, bizarres, SIGNE_QR, "qr", png_signature(1))]
+    assert pdf.construire(entete(bizarres, bizarres), [feuille(lignes, intitule=bizarres)], MAINTENANT).startswith(b"%PDF")
 
 
 # --- 6. Signatures (F10, M28) -------------------------------------------------------------------
@@ -337,11 +338,13 @@ def test_signature_devient_une_image_gris_600_sur_200_sans_masque():
 
 
 def test_signature_transparente_composee_sur_fond_blanc():
-    octets = construire([pdf.LigneCandidat(1, "Nom", "Prenom", SIGNE_QR, "qr", png_signature(1))])
+    # Fond transparent « noir » (0, 0), comme l'exporte un canvas : sans le masque d'alpha il deviendrait noir.
+    octets = construire([pdf.LigneCandidat(1, "Nom", "Prenom", SIGNE_QR, "qr", png_signature(1, fond_gris=0))])
     image = next(iter(lecteur(octets).pages[0]["/Resources"]["/XObject"].values())).get_object()
     donnees = image.get_data()
     assert len(donnees) == 600 * 200
-    assert donnees[0] == 255  # pixel transparent d'origine -> blanc, jamais noir
+    assert donnees[0] == 255  # pixel transparent -> blanc, jamais noir
+    assert donnees.count(255) > 0.9 * len(donnees)  # le fond est blanc presque partout
     assert min(donnees) == 0  # le trait reste noir
 
 
@@ -427,7 +430,9 @@ def test_ligne_a_nom_long_ne_chevauche_pas_la_suivante():
     fragments = fragments_de_la_page(page)
     ys_a = [y for contenu, y in fragments if set(contenu) == {"A"}]
     y_suivant = next(y for contenu, y in fragments if contenu == "Suivant")
-    assert ys_a and min(ys_a) > y_suivant + 10  # le dernier bout du nom reste au-dessus de la ligne suivante
+    # La ligne grandit avec le nom replié (6 lignes) : écart de 40 pt entre le dernier morceau du nom et la ligne
+    # suivante, contre 28,6 pt si la hauteur restait fixe à 20 mm (le texte déborderait alors sur la ligne voisine).
+    assert len(ys_a) >= 5 and min(ys_a) - y_suivant > 35
 
 
 def test_demi_journee_sans_candidat():

@@ -1,7 +1,5 @@
 """Routes 41 et 42 : paramètres de l'en-tête des feuilles PDF (F12, F22). CSRF et états de session : tests/test_main.py."""
 
-import logging
-
 import pytest
 
 from app.modeles import parametres
@@ -136,7 +134,6 @@ def test_enregistre_un_affiche_le_message(formateur):
 
 
 def test_journal_sans_valeur(formateur, caplog):
-    with caplog.at_level(logging.INFO, logger="emargement.parametres"):
-        poster(formateur, valides())
-    messages = [r.getMessage() for r in caplog.records if r.name == "emargement.parametres"]
+    poster(formateur, valides())
+    messages = [r.getMessage() for r in caplog.get_records("call") if r.name == "emargement.parametres"]
     assert messages == ["Paramètres des feuilles enregistrés"]

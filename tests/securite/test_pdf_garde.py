@@ -216,6 +216,7 @@ def test_detecteur_rl_config_affectation():
     assert violations("from reportlab import rl_config\nrl_config.verbose += 1") == {RL_AFFECTATION}
     assert violations("rl_config.trustedHosts: list = []") == {RL_AFFECTATION}
     assert violations("rl_config.__dict__['x'] = 1") == {RL_AFFECTATION}
+    assert violations("rl_config['trustedSchemes'] = []") == {RL_AFFECTATION}  # indexation directe : branche Subscript
 
 
 def test_detecteur_rl_config_setattr():

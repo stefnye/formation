@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import io
 import logging
-import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -117,14 +116,9 @@ def _style(nom: str, taille: float, **options) -> ParagraphStyle:
     return ParagraphStyle(nom, fontName=POLICE, fontSize=taille, leading=taille * 1.25, **options)
 
 
-def _assainir(texte: str) -> str:
-    """Remplace les caractères de contrôle et les moitiés de paire de substitution (aucune levée sur un texte)."""
-    return "".join(" " if unicodedata.category(c) in ("Cc", "Cs") else c for c in texte)
-
-
 def _paragraphe(texte: str, style: ParagraphStyle) -> Paragraph:
     """Seul point d'entrée vers `Paragraph` dans `app/` (F9) : le texte est échappé, jamais interprété."""
-    return Paragraph(escape(_assainir(texte)), style)
+    return Paragraph(escape(texte), style)
 
 
 class _Marqueur(Flowable):
