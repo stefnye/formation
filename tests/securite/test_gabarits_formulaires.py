@@ -367,6 +367,8 @@ def test_fichiers_qui_citent_gabarits_temoins(tmp_path):
     assert citants('{%include "connexion.html"%}') == cible  # sans espace
     assert citants('{% include "connexion.html" ignore missing %}') == cible
     assert citants('{% include ["x.html", "connexion.html"] %}') == cible
+    assert citants('{% include\n   "connexion.html" %}') == cible  # directive sur plusieurs lignes (re.S)
+    assert citants('{%- from\n"connexion.html" import x -%}') == cible  # idem, avec tirets de contrôle
     assert citants('{% include "connexion.html" %}{% include "connexion.html" %}') == cible * 2  # par occurrence
     assert citants('{% include "formateur/mot_de_passe.html" %}', "formateur/mot_de_passe.html") == cible
     # le gabarit d'exception ne compte pas pour lui-même ; un homonyme dans un autre dossier, si
