@@ -319,7 +319,7 @@ Pour vérifier qu'une requête du téléphone arrive bien :
 - `GET /e/*** 404` : le QR code est inconnu ou a été régénéré, réafficher le QR code depuis l'application ;
 - `POST /e/*** 403` au moment de signer : le statut seul ne suffit pas, il faut lire la page affichée sur le téléphone :
   - « Accès refusé. Si le problème persiste, prévenez le formateur. » : l'adresse utilisée sur le téléphone ne correspond pas à `url_publique` (voir « Si la page ne s'affiche pas sur le téléphone », point 3) ;
-  - « Émargement fermé » : l'émargement par QR code n'est plus accepté pour cette demi-journée ;
+  - « L'émargement par QR code est fermé pour cette demi-journée. Adressez-vous au formateur. » : l'émargement par QR code n'est plus accepté pour cette demi-journée ;
   - « Accès refusé. » seul : autre cas, prévenez le formateur.
 
 Garder `--no-access-log` dans la commande de lancement : cette option évite un second journal, qui écrirait le chemin complet avec le jeton.
