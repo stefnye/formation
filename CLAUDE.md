@@ -16,7 +16,7 @@ Application web pour un formateur indépendant qui forme plusieurs personnes.
 5. Génération d'un QR code unique par demi-journée.
 6. Émargement candidat : après scan, le candidat choisit son nom dans la liste, puis signe à la main (canvas tactile ou souris). Signature assistée : un candidat sans téléphone ou retardataire signe lui-même sur l'appareil du formateur authentifié (mode verrouillé « kiosque »).
 7. Modification des émargements par le formateur, sans historique des modifications.
-8. Export PDF des feuilles d'émargement (par formation et par demi-journée), avec en-tête paramétrable depuis l'application (nom du formateur, organisme, case de signature du formateur).
+8. Export PDF des feuilles d'émargement (par formation et par demi-journée), avec en-tête paramétrable depuis l'application (nom du formateur, organisme, numéro de déclaration d'activité, logo, cachet, case de signature du formateur).
 9. Purge automatique des données 5 ans après la fin de la formation, par une tâche interne à l'application (au démarrage puis chaque jour).
 
 Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, signature électronique qualifiée.
@@ -45,12 +45,14 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Logs sans données personnelles.
 - Tout champ de mot de passe d'une page atteignable depuis un appareil confié à un candidat (kiosque) porte `autocomplete="new-password"` ; le formulaire de connexion n'est jamais servi à une session kiosque (accord du formateur, 2026-12-14).
 - Le journal d'accès est écrit par l'application : méthode, chemin masqué (jeton QR et segments longs), statut, durée ; jamais d'IP, de chaîne de requête ni d'en-tête. Le journal d'accès du serveur est désactivé par l'application elle-même, pas seulement par une option de lancement (accord du formateur, 2026-12-14).
+- Les images envoyées par le formateur (logo, cachet) sont acceptées en PNG ou JPEG seulement, contrôlées en taille et en dimensions avant tout décodage, ré-encodées sans métadonnées et stockées en base ; elles ne sont jamais servies sous leur nom ni leur type d'origine (accord du formateur, 2026-12-15).
 
 ## Conformité RGPD / CNIL
 - Données collectées sur les candidats : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ. (Le nom du formateur et son organisme sont stockés pour l'en-tête des feuilles : données du responsable de traitement, pas des candidats.)
 - Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (tâche de purge interne à l'application, au démarrage puis chaque jour).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 - Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats au moment de la collecte, sur la liste publique et sur la liste du kiosque (accord du formateur, 2026-12-14).
+- Le nom du formateur, l'organisme et le contact pour les données personnelles sont aussi affichés aux candidats sous la mention d'information ; le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement, non purgées avec les formations et supprimables depuis les paramètres (accord du formateur, 2026-12-15).
 
 ## Stack technique proposée
 - Backend : Python 3 et FastAPI.
