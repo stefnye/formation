@@ -777,3 +777,41 @@ def test_controle_du_format_garde_meme_si_le_filtre_d_ouverture_est_contourne(mo
     octets = construire_images(logo=_jpeg(), cachet=None, feuilles=[feuille([])])
     assert nombre_images(octets) == 0
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == ["Image d'en-tête illisible à l'export"]
+
+
+# --- 10. Numéro en texte libre (R5f) : sixième texte variable, imprimé tel que saisi --------------------
+
+
+@pytest.mark.parametrize("numero", ["NDA 75/2027-a", "1234567890a", "11755432175", "  x  y "])
+def test_numero_libre_imprime_a_l_identique_sans_mise_en_forme(numero):
+    assert plat(f"{pdf.LIBELLE_NUMERO}{numero}") in plat(texte(construire_images(logo=None, cachet=None, numero=numero)))
+
+
+def test_numero_balisage_imprime_litteralement_et_aucun_fichier_ouvert(monkeypatch):
+    pdf.construire(entete(), [feuille([])], MAINTENANT)  # enregistre la police avant l'espion
+    ouverts: list[str] = []
+    vrai_open = builtins.open
+
+    def open_espion(fichier, *args, **kwargs):
+        ouverts.append(str(fichier))
+        return vrai_open(fichier, *args, **kwargs)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("accès réseau pendant la construction")
+
+    monkeypatch.setattr(builtins, "open", open_espion)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    piege = "<img src=/etc/hosts>"
+    assert len(piege) == 20
+    octets = construire_images(numero=piege, feuilles=[feuille([])])
+    assert piege in texte(octets)
+    assert not any("hosts" in chemin for chemin in ouverts)
+    assert nombre_images(octets) == 1  # le logo seul
+
+
+@pytest.mark.parametrize("numero", ["N" * 20, "<b>" * 5 + "<i>xx", "&amp;" * 4])
+def test_numero_de_vingt_caracteres_sans_espace_avec_logo_aucune_layout_error(numero):
+    assert len(numero) == 20
+    octets = construire_images(numero=numero, feuilles=[feuille([])])
+    assert numero in texte(octets).replace("\n", "").replace(" ", "")

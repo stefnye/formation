@@ -62,9 +62,11 @@ def transaction(connexion: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 MIGRATIONS: dict[int, str] = {
     2: """
 ALTER TABLE parametres ADD COLUMN numero_declaration TEXT NOT NULL DEFAULT ''
-    CHECK (numero_declaration = '' OR (length(numero_declaration) = 11 AND numero_declaration NOT GLOB '*[^0-9]*'));
+    CHECK (length(numero_declaration) <= 20);
 ALTER TABLE parametres ADD COLUMN cachet_sur_feuilles INTEGER NOT NULL DEFAULT 0
     CHECK (cachet_sur_feuilles IN (0, 1));
+ALTER TABLE parametres ADD COLUMN contact_donnees TEXT NOT NULL DEFAULT ''
+    CHECK (length(contact_donnees) <= 200);
 CREATE TABLE images_entete (
     nature  TEXT PRIMARY KEY CHECK (nature IN ('logo', 'cachet')),
     png     BLOB NOT NULL CHECK (length(png) BETWEEN 8 AND 1200000

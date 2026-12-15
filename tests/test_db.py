@@ -235,7 +235,7 @@ def test_parametres_ligne_par_defaut(connexion):
     assert len(ligne) == 1
     assert (ligne[0]["id"], ligne[0]["nom_formateur"], ligne[0]["organisme"]) == (1, "", "")
     assert ligne[0]["case_signature_formateur"] == 1
-    assert (ligne[0]["numero_declaration"], ligne[0]["cachet_sur_feuilles"]) == ("", 0)
+    assert (ligne[0]["numero_declaration"], ligne[0]["cachet_sur_feuilles"], ligne[0]["contact_donnees"]) == ("", 0, "")
 
 
 def test_parametres_seconde_ligne_refusee(connexion):
@@ -312,11 +312,11 @@ def _insertions_invalides():
     """Le même jeu rejoué sur les deux chemins : chaque entrée doit lever `IntegrityError`."""
     ins = "INSERT INTO images_entete (nature, png, largeur, hauteur) VALUES (?, ?, ?, ?)"
     return [
-        ("UPDATE parametres SET numero_declaration = ?", ("1234567890",)),  # 10 chiffres
-        ("UPDATE parametres SET numero_declaration = ?", ("123456789012",)),  # 12 chiffres
-        ("UPDATE parametres SET numero_declaration = ?", ("1234567890a",)),  # 11 caractères dont une lettre
-        ("UPDATE parametres SET numero_declaration = ?", ("\u0661" * 11,)),  # 11 chiffres arabo-indiens
-        ("UPDATE parametres SET numero_declaration = ?", ("11 75 12345 7",)),  # espaces : normalisés avant stockage
+        ("UPDATE parametres SET numero_declaration = ?", ("1" * 21,)),  # 21 caractères
+        ("UPDATE parametres SET numero_declaration = ?", ("NDA 11 75 12345 75 xyz",)),  # 22 caractères, lettres et espaces
+        ("UPDATE parametres SET contact_donnees = ?", ("c" * 201,)),
+        ("UPDATE parametres SET contact_donnees = ?", (None,)),
+        ("UPDATE parametres SET numero_declaration = ?", (None,)),
         ("UPDATE parametres SET cachet_sur_feuilles = ?", (2,)),
         (ins, ("photo", _png_stocke(), 10, 10)),
         (ins, ("logo", _png_stocke(1_200_001), 10, 10)),  # un octet de trop
@@ -333,8 +333,13 @@ def _insertions_invalides():
 def _insertions_valides():
     ins = "INSERT INTO images_entete (nature, png, largeur, hauteur) VALUES (?, ?, ?, ?)"
     return [
-        ("UPDATE parametres SET numero_declaration = ?", ("11759999975",)),
+        ("UPDATE parametres SET numero_declaration = ?", ("NDA 11 75 12345 75 x",)),  # 20 caractères, texte libre
+        ("UPDATE parametres SET numero_declaration = ?", ("1" * 20,)),
+        ("UPDATE parametres SET numero_declaration = ?", ("1234567890a",)),
         ("UPDATE parametres SET numero_declaration = ?", ("",)),
+        ("UPDATE parametres SET contact_donnees = ?", ("c" * 200,)),
+        ("UPDATE parametres SET contact_donnees = ?", ("12 rue Exemple, 75000 Ville",)),
+        ("UPDATE parametres SET contact_donnees = ?", ("",)),
         ("UPDATE parametres SET cachet_sur_feuilles = ?", (1,)),
         (ins, ("logo", _png_stocke(8), 1, 1)),
         (ins, ("cachet", _png_stocke(1_200_000), 600, 600)),
@@ -357,19 +362,19 @@ def test_base_neuve_vers_v2(tmp_path):
     c = db.connecter(tmp_path / "neuve.sqlite3")
     assert c.execute("PRAGMA user_version").fetchone()[0] == 2
     ligne = c.execute("SELECT * FROM parametres").fetchone()
-    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"]) == ("", 0)
+    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"], ligne["contact_donnees"]) == ("", 0, "")
     assert c.execute("SELECT count(*) FROM images_entete").fetchone()[0] == 0
 
 
 def test_migration_v1_vers_v2_conserve_les_valeurs_et_pose_les_defauts(tmp_path):
     c = _base_v1(tmp_path / "v1.sqlite3")
     assert c.execute("PRAGMA user_version").fetchone()[0] == 1
-    assert "numero_declaration" not in [r[1] for r in c.execute("PRAGMA table_info(parametres)")]
+    assert {"numero_declaration", "contact_donnees"}.isdisjoint(r[1] for r in c.execute("PRAGMA table_info(parametres)"))
     db.initialiser_schema(c)
     assert c.execute("PRAGMA user_version").fetchone()[0] == 2
     ligne = c.execute("SELECT * FROM parametres").fetchone()
     assert (ligne["nom_formateur"], ligne["organisme"], ligne["case_signature_formateur"]) == ("Nom-Formateur-V1", "Organisme-V1", 0)
-    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"]) == ("", 0)
+    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"], ligne["contact_donnees"]) == ("", 0, "")
     assert c.execute("SELECT count(*) FROM images_entete").fetchone()[0] == 0
     assert not c.in_transaction
 
@@ -398,6 +403,17 @@ def test_les_deux_chemins_aboutissent_au_meme_schema_et_aux_memes_contraintes(tm
     assert _refus(migree, valides) == [False] * len(valides)
 
 
+def test_colonnes_de_parametres_dans_le_meme_ordre_par_les_deux_chemins(tmp_path):
+    neuve = db.connecter(tmp_path / "neuve.sqlite3")
+    db.initialiser_schema(neuve)
+    migree = _base_v1(tmp_path / "migree.sqlite3")
+    db.initialiser_schema(migree)
+    attendu = ["id", "nom_formateur", "organisme", "case_signature_formateur", "numero_declaration",
+               "cachet_sur_feuilles", "contact_donnees"]
+    for c in (neuve, migree):
+        assert [r[1] for r in c.execute("PRAGMA table_xinfo(parametres)")] == attendu
+
+
 def test_le_fichier_de_reference_v1_est_bien_la_version_1(tmp_path):
     c = _base_v1(tmp_path / "v1.sqlite3")
     colonnes = [r[1] for r in c.execute("PRAGMA table_info(parametres)")]
@@ -420,7 +436,8 @@ def test_echec_au_milieu_de_la_migration_annule_tout(tmp_path):
     # Une seconde base, ouverte à part, voit le même état (rien n'est resté à moitié validé).
     autre = db.connecter(tmp_path / "v1.sqlite3")
     assert autre.execute("PRAGMA user_version").fetchone()[0] == 1
-    assert "numero_declaration" not in [r[1] for r in autre.execute("PRAGMA table_info(parametres)")]
+    assert {"numero_declaration", "contact_donnees", "cachet_sur_feuilles"}.isdisjoint(
+        r[1] for r in autre.execute("PRAGMA table_info(parametres)"))
 
 
 def test_echec_de_creation_du_schema_complet_annule_tout(tmp_path):

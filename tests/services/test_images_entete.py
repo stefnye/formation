@@ -17,26 +17,16 @@ from tests.conftest import APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LON
 MAGIQUE = b"\x89PNG\r\n\x1a\n"
 
 
-@pytest.fixture(autouse=True)
-def _journaux_de_pillow_hors_debug():
-    """Pillow journalise en DEBUG (`PIL.TiffImagePlugin`) la VALEUR de chaque étiquette EXIF lue ou écrite, modèle
-    d'appareil compris (constaté avec Pillow 13.0.0). `hygiene_sortie` met la racine en DEBUG : sans cette limite,
-    ces enregistrements de la bibliothèque feraient échouer tout test qui lit un JPEG indiscret. Seul le journal
-    `PIL` est limité ; `test_le_module_n_ecrit_aucun_journal` vérifie que le module, lui, n'écrit rien.
-    """
-    journal = logging.getLogger("PIL")
-    avant = journal.level
-    journal.setLevel(logging.INFO)
-    yield
-    journal.setLevel(avant)
-
-
-def test_le_module_n_ecrit_aucun_journal(caplog):
+def test_aucun_journal_meme_de_pillow_a_la_lecture_d_un_jpeg_indiscret(caplog):
+    """Lire l'EXIF par `getexif()` ferait journaliser à Pillow, en DEBUG, le modèle d'appareil et le GPS."""
     caplog.set_level(logging.DEBUG)
+    valider(JPEG_INDISCRET)
     valider(png((64, 48)))
     with pytest.raises(ErreurImage):
         valider(b"x")
-    assert [r for r in caplog.get_records("call") if not r.name.startswith("PIL")] == []
+    assert [r.name for r in caplog.get_records("call") if "Tiff" in r.name or "Exif" in r.name] == []
+    texte = " ".join(r.getMessage() for r in caplog.get_records("call"))
+    assert APPAREIL_IMAGE_TEST not in texte and GPS_LATITUDE_IMAGE_TEST not in texte
 
 
 # --- fabrique ----------------------------------------------------------------------------------------------------
@@ -413,7 +403,7 @@ def test_le_jpeg_de_test_porte_bien_les_metadonnees():
     for marque in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST):
         assert marque.encode() in donnees
     assert b"ICC-PROFIL-SECRET-TEST" in donnees
-    assert Image.open(BytesIO(donnees)).getexif()[0x0112] == 6
+    assert ie._orientation(Image.open(BytesIO(donnees)).info["exif"]) == 6  # (pas de getexif : il journalise les valeurs)
 
 
 def test_jpeg_exif_gps_icc_orientation_tout_disparait_et_l_image_est_tournee():
@@ -521,3 +511,49 @@ def test_cohérence_des_limites_d_envoi_f31():
     from app.securite import entetes
 
     assert ie.TAILLE_MAX_IMAGE + 16 * 1024 <= entetes.TAILLE_MAX_REQUETE <= MultiPartParser.spool_max_size
+
+
+# --- orientation EXIF lue par le module (sans `getexif`) --------------------------------------------------------
+
+
+def _jpeg_orientation(valeur, ordre="<"):
+    image = Image.new("RGB", (60, 30), "white")
+    image.paste((255, 0, 0), (0, 0, 20, 10))
+    image.paste((0, 0, 255), (40, 20, 60, 30))
+    exif = Image.Exif()
+    exif[0x0112] = valeur
+    return enregistrer(image, "JPEG", exif=exif, quality=100, subsampling=0)
+
+
+@pytest.mark.parametrize("valeur", range(1, 9))
+def test_les_huit_orientations_comme_la_reference_de_pillow(valeur):
+    from PIL import ImageChops, ImageOps
+
+    donnees = _jpeg_orientation(valeur)
+    attendu = ImageOps.exif_transpose(Image.open(BytesIO(donnees))).convert("RGB")
+    obtenu = ouvrir(valider(donnees))
+    assert obtenu.size == attendu.size == ((30, 60) if valeur >= 5 else (60, 30))
+    assert ImageChops.difference(obtenu, attendu).getbbox() is None  # identique pixel par pixel
+
+
+def test_orientation_en_gros_boutiste():
+    exif = b"Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00"
+    assert ie._orientation(exif) == 6
+    assert ie._orientation(exif.replace(b"\x00\x06\x00\x00", b"\x00\x09\x00\x00")) == 1  # valeur hors 1 à 8
+    assert ie._orientation(exif.replace(b"\x00\x03\x00\x00\x00\x01", b"\x00\x04\x00\x00\x00\x01")) == 1  # mauvais type
+    assert ie._orientation(exif.replace(b"\x00\x03\x00\x00\x00\x01", b"\x00\x03\x00\x00\x00\x02")) == 1  # mauvais compte
+
+
+@pytest.mark.parametrize("exif", [None, "texte", b"", b"Exif\x00\x00", b"II*\x00", b"II*\x00\xff\xff\xff\xff\x00\x00",
+                                  b"II*\x00\x08\x00\x00\x00\xff\xff", b"XX*\x00" + b"\x00" * 40,
+                                  b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00"])
+def test_exif_hostile_ou_tronque_donne_l_orientation_neutre(exif):
+    assert ie._orientation(exif) == 1
+
+
+def test_exif_hostile_dans_un_jpeg_n_empeche_pas_le_ré_encodage():
+    donnees = bytearray(_jpeg_orientation(6))
+    i = donnees.index(b"Exif\x00\x00")
+    donnees[i + 6 : i + 20] = b"\xff" * 14  # en-tête TIFF détruit
+    resultat = valider(bytes(donnees))
+    assert (resultat.largeur, resultat.hauteur) == (60, 30)  # non tourné, accepté

@@ -95,6 +95,7 @@ NOM_FICHIER_IMAGE_TEST = "photo-cachet-secret-gps.jpg"
 APPAREIL_IMAGE_TEST = "Appareil-Secret-Test"
 GPS_LATITUDE_IMAGE_TEST = "48.858370"
 GPS_LONGITUDE_IMAGE_TEST = "2.294481"
+CONTACT_DONNEES_TEST = "contact-donnees-test@exemple.invalid"  # contact pour les données personnelles (F44)
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -121,6 +122,7 @@ INTERDITS_DANS_LES_JOURNAUX = (
     APPAREIL_IMAGE_TEST,
     GPS_LATITUDE_IMAGE_TEST,
     GPS_LONGITUDE_IMAGE_TEST,
+    CONTACT_DONNEES_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

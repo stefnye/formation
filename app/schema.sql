@@ -90,8 +90,10 @@ CREATE TABLE IF NOT EXISTS parametres (
     organisme                TEXT NOT NULL DEFAULT '' CHECK (length(organisme) <= 200),
     case_signature_formateur INTEGER NOT NULL DEFAULT 1 CHECK (case_signature_formateur IN (0, 1)),
     numero_declaration       TEXT NOT NULL DEFAULT ''
-        CHECK (numero_declaration = '' OR (length(numero_declaration) = 11 AND numero_declaration NOT GLOB '*[^0-9]*')),
-    cachet_sur_feuilles      INTEGER NOT NULL DEFAULT 0 CHECK (cachet_sur_feuilles IN (0, 1))
+        CHECK (length(numero_declaration) <= 20),
+    cachet_sur_feuilles      INTEGER NOT NULL DEFAULT 0 CHECK (cachet_sur_feuilles IN (0, 1)),
+    contact_donnees          TEXT NOT NULL DEFAULT ''
+        CHECK (length(contact_donnees) <= 200)
 ) STRICT;
 INSERT OR IGNORE INTO parametres (id) VALUES (1);
 
