@@ -15,13 +15,14 @@ dependencies = [
     "argon2-cffi>=23.1",
     "qrcode>=7.4",
     "pillow>=10.4",
-    "reportlab>=4.2",
+    "reportlab~=5.1.3",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest>=8.0",
     "httpx>=0.27",
+    "pypdf~=6.21",
 ]
 navigateur = [
     "playwright>=1.63",
@@ -31,7 +32,7 @@ navigateur = [
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["schema.sql", "templates/**/*.html", "static/**/*"]
+app = ["schema.sql", "templates/**/*.html", "static/**/*", "polices/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

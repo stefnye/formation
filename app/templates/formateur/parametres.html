@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block titre %}Paramètres des feuilles PDF{% endblock %}
+{% block contenu %}
+<h1>Paramètres des feuilles PDF</h1>
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+<p>Ces informations figurent en tête de chaque feuille d'émargement. Un champ laissé vide n'est pas imprimé.</p>
+<form method="post" action="/formateur/parametres" novalidate>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="nom_formateur">Nom du formateur</label>
+  <input type="text" id="nom_formateur" name="nom_formateur" value="{{ valeurs.nom_formateur or '' }}" maxlength="120">
+  <label for="organisme">Organisme</label>
+  <input type="text" id="organisme" name="organisme" value="{{ valeurs.organisme or '' }}" maxlength="200">
+  <p>
+    <input type="checkbox" id="case_signature_formateur" name="case_signature_formateur" value="oui"{% if valeurs.case_signature_formateur %} checked{% endif %}>
+    <label for="case_signature_formateur">Imprimer une case de signature du formateur en bas de chaque feuille</label>
+  </p>
+  <div class="actions">
+    <button type="submit">Enregistrer</button>
+    <a class="bouton-secondaire" href="/formateur">Annuler</a>
+  </div>
+</form>
+{% endblock %}

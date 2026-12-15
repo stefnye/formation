@@ -14,6 +14,7 @@ from app.securite.dependances import (
     session_quelconque,
     verifier_csrf,
 )
+from tests.conftest import NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST
 
 pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 
@@ -58,6 +59,9 @@ ROUTES_ATTENDUES = {
     # Étape 4 : côté formateur, « Marquer absent » (25) et image de la signature (26).
     ("POST", "/formateur/emargements/{emargement_id}/supprimer"): ("F", "synchroniseur"),
     ("GET", "/formateur/emargements/{emargement_id}/signature.png"): ("F", None),
+    # Étape 5 : paramètres de l'en-tête des feuilles PDF (41 et 42).
+    ("GET", "/formateur/parametres"): ("F", None),
+    ("POST", "/formateur/parametres"): ("F", "synchroniseur"),
     # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
     ("GET", "/e/{jeton}"): ("Q", None),
     ("GET", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "émet le jeton signé"),
@@ -80,11 +84,15 @@ DONNEES_POST = {
     "/formateur/demi-journees/{demi_journee_id}/qr/regenerer": {},
     "/formateur/demi-journees/{demi_journee_id}/kiosque": {},
     "/formateur/emargements/{emargement_id}/supprimer": {"confirmation": "oui"},
+    "/formateur/parametres": {
+        "nom_formateur": NOM_FORMATEUR_ENTETE_TEST, "organisme": ORGANISME_ENTETE_TEST,
+        "case_signature_formateur": "oui",
+    },
 }
 INEXISTANT = 999999
 IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1}
 IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
-TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "emargements")
+TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres")
 ACCES = {
     formateur_requis: "F",
     formateur_ou_changement_mdp: "M",

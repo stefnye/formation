@@ -38,7 +38,7 @@ if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and Path("/opt/pw-browsers").is_
 IDENTIFIANT = "formateur-e2e"
 # Noms et prénoms fictifs saisis par les parcours (`preparer_seance_ouverte`, `bureau`, gestion) : donnée
 # personnelle de candidat, jamais attendue dans un journal. Ajoutés aux interdits de `hygiene_e2e` par `_serveur`.
-NOMS_CANDIDATS_E2E = ("DUPONT", "MARTIN", "Marie", "Paul", "Jean", "Jacques", "Alice", "Alicia")
+NOMS_CANDIDATS_E2E = ("DUPONT", "MARTIN", "Marie", "Paul", "Jean", "Jacques", "Alice", "Alicia", "BERNARD", "Luc", "Dupont")
 
 
 def pytest_collection_modifyitems(items):

@@ -179,3 +179,34 @@ class TestConfirmation:
     @pytest.mark.parametrize("valeur", [None, "", "1", "Oui", "on", "oui "])
     def test_autres_valeurs_refusees(self, valeur):
         refuse(saisie.confirmation, valeur)
+
+
+class TestTexteFacultatif:
+    """F12 : même normalisation que `texte`, chaîne vide permise."""
+
+    @pytest.mark.parametrize("valeur", ["", "   ", "\t \n"])
+    def test_vide_permis(self, valeur):
+        assert saisie.texte_facultatif(valeur, "organisme", 200) == ""
+
+    def test_nfc_et_espaces(self):
+        assert saisie.texte_facultatif("  Rémi   Durand ", "nom_formateur", 120) == "Rémi Durand"
+
+    @pytest.mark.parametrize("maximum", [120, 200])
+    def test_bornes_apres_normalisation(self, maximum):
+        assert saisie.texte_facultatif("a" * maximum, "x", maximum) == "a" * maximum
+        assert saisie.texte_facultatif("  " + "a" * maximum + "  ", "x", maximum) == "a" * maximum
+        erreur = refuse(saisie.texte_facultatif, "a" * (maximum + 1), "x", maximum)
+        assert erreur.champ == "x" and str(maximum) in erreur.message
+        # l'accent combinant se compose avant le compte : 120 « é » décomposés = 120 caractères, pas 240
+        assert saisie.texte_facultatif("é" * maximum, "x", maximum) == "é" * maximum
+
+    @pytest.mark.parametrize("interdit", ["\x00", "\x7f", "\u202e", "\u200b", "\x1b"])
+    def test_categories_c_refusees(self, interdit):
+        valeur = f"Nom{interdit}piégé"
+        erreur = refuse(saisie.texte_facultatif, valeur, "organisme", 200)
+        assert erreur.champ == "organisme" and "non autorisé" in erreur.message
+        assert "piégé" not in erreur.message and interdit not in erreur.message
+
+    @pytest.mark.parametrize("valeur", [None, 12, b"abc", ["a"]])
+    def test_non_chaine_refusee(self, valeur):
+        refuse(saisie.texte_facultatif, valeur, "organisme", 200)

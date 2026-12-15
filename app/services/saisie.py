@@ -70,6 +70,18 @@ def texte(valeur: object, champ: str, maximum: int) -> str:
     return propre
 
 
+def texte_facultatif(valeur: object, champ: str, maximum: int) -> str:
+    """Comme `texte` (NFC, `strip`, espaces réduites, refus de tout caractère `C*`), mais la chaîne vide est permise."""
+    if not isinstance(valeur, str):
+        raise ErreurSaisie(champ, "Ce champ n'est pas valide.")
+    propre = _ESPACES.sub(" ", unicodedata.normalize("NFC", valeur).strip())
+    if any(unicodedata.category(c).startswith("C") for c in propre):
+        raise ErreurSaisie(champ, "Ce champ contient un caractère non autorisé.")
+    if len(propre) > maximum:
+        raise ErreurSaisie(champ, f"Ce champ ne doit pas dépasser {maximum} caractères.")
+    return propre
+
+
 def date_iso(valeur: object, champ: str) -> date:
     """`AAAA-MM-JJ` strict, entre 2000-01-01 et 2099-12-31."""
     if not isinstance(valeur, str) or not valeur.strip():

@@ -291,17 +291,43 @@ def test_exceptions_p1_jamais_servies_au_kiosque(application, client_dans_l_etat
     assert reponse.status_code == 403
 
 
+# Directives Jinja qui désignent un autre gabarit ; lues dans les seules balises `{% … %}` (tirets de contrôle,
+# espaces, guillemets simples ou doubles compris). Un nom cité en texte ou en commentaire HTML n'est pas relevé.
+DIRECTIVE_GABARIT = re.compile(r"\{%[-+]?\s*(include|extends|import|from)\b(.*?)[-+]?%\}", re.S)
+NOM_ENTRE_GUILLEMETS = re.compile(r"""(["'])(.*?)\1""")
+
+
+def citations_dans_gabarit(contenu: str, nom: str) -> int:
+    """Nombre de directives `include`/`extends`/`import`/`from … import` qui citent le gabarit `nom`."""
+    total = 0
+    for _, reste in DIRECTIVE_GABARIT.findall(contenu):
+        total += sum(1 for _, cite in NOM_ENTRE_GUILLEMETS.findall(reste) if cite == nom)
+    return total
+
+
 def fichiers_qui_citent(nom: str, racine: Path) -> list[Path]:
-    """Fichiers `.py` sous `racine` contenant la chaîne `"nom"` ou `'nom'`, une entrée par occurrence."""
+    """Fichiers sous `racine` qui citent `nom`, une entrée par occurrence.
+
+    - `.py` : la chaîne `"nom"` ou `'nom'` ;
+    - `templates/**/*.html` : une directive `include`, `extends`, `import` ou `from … import` qui cite `nom`,
+      hors du gabarit `nom` lui-même (un gabarit peut se citer sans conséquence).
+    """
     trouves = []
     for fichier in sorted(racine.rglob("*.py")):
         contenu = fichier.read_text(encoding="utf-8")
         trouves += [fichier.relative_to(racine)] * (contenu.count(f'"{nom}"') + contenu.count(f"'{nom}'"))
+    dossier_gabarits = racine / "templates"
+    for fichier in sorted(dossier_gabarits.rglob("*.html")):
+        if fichier.relative_to(dossier_gabarits).as_posix() == nom:
+            continue
+        compte = citations_dans_gabarit(fichier.read_text(encoding="utf-8"), nom)
+        trouves += [fichier.relative_to(racine)] * compte
     return trouves
 
 
 def test_fichiers_qui_citent_temoins(tmp_path):
     (tmp_path / "routes").mkdir()
+    (tmp_path / "templates").mkdir()
     (tmp_path / "routes" / "auth.py").write_text('render("formateur/mot_de_passe.html")\n', encoding="utf-8")
     assert fichiers_qui_citent("formateur/mot_de_passe.html", tmp_path) == [Path("routes/auth.py")]  # témoin sain
     (tmp_path / "routes" / "kiosque.py").write_text("render('formateur/mot_de_passe.html')\n", encoding="utf-8")
@@ -312,8 +338,59 @@ def test_fichiers_qui_citent_temoins(tmp_path):
     assert fichiers_qui_citent("connexion.html", tmp_path) == []  # un homonyme préfixé n'est pas une citation
 
 
+def test_fichiers_qui_citent_gabarits_temoins(tmp_path):
+    """Un témoin fautif par branche de la lecture des gabarits ; témoins sains en tête."""
+    gabarits = tmp_path / "templates"
+    (gabarits / "kiosque").mkdir(parents=True)
+    liste = gabarits / "kiosque" / "liste_noms.html"
+
+    def citants(contenu: str, nom: str = "connexion.html", fichier: Path = liste) -> list[Path]:
+        fichier.write_text(contenu, encoding="utf-8")
+        resultat = fichiers_qui_citent(nom, tmp_path)
+        fichier.unlink()
+        return resultat
+
+    cible = [Path("templates/kiosque/liste_noms.html")]
+    # témoins sains
+    assert citants('{% include "_mention_information.html" %}') == []
+    assert citants("<p>connexion.html</p> {# {% include 'x' %} #}") == []  # hors directive
+    assert citants('<a href="connexion.html">x</a>') == []
+    assert citants('{% include "connexion.html.bak" %}') == []  # homonyme suffixé
+    assert citants('{% include "autre/connexion.html" %}') == []  # homonyme préfixé
+    # témoins fautifs, un par branche
+    assert citants('{% include "connexion.html" %}') == cible  # mutation exploratoire de R4e
+    assert citants('{% extends "connexion.html" %}') == cible
+    assert citants('{% import "connexion.html" as c %}') == cible
+    assert citants('{% from "connexion.html" import champ %}') == cible
+    assert citants("{% include 'connexion.html' %}") == cible  # guillemets simples
+    assert citants('{%- include "connexion.html" -%}') == cible  # tirets de contrôle
+    assert citants('{%include "connexion.html"%}') == cible  # sans espace
+    assert citants('{% include "connexion.html" ignore missing %}') == cible
+    assert citants('{% include ["x.html", "connexion.html"] %}') == cible
+    assert citants('{% include "connexion.html" %}{% include "connexion.html" %}') == cible * 2  # par occurrence
+    assert citants('{% include "formateur/mot_de_passe.html" %}', "formateur/mot_de_passe.html") == cible
+    # le gabarit d'exception ne compte pas pour lui-même ; un homonyme dans un autre dossier, si
+    assert citants('{% include "connexion.html" %}', fichier=gabarits / "connexion.html") == []
+    assert citants('{% include "connexion.html" %}', fichier=gabarits / "kiosque" / "connexion.html") == [
+        Path("templates/kiosque/connexion.html")
+    ]
+
+
 def test_gabarits_d_exception_rendus_par_auth_seulement():
     app = DOSSIER.parent
     assert app.name == "app" and (app / "routes" / "auth.py").exists()
     for chemin, _ in EXCEPTIONS_P1:
         assert fichiers_qui_citent(chemin.as_posix(), app) == [Path("routes/auth.py")], chemin
+
+
+def test_aucun_gabarit_ne_cite_un_gabarit_d_exception():
+    """Garde P1 sur les gabarits : ni `include`, `extends`, `import` ni `from … import` d'un gabarit d'exception.
+
+    Un gabarit du kiosque qui inclurait `connexion.html` servirait un champ de mot de passe à un appareil confié
+    à un candidat (mutation exploratoire de R4e). Les gabarits ajoutés plus tard sont parcourus aussi.
+    """
+    app = DOSSIER.parent
+    assert list((app / "templates").rglob("*.html")), "aucun gabarit : la garde passerait à vide"
+    for chemin, _ in EXCEPTIONS_P1:
+        citants = [f for f in fichiers_qui_citent(chemin.as_posix(), app) if f.suffix == ".html"]
+        assert citants == [], (chemin, citants)

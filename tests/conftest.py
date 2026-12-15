@@ -84,6 +84,9 @@ AUTRE_PRENOM_CANDIDAT_TEST = "Autreprenomtest"
 MDP_FAUX_KIOSQUE_TEST = "mauvais-mot-de-passe-kiosque-test"
 NOM_AUTRE_FORMATION_TEST = "Etranger-Candidat"
 PRENOM_AUTRE_FORMATION_TEST = "Etrangerprenom"
+# Paramètres de l'en-tête des feuilles PDF (X1, F20) : nom du formateur (donnée personnelle) et organisme.
+NOM_FORMATEUR_ENTETE_TEST = "Formateur-Entete-Test"
+ORGANISME_ENTETE_TEST = "Organisme-Entete-Test"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -102,6 +105,8 @@ INTERDITS_DANS_LES_JOURNAUX = (
     MDP_FAUX_KIOSQUE_TEST,
     NOM_AUTRE_FORMATION_TEST,
     PRENOM_AUTRE_FORMATION_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    ORGANISME_ENTETE_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
