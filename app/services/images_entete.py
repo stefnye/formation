@@ -69,6 +69,50 @@ def _ouvrir(octets: bytes) -> Image.Image:
         raise ErreurImage("format") from None
 
 
+def _retirer_app1_app2(octets: bytes) -> tuple[bytes, bytes | None]:
+    """Pour un JPEG : octets SANS segments APP1 et APP2, et charge du premier APP1 « Exif\\0\\0 » (ou `None`).
+
+    Pillow lit l'EXIF dès l'ouverture d'un JPEG sans densité JFIF et d'un MPO (APP2) et journalise alors en DEBUG
+    la valeur des étiquettes (X5b) : ces segments sont retirés AVANT `Image.open`. Parcours borné par la longueur
+    des octets, jusqu'à `SOS` ou `EOI` (le reste est recopié tel quel). Structure invalide -> `ErreurImage("illisible")`.
+    Octets qui ne commencent pas par `FF D8` : rendus tels quels (PNG et autres).
+    """
+    if octets[:2] != b"\xff\xd8":
+        return octets, None
+    n = len(octets)
+    sortie = [octets[:2]]
+    exif = None
+    pos = 2
+    while True:
+        if pos >= n or octets[pos] != 0xFF:
+            raise ErreurImage("illisible")
+        while pos + 1 < n and octets[pos + 1] == 0xFF:
+            pos += 1  # octets de remplissage
+        if pos + 1 >= n:
+            raise ErreurImage("illisible")
+        marqueur = octets[pos + 1]
+        if marqueur in (0xDA, 0xD9):  # début des données ou fin : le reste tel quel
+            sortie.append(octets[pos:])
+            break
+        if marqueur == 0x01 or 0xD0 <= marqueur <= 0xD7:  # marqueurs autonomes
+            sortie.append(octets[pos : pos + 2])
+            pos += 2
+            continue
+        if pos + 4 > n:
+            raise ErreurImage("illisible")
+        (longueur,) = struct.unpack_from(">H", octets, pos + 2)
+        if longueur < 2 or pos + 2 + longueur > n:
+            raise ErreurImage("illisible")
+        segment = octets[pos : pos + 2 + longueur]
+        if marqueur in (0xE1, 0xE2):
+            if marqueur == 0xE1 and exif is None and segment[4:10] == b"Exif\x00\x00":
+                exif = segment[4:]
+        else:
+            sortie.append(segment)
+        pos += 2 + longueur
+    return b"".join(sortie), exif
+
+
 def _controler_en_tete(image: Image.Image) -> None:
     """Contrôles (3) à (6) de F26, sur l'en-tête : rien n'est encore décompressé."""
     if image.format not in _FORMATS_ACCEPTES:
@@ -125,10 +169,13 @@ def _orientation(exif: object) -> int:
     return 1
 
 
-def _reencoder(image: Image.Image) -> bytes:
-    """Orientation EXIF appliquée, puis image NEUVE : rien de `info` (EXIF, ICC, dpi) ne survit."""
+def _reencoder(image: Image.Image, exif_jpeg: bytes | None = None) -> bytes:
+    """Orientation EXIF appliquée, puis image NEUVE : rien de `info` (EXIF, ICC, dpi) ne survit.
+
+    JPEG : l'EXIF a été retiré des octets, son bloc est transmis à part (`exif_jpeg`) ; PNG : `info["exif"]`.
+    """
     image.load()
-    orientation = _orientation(image.info.get("exif"))
+    orientation = _orientation(exif_jpeg if exif_jpeg is not None else image.info.get("exif"))
     droite = image.transpose(_TRANSPOSITIONS[orientation]) if orientation in _TRANSPOSITIONS else image
     rgba = droite.convert("RGBA")
     neuve = Image.new("RGB", rgba.size, "white")
@@ -156,10 +203,11 @@ def valider(octets: bytes) -> ImageValidee:
     """Renvoie l'image ré-encodée ou lève `ErreurImage` ; aucune autre exception ne sort d'un fichier hostile."""
     if len(octets) > TAILLE_MAX_IMAGE:
         raise ErreurImage("taille")
+    octets, exif_jpeg = _retirer_app1_app2(octets)  # X5b : avant toute ouverture par Pillow
     image = _ouvrir(octets)
     try:
         _controler_en_tete(image)
-        png = _reencoder(image)
+        png = _reencoder(image, exif_jpeg)
     except ErreurImage:
         raise
     except Exception:  # noqa: BLE001 - tronqué, bloc corrompu, texte démesuré, bombe : refus sans détail

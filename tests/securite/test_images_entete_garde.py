@@ -10,6 +10,9 @@ Règles sur tous les fichiers de `app/` :
     (aucun import de base, de réseau ni de système de fichiers, aucun `open(`) ;
 (e) aucune affectation de `Image.MAX_IMAGE_PIXELS`, `ImageFile.LOAD_TRUNCATED_IMAGES` ni `PngImagePlugin.MAX_TEXT_*`
     hors de `services/signatures.py`.
+(f) (X5b) `getexif`, `exif_transpose`, `_getexif` et `_getmp` n'apparaissent nulle part dans `app/` : ni nom, ni attribut,
+    ni import (`from … import`), ni chaîne passée à `getattr` : Pillow journalise en DEBUG la valeur des étiquettes EXIF
+    qu'ils lisent (modèle d'appareil, GPS) ; l'orientation est lue par `images_entete._orientation` seule.
 Limites connues : une requête SQL construite par concaténation de morceaux ne contient plus le motif entier (les
 requêtes sont des constantes, garde M6) ; un alias d'un appel (`f = lire_png`) est vu par le nom, pas suivi.
 Chaque branche du détecteur a un témoin fautif qui ne passe que par elle (test_detecteur_*), et un témoin sain.
@@ -52,6 +55,8 @@ SERVICE_IMPURE_IMPORT = "service_import_interdit"
 SERVICE_IMPURE_OPEN = "service_open_fichier"
 REGLAGE_AFFECTE = "reglage_global_de_pillow_affecte"
 REGLAGE_SETATTR = "reglage_global_de_pillow_setattr"
+EXIF_INTERDIT = "lecture_exif_de_pillow_interdite"
+LECTEURS_EXIF_INTERDITS = {"getexif", "exif_transpose", "_getexif", "_getmp"}
 
 
 def _chaine_est_reglage(nom: str) -> bool:
@@ -84,6 +89,8 @@ class _Analyse(ast.NodeVisitor):
     def visit_Constant(self, n):
         if isinstance(n.value, str):
             chaine = n.value
+            if chaine in LECTEURS_EXIF_INTERDITS:  # (f) chaîne : getattr(image, "getexif")
+                self.violations.append(EXIF_INTERDIT)
             if not self._dans_lecteur():
                 if _lit_png(chaine):
                     self.violations.append(LECTURE_HORS_LECTEUR)
@@ -98,11 +105,15 @@ class _Analyse(ast.NodeVisitor):
         return self.chemin != MODELE and self.chemin not in FICHIERS_LECTEURS
 
     def visit_Name(self, n):
+        if n.id in LECTEURS_EXIF_INTERDITS:  # (f) nom
+            self.violations.append(EXIF_INTERDIT)
         if n.id == FONCTION_LECTURE and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
 
     # (c) ---------------------------------------------------------------------------------------------
     def visit_Attribute(self, n):
+        if n.attr in LECTEURS_EXIF_INTERDITS:  # (f) attribut
+            self.violations.append(EXIF_INTERDIT)
         if n.attr == FONCTION_LECTURE and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
         if self.chemin.startswith("routes/") and n.attr in ATTRIBUTS_UPLOAD:
@@ -160,6 +171,8 @@ class _Analyse(ast.NodeVisitor):
 
     # imports : (b), (d) ------------------------------------------------------------------------------
     def visit_ImportFrom(self, n):
+        if any(a.name in LECTEURS_EXIF_INTERDITS for a in n.names):  # (f) import
+            self.violations.append(EXIF_INTERDIT)
         if any(a.name == FONCTION_LECTURE for a in n.names) and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
         if self.chemin == SERVICE:
@@ -347,3 +360,46 @@ def test_detecteur_reglage_global_par_setattr():
 def test_detecteur_pas_de_faux_positif_sur_du_code_voisin(source):
     assert violations(source, "routes/parametres.py") == set()
     assert violations(source, "services/autre.py") == set()
+
+
+# --- (f) : lecteurs EXIF de Pillow interdits dans app/ (X5b) --------------------------------------------------------
+
+
+def test_la_garde_f_voit_le_code_reel_et_le_lecteur_borne_reste_autorise():
+    fichiers = _fichiers()
+    assert "def _orientation(" in fichiers[SERVICE] and "def _retirer_app1_app2(" in fichiers[SERVICE]
+    assert EXIF_INTERDIT not in {v for c, s in fichiers.items() for v in violations(s, c)}
+
+
+NOMS_EXIF = ["_getexif", "_getmp", "exif_transpose", "getexif"]  # en dur : retirer un nom de la garde doit échouer
+
+
+def test_la_garde_f_interdit_exactement_les_quatre_noms():
+    assert sorted(LECTEURS_EXIF_INTERDITS) == NOMS_EXIF
+
+
+def test_detecteur_f_temoin_sain():
+    assert violations("im.info.get('exif')\norientation = _orientation(exif)\nImageOps.autre(im)", SERVICE) == set()
+    assert violations("from PIL.ImageOps import contain\nx = 'getexif_non'", "services/pdf.py") == set()
+
+
+def test_detecteur_f_nom():  # branche visit_Name seule
+    assert violations("exif_transpose(im)", "services/pdf.py") == {EXIF_INTERDIT}
+    assert violations("x = getexif", "routes/parametres.py") == {EXIF_INTERDIT}
+
+
+@pytest.mark.parametrize("nom", NOMS_EXIF)
+def test_detecteur_f_attribut(nom):  # branche visit_Attribute seule
+    assert violations(f"im.{nom}()", "services/pdf.py") == {EXIF_INTERDIT}
+    assert violations(f"ImageOps.{nom}(im)", SERVICE) == {EXIF_INTERDIT}
+
+
+@pytest.mark.parametrize("nom", NOMS_EXIF)
+def test_detecteur_f_import(nom):  # branche visit_ImportFrom seule
+    assert violations(f"from PIL.ImageOps import {nom}", "services/pdf.py") == {EXIF_INTERDIT}
+    assert violations(f"from PIL.ImageOps import {nom} as autre", "routes/parametres.py") == {EXIF_INTERDIT}
+
+
+@pytest.mark.parametrize("nom", NOMS_EXIF)
+def test_detecteur_f_chaine_de_getattr(nom):  # branche visit_Constant seule
+    assert violations(f"getattr(im, '{nom}')()", "services/pdf.py") == {EXIF_INTERDIT}

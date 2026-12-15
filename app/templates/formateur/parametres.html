@@ -7,17 +7,53 @@
 <p>Ces informations figurent en tête de chaque feuille d'émargement. Un champ laissé vide n'est pas imprimé.</p>
 <form method="post" action="/formateur/parametres" novalidate>
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>En-tête des feuilles</h2>
   <label for="nom_formateur">Nom du formateur</label>
   <input type="text" id="nom_formateur" name="nom_formateur" value="{{ valeurs.nom_formateur or '' }}" maxlength="120">
   <label for="organisme">Organisme</label>
   <input type="text" id="organisme" name="organisme" value="{{ valeurs.organisme or '' }}" maxlength="200">
+  <label for="numero_declaration">Numéro de déclaration d'activité</label>
+  <input type="text" id="numero_declaration" name="numero_declaration" value="{{ valeurs.numero_declaration or '' }}" maxlength="20" autocomplete="off">
+  <p>Tel qu'il figure sur votre récépissé, 20 caractères au plus.</p>
   <p>
     <input type="checkbox" id="case_signature_formateur" name="case_signature_formateur" value="oui"{% if valeurs.case_signature_formateur %} checked{% endif %}>
     <label for="case_signature_formateur">Imprimer une case de signature du formateur en bas de chaque feuille</label>
   </p>
+  <p>
+    <input type="checkbox" id="cachet_sur_feuilles" name="cachet_sur_feuilles" value="oui"{% if valeurs.cachet_sur_feuilles %} checked{% endif %}>
+    <label for="cachet_sur_feuilles">Imprimer le cachet sur les feuilles</label>
+  </p>
+  <p>Sans cachet enregistré (voir plus bas), cette case n'imprime rien.</p>
+  <h2>Informations affichées aux candidats</h2>
+  <p>Le nom du formateur, l'organisme et le contact pour les données personnelles s'affichent aussi aux candidats, sous la mention d'information des listes d'émargement.</p>
+  <label for="contact_donnees">Contact pour les données personnelles</label>
+  <input type="text" id="contact_donnees" name="contact_donnees" value="{{ valeurs.contact_donnees or '' }}" maxlength="200" autocomplete="off">
+  <p>Adresse électronique ou postale à laquelle les candidats peuvent exercer leurs droits pendant les 5 ans de conservation.</p>
   <div class="actions">
     <button type="submit">Enregistrer</button>
     <a class="bouton-secondaire" href="/formateur">Annuler</a>
   </div>
 </form>
+
+{% for nature, titre, envoi in (("logo", "Logo", "Envoyer le logo"), ("cachet", "Cachet", "Envoyer le cachet")) %}
+<section aria-labelledby="titre-{{ nature }}">
+  <h2 id="titre-{{ nature }}">{{ titre }}</h2>
+  <p>PNG ou JPEG, 400 Kio et 1 million de pixels au plus.</p>
+  {% if images[nature] is defined %}
+  <p><img src="/formateur/parametres/images/{{ nature }}.png" alt="{{ titre }} enregistré" width="{{ images[nature][0] }}" height="{{ images[nature][1] }}"></p>
+  {% endif %}
+  <form method="post" action="/formateur/parametres/images/{{ nature }}" enctype="multipart/form-data" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="fichier-{{ nature }}">{{ titre }} (fichier image)</label>
+    <input type="file" id="fichier-{{ nature }}" name="fichier" accept="image/png,image/jpeg">
+    <div class="actions"><button type="submit">{{ envoi }}</button></div>
+  </form>
+  {% if images[nature] is defined %}
+  <form method="post" action="/formateur/parametres/images/{{ nature }}/supprimer" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="actions"><button type="submit" class="bouton-secondaire">Supprimer le {{ nature }}</button></div>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
 {% endblock %}

@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 
 from app.config import ErreurConfiguration
 from app.main import create_app
+from app.modeles import images_entete
+from app.services.images_entete import valider
 from app.securite.dependances import (
     formateur_ou_changement_mdp,
     formateur_requis,
@@ -14,7 +16,13 @@ from app.securite.dependances import (
     session_quelconque,
     verifier_csrf,
 )
-from tests.conftest import NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST
+from tests.conftest import (
+    CONTACT_DONNEES_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    NUMERO_DECLARATION_TEST,
+    ORGANISME_ENTETE_TEST,
+    PNG_TEST,
+)
 
 pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 
@@ -65,6 +73,10 @@ ROUTES_ATTENDUES = {
     # Étape 5 : paramètres de l'en-tête des feuilles PDF (41 et 42).
     ("GET", "/formateur/parametres"): ("F", None),
     ("POST", "/formateur/parametres"): ("F", "synchroniseur"),
+    # Étape 5 : logo et cachet de l'en-tête (43 envoi `multipart`, 44 suppression, 45 aperçu).
+    ("POST", "/formateur/parametres/images/{nature}"): ("F", "synchroniseur"),
+    ("POST", "/formateur/parametres/images/{nature}/supprimer"): ("F", "synchroniseur"),
+    ("GET", "/formateur/parametres/images/{nature}.png"): ("F", None),
     # Étape 4 : routes publiques d'émargement par QR (36 à 39), accès Q : jeton QR dans l'URL, aucune session.
     ("GET", "/e/{jeton}"): ("Q", None),
     ("GET", "/e/{jeton}/candidats/{candidat_id}"): ("Q", "émet le jeton signé"),
@@ -89,13 +101,23 @@ DONNEES_POST = {
     "/formateur/emargements/{emargement_id}/supprimer": {"confirmation": "oui"},
     "/formateur/parametres": {
         "nom_formateur": NOM_FORMATEUR_ENTETE_TEST, "organisme": ORGANISME_ENTETE_TEST,
-        "case_signature_formateur": "oui",
+        "case_signature_formateur": "oui", "cachet_sur_feuilles": "oui",
+        "numero_declaration": NUMERO_DECLARATION_TEST, "contact_donnees": CONTACT_DONNEES_TEST,
     },
+    # 43 : le fichier est joint par FICHIERS_POST (corps `multipart`) ; 44 : aucun champ hors `csrf`.
+    "/formateur/parametres/images/{nature}": {},
+    "/formateur/parametres/images/{nature}/supprimer": {},
 }
+# Fichiers valides des POST `multipart` (un PNG de 100 x 50 : accepté par `valider`).
+FICHIERS_POST = {"/formateur/parametres/images/{nature}": {"fichier": ("logo.png", PNG_TEST, "image/png")}}
 INEXISTANT = 999999
-IDS_QUELCONQUES = {"formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1}
+IDS_QUELCONQUES = {
+    "formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1, "nature": "logo"
+}
 IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
-TABLES_SURVEILLEES = ("formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres")
+TABLES_SURVEILLEES = (
+    "formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres", "images_entete"
+)
 ACCES = {
     formateur_requis: "F",
     formateur_ou_changement_mdp: "M",
@@ -226,6 +248,7 @@ def ids_existants(donnees, emargement_id):
         "demi_journee_id": donnees.matin.id,
         "candidat_id": donnees.premier.id,
         "emargement_id": emargement_id,
+        "nature": "logo",
     }
 
 
@@ -238,6 +261,11 @@ def emargement_id(donnees):
 def donnees_de(route, jeton):
     assert route.path in DONNEES_POST, f"données valides à ajouter à DONNEES_POST pour {route.path}"
     return {**DONNEES_POST[route.path], "csrf": jeton}
+
+
+def poster(client, route, chemin, donnees, **options):
+    """POST d'une route F : `multipart` (fichier valide joint) pour la route 43, formulaire ordinaire sinon."""
+    return client.post(chemin, data=donnees, files=FICHIERS_POST.get(route.path), follow_redirects=False, **options)
 
 
 def instantane(connexion):
@@ -269,11 +297,12 @@ def test_routes_f_fermees_hors_mode_normal(
                 reponse = client.get(chemin, follow_redirects=False)
                 assert (reponse.status_code, reponse.headers["location"]) == (303, destination_get), chemin
             else:
-                reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
+                reponse = poster(client, route, chemin, donnees_de(route, jeton))
                 assert reponse.status_code == 403, chemin
 
 
-def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees, emargement_id):
+def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees, emargement_id, connexion):
+    images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la route 45 sert 200 seulement si l'image existe
     client, _ = client_dans_l_etat(application, "normal")
     avec_get = 0
     for route in routes_f(application, outils):
@@ -304,11 +333,11 @@ def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_eta
             ({**valides, "csrf": jeton_autre}, {}),
             (valides, {"Origin": "https://evil.example"}),
         ):
-            reponse = client.post(chemin, data=envoye, headers=entetes, follow_redirects=False)
+            reponse = poster(client, route, chemin, envoye, headers=entetes)
             assert reponse.status_code == 403, (chemin, envoye.get("csrf"), entetes)
             assert instantane(connexion) == avant, chemin
         nombre += 1
-    assert nombre >= 9
+    assert nombre >= 11  # dont 42, 43 et 44
 
 
 def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_l_etat, connexion, donnees):
@@ -327,14 +356,16 @@ def test_identifiants_inexistants_ou_invalides(application, outils, client_dans_
                 (dict.fromkeys(IDS_QUELCONQUES, "-1"), 422),
                 (dict.fromkeys(IDS_QUELCONQUES, "9223372036854775808"), 422),
             ):
+                if "{nature}" in route.path:
+                    attendu = 404  # `nature` n'est pas un entier : toute valeur hors {logo, cachet} est inconnue
                 chemin = outils.chemin_concret(route, ids)
                 if methode == "GET":
                     reponse = client.get(chemin, follow_redirects=False)
                 else:
-                    reponse = client.post(chemin, data=donnees_de(route, jeton), follow_redirects=False)
+                    reponse = poster(client, route, chemin, donnees_de(route, jeton))
                 assert reponse.status_code == attendu, (methode, chemin)
                 assert instantane(connexion) == avant, (methode, chemin)
-    assert avec_parametre >= 12
+    assert avec_parametre >= 15
 
 
 # --- Parcours génériques des routes K (étape 4, E4 test 1) ----------------------------------------
@@ -374,3 +405,97 @@ def test_routes_k_fermees_hors_kiosque(application, outils, client_dans_l_etat, 
                 donnees_envoyees = {"csrf": jeton, "signature": "x", "mot_de_passe": "x"}
                 reponse = client.post(chemin, data=donnees_envoyees, follow_redirects=False)
                 assert reponse.status_code == 403, chemin
+
+
+# --- Routes 43 à 45 (logo et cachet) dans les quatre états de session ---------------------------------
+
+PREFIXE_IMAGES = "/formateur/parametres/images"
+ROUTES_IMAGES = {"/formateur/parametres/images/{nature}", "/formateur/parametres/images/{nature}/supprimer",
+                 "/formateur/parametres/images/{nature}.png"}
+
+
+def autre_png() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    sortie = BytesIO()
+    Image.new("RGB", (80, 40), (200, 30, 30)).save(sortie, format="PNG")
+    return sortie.getvalue()
+
+
+def test_les_routes_43_a_45_sont_dans_les_parcours_generiques(application, outils):
+    """Les parcours génériques partent de `routes_f` : 43, 44 et 45 y figurent, sinon ils passeraient à vide."""
+    parcourues = {r.path: methodes(r) for r in routes_f(application, outils) if r.path in ROUTES_IMAGES}
+    assert parcourues == {
+        "/formateur/parametres/images/{nature}": ["POST"],
+        "/formateur/parametres/images/{nature}/supprimer": ["POST"],
+        "/formateur/parametres/images/{nature}.png": ["GET"],
+    }
+    assert set(parcourues) <= set(FICHIERS_POST) | set(DONNEES_POST) | {"/formateur/parametres/images/{nature}.png"}
+
+
+@pytest.mark.parametrize(
+    "etat, destination", [("aucune", "/connexion"), ("mdp", "/formateur/mot-de-passe"), ("kiosque", "/formateur/kiosque")]
+)
+def test_routes_43_a_45_fermees_hors_mode_normal_image_conservee(
+    application, client_dans_l_etat, navigateur, connexion, etat, destination
+):
+    """GET 45 -> 303 ; POST 43 et 44 -> 403 ; l'image stockée n'est ni remplacée ni supprimée, rien n'est écrit."""
+    images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))
+    client, jeton = (navigateur, "") if etat == "aucune" else client_dans_l_etat(application, etat)
+    avant = instantane(connexion)  # après l'ouverture : l'état kiosque crée sa formation
+    assert avant["images_entete"]
+    reponse = client.get(f"{PREFIXE_IMAGES}/logo.png", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, destination)
+    envoi = client.post(
+        f"{PREFIXE_IMAGES}/logo", data={"csrf": jeton},
+        files={"fichier": ("x.png", autre_png(), "image/png")}, follow_redirects=False,
+    )
+    assert envoi.status_code == 403
+    suppression = client.post(f"{PREFIXE_IMAGES}/logo/supprimer", data={"csrf": jeton}, follow_redirects=False)
+    assert suppression.status_code == 403
+    assert instantane(connexion) == avant
+
+
+def test_routes_43_a_45_en_mode_normal(application, client_dans_l_etat, connexion):
+    client, jeton = client_dans_l_etat(application, "normal")
+    envoi = client.post(
+        f"{PREFIXE_IMAGES}/cachet", data={"csrf": jeton},
+        files={"fichier": ("x.png", PNG_TEST, "image/png")}, follow_redirects=False,
+    )
+    assert (envoi.status_code, envoi.headers["location"]) == (303, "/formateur/parametres?enregistre=1")
+    assert client.get(f"{PREFIXE_IMAGES}/cachet.png").status_code == 200
+    suppression = client.post(f"{PREFIXE_IMAGES}/cachet/supprimer", data={"csrf": jeton}, follow_redirects=False)
+    assert suppression.status_code == 303
+    assert client.get(f"{PREFIXE_IMAGES}/cachet.png").status_code == 404
+
+
+@pytest.mark.parametrize("cookie", [None, "invalide", "x" * 5000], ids=["expire", "invalide", "5000-caracteres"])
+def test_routes_43_a_45_cookie_expire_invalide_ou_demesure_puis_connexion_possible(
+    application, client_dans_l_etat, connexion, outils, horloge_figee, cookie
+):
+    """Non-blocage : session expirée, cookie invalide ou démesuré -> comportement normal, reconnexion possible."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.securite import sessions
+
+    images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))
+    client, jeton = client_dans_l_etat(application, "normal")
+    avant = instantane(connexion)
+    assert client.get(f"{PREFIXE_IMAGES}/logo.png").status_code == 200
+    if cookie is None:
+        horloge_figee(datetime.now(timezone.utc) + timedelta(days=30))  # session expirée (inactivité)
+    else:
+        client.cookies.set(sessions.NOM_COOKIE, cookie, domain="testserver.local")
+    reponse = client.get(f"{PREFIXE_IMAGES}/logo.png", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/connexion")
+    assert client.post(
+        f"{PREFIXE_IMAGES}/logo", data={"csrf": jeton}, files={"fichier": ("x.png", autre_png(), "image/png")},
+        follow_redirects=False,
+    ).status_code == 403
+    assert client.post(f"{PREFIXE_IMAGES}/logo/supprimer", data={"csrf": jeton}, follow_redirects=False).status_code == 403
+    assert instantane(connexion) == avant
+    client.cookies.clear()
+    assert outils.se_connecter(client).headers["location"] == "/formateur"
+    assert client.get(f"{PREFIXE_IMAGES}/logo.png").status_code == 200

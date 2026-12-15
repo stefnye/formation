@@ -63,6 +63,7 @@ CASE_FORMATEUR = (70 * mm, 25 * mm)
 COTE_IMAGE_MAX = 600  # égale à `images_entete.COTE_STOCKE_MAX` (vérifié par X6)
 CADRE_LOGO = (45 * mm, 20 * mm)
 CADRE_CACHET = (35 * mm, 35 * mm)
+RESOLUTION_MIN_PPP = 150  # (R5b, F36) une image d'en-tête n'est jamais agrandie au-delà : petite, elle reste petite plutôt que floue
 ECART_IMAGE = 4 * mm
 LIBELLE_NUMERO = "N° de déclaration d'activité : "
 
@@ -83,7 +84,7 @@ class Entete:
     nom_formateur: str = field(repr=False)
     organisme: str
     case_signature_formateur: bool
-    numero_declaration: str = ""  # déjà mis en forme par la route (« 11 75 12345 75 ») ; jamais reformaté ici
+    numero_declaration: str = ""  # reçu tel que saisi (F28 révisée), jamais reformaté
     logo_png: bytes | None = field(default=None, repr=False)
     cachet_png: bytes | None = field(default=None, repr=False)
     imprimer_cachet: bool = False  # M32 : le cachet n'est imprimé que sur décision du formateur
@@ -224,7 +225,8 @@ def _image_entete_controlee(octets: bytes | None) -> tuple[bytes, tuple[int, int
 
 def _image_dans_cadre(controlee: tuple[bytes, tuple[int, int]], cadre: tuple[float, float]) -> Image:
     octets, (largeur, hauteur) = controlee
-    echelle = min(cadre[0] / largeur, cadre[1] / hauteur)  # proportions conservées
+    # Proportions conservées ; jamais plus de 1 pixel pour 72 / RESOLUTION_MIN_PPP points (150 ppp).
+    echelle = min(cadre[0] / largeur, cadre[1] / hauteur, 72 / RESOLUTION_MIN_PPP)
     return Image(io.BytesIO(octets), width=largeur * echelle, height=hauteur * echelle)
 
 

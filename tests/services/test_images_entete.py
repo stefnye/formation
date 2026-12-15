@@ -21,6 +21,8 @@ def test_aucun_journal_meme_de_pillow_a_la_lecture_d_un_jpeg_indiscret(caplog):
     """Lire l'EXIF par `getexif()` ferait journaliser à Pillow, en DEBUG, le modèle d'appareil et le GPS."""
     caplog.set_level(logging.DEBUG)
     valider(JPEG_INDISCRET)
+    valider(JPEG_INDISCRET_DPI)
+    valider(MPO_INDISCRET)
     valider(png((64, 48)))
     with pytest.raises(ErreurImage):
         valider(b"x")
@@ -383,7 +385,7 @@ def test_l_image_stockee_respecte_les_limites_de_stockage():
 ICC_FAUX = b"\x00\x00\x02\x0cICC-PROFIL-SECRET-TEST" + bytes(range(200))
 
 
-def jpeg_indiscret() -> bytes:
+def jpeg_indiscret(**options) -> bytes:
     exif = Image.Exif()
     exif[0x0110] = APPAREIL_IMAGE_TEST  # modèle d'appareil
     exif[0x0112] = 6  # orientation : à tourner de 90° dans le sens horaire
@@ -392,22 +394,42 @@ def jpeg_indiscret() -> bytes:
     gps[1], gps[2], gps[3], gps[4] = "N", (48.0, 51.0, 30.1), "E", (2.0, 17.0, 40.0)
     image = Image.new("RGB", (60, 30), "white")
     image.paste((255, 0, 0), (0, 0, 20, 10))  # repère rouge en haut à gauche
-    return enregistrer(image, "JPEG", exif=exif, icc_profile=ICC_FAUX, quality=95, dpi=(300, 300))
+    return enregistrer(image, "JPEG", exif=exif, icc_profile=ICC_FAUX, quality=95, **options)
 
 
-JPEG_INDISCRET = jpeg_indiscret()  # fabriqué à l'import : Pillow journalise (DEBUG) les valeurs qu'il écrit
+# Fabriqués à l'import : Pillow journalise (DEBUG) les valeurs qu'il écrit.
+# JPEG_INDISCRET est SANS `dpi=` (forme courante d'une photo de téléphone : pas de densité JFIF, Pillow lit alors
+# l'EXIF dès l'ouverture, X5b) ; JPEG_INDISCRET_DPI porte la densité.
+JPEG_INDISCRET = jpeg_indiscret()
+JPEG_INDISCRET_DPI = jpeg_indiscret(dpi=(300, 300))
 
 
-def test_le_jpeg_de_test_porte_bien_les_metadonnees():
-    donnees = JPEG_INDISCRET
-    for marque in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST):
-        assert marque.encode() in donnees
-    assert b"ICC-PROFIL-SECRET-TEST" in donnees
-    assert ie._orientation(Image.open(BytesIO(donnees)).info["exif"]) == 6  # (pas de getexif : il journalise les valeurs)
+def mpo_indiscret() -> bytes:
+    exif = Image.Exif()
+    exif[0x0110] = APPAREIL_IMAGE_TEST
+    exif[0x0112] = 6
+    gps = exif.get_ifd(0x8825)
+    gps[1], gps[2], gps[3], gps[4] = "N", (48.0, 51.0, 30.1), "E", (2.0, 17.0, 40.0)
+    image = Image.new("RGB", (60, 30), "white")
+    image.paste((255, 0, 0), (0, 0, 20, 10))
+    return enregistrer(image, "MPO", save_all=True, append_images=[Image.new("RGB", (60, 30), "blue")], exif=exif)
 
 
-def test_jpeg_exif_gps_icc_orientation_tout_disparait_et_l_image_est_tournee():
-    resultat = valider(JPEG_INDISCRET)
+MPO_INDISCRET = mpo_indiscret()
+
+
+@pytest.mark.parametrize("donnees", [JPEG_INDISCRET, JPEG_INDISCRET_DPI, MPO_INDISCRET], ids=["sans_dpi", "avec_dpi", "mpo"])
+def test_le_jpeg_de_test_porte_bien_les_metadonnees(donnees):
+    assert APPAREIL_IMAGE_TEST.encode() in donnees
+    assert ie._orientation(ie._retirer_app1_app2(donnees)[1]) == 6  # (pas de getexif : il journalise les valeurs)
+    if donnees is not MPO_INDISCRET:
+        assert b"ICC-PROFIL-SECRET-TEST" in donnees
+    assert (b"JFIF\x00\x01\x01\x01" in donnees) == (donnees is JPEG_INDISCRET_DPI)  # densité JFIF en ppp ou non
+
+
+@pytest.mark.parametrize("donnees", [JPEG_INDISCRET, JPEG_INDISCRET_DPI], ids=["sans_dpi", "avec_dpi"])
+def test_jpeg_exif_gps_icc_orientation_tout_disparait_et_l_image_est_tournee(donnees):
+    resultat = valider(donnees)
     for marque in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST, "GPS", "ICC-PROFIL"):
         assert marque.encode() not in resultat.png
     assert types_png(resultat.png)[0] == "IHDR" and types_png(resultat.png)[-1] == "IEND"
@@ -474,7 +496,7 @@ def test_repr_de_l_image_validee_sans_octets():
 
 def test_la_relecture_du_resultat_est_un_defaut_de_programme_pas_un_refus(monkeypatch):
     grosse = png((700, 700))
-    monkeypatch.setattr(ie, "_reencoder", lambda image: grosse)
+    monkeypatch.setattr(ie, "_reencoder", lambda image, exif=None: grosse)
     with pytest.raises(RuntimeError):
         valider(png((64, 48)))
     monkeypatch.undo()
@@ -482,7 +504,7 @@ def test_la_relecture_du_resultat_est_un_defaut_de_programme_pas_un_refus(monkey
     with pytest.raises(RuntimeError):
         valider(png((64, 48)))
     monkeypatch.undo()
-    monkeypatch.setattr(ie, "_reencoder", lambda image: enregistrer(Image.new("L", (30, 30)), "PNG"))
+    monkeypatch.setattr(ie, "_reencoder", lambda image, exif=None: enregistrer(Image.new("L", (30, 30)), "PNG"))
     with pytest.raises(RuntimeError):
         valider(png((64, 48)))
 
@@ -557,3 +579,167 @@ def test_exif_hostile_dans_un_jpeg_n_empeche_pas_le_ré_encodage():
     donnees[i + 6 : i + 20] = b"\xff" * 14  # en-tête TIFF détruit
     resultat = valider(bytes(donnees))
     assert (resultat.largeur, resultat.hauteur) == (60, 30)  # non tourné, accepté
+
+
+# --- X5b : segments APP1 et APP2 retirés AVANT l'ouverture par Pillow ------------------------------------------------
+
+DONNEES_INDISCRETES = [JPEG_INDISCRET, JPEG_INDISCRET_DPI, MPO_INDISCRET]
+IDENTIFIANTS = ["jpeg_sans_dpi", "jpeg_avec_dpi", "mpo"]
+
+
+@pytest.mark.parametrize("donnees", DONNEES_INDISCRETES, ids=IDENTIFIANTS)
+def test_aucun_enregistrement_ni_valeur_de_test_dans_les_journaux_debug(caplog, donnees):
+    caplog.set_level(logging.DEBUG)
+    valider(donnees)
+    enregistrements = caplog.get_records("call")
+    assert [r.name for r in enregistrements if r.name.startswith("PIL.TiffImagePlugin")] == []
+    texte = " ".join(r.getMessage() for r in enregistrements)
+    for valeur in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST):
+        assert valeur not in texte
+
+
+@pytest.mark.parametrize("donnees", DONNEES_INDISCRETES, ids=IDENTIFIANTS)
+def test_aucun_analyseur_tiff_n_est_ouvert_pendant_valider(monkeypatch, donnees):
+    from PIL import TiffImagePlugin
+
+    appels = []
+    original = TiffImagePlugin.ImageFileDirectory_v2.load
+    monkeypatch.setattr(
+        TiffImagePlugin.ImageFileDirectory_v2, "load", lambda self, *a, **k: appels.append(1) or original(self, *a, **k)
+    )
+    resultat = valider(donnees)
+    assert appels == [] and (resultat.largeur, resultat.hauteur) == (30, 60)  # orientation 6 toujours appliquée
+
+
+def _segments(donnees: bytes) -> list[tuple[int, bytes]]:
+    """(marqueur, segment entier) jusqu'à SOS."""
+    resultat, i = [], 2
+    while donnees[i + 1] != 0xDA:
+        (n,) = struct.unpack(">H", donnees[i + 2 : i + 4])
+        resultat.append((donnees[i + 1], donnees[i : i + 2 + n]))
+        i += 2 + n
+    return resultat
+
+
+@pytest.mark.parametrize("donnees", DONNEES_INDISCRETES, ids=IDENTIFIANTS)
+def test_le_retrait_enleve_app1_et_app2_et_garde_le_reste(donnees):
+    avant = {m for m, _ in _segments(donnees)}
+    assert 0xE1 in avant and (0xE2 in avant or donnees is not MPO_INDISCRET)
+    net, exif = ie._retirer_app1_app2(donnees)
+    apres = _segments(net)
+    assert {m for m, _ in apres} & {0xE1, 0xE2} == set()
+    assert [s for m, s in apres] == [s for m, s in _segments(donnees) if m not in (0xE1, 0xE2)]  # reste identique
+    assert net[net.index(b"\xff\xda") :] == donnees[donnees.index(b"\xff\xda") :]  # données après SOS intactes
+    assert exif is not None and exif.startswith(b"Exif\x00\x00") and ie._orientation(exif) == 6
+    assert APPAREIL_IMAGE_TEST.encode() not in net[: net.index(b"\xff\xda")]  # (un MPO garde sa 2e image après EOI)
+
+
+def test_le_mpo_porte_bien_un_app2_avant_le_retrait():
+    assert 0xE2 in {m for m, _ in _segments(MPO_INDISCRET)}
+    net, _ = ie._retirer_app1_app2(MPO_INDISCRET)
+    assert Image.open(BytesIO(net)).format == "JPEG"  # devenu un JPEG d'une image
+
+
+def test_seul_le_premier_app1_exif_fournit_l_orientation():
+    def app1(charge: bytes) -> bytes:
+        return b"\xff\xe1" + struct.pack(">H", len(charge) + 2) + charge
+
+    tiff = lambda v: (b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00" + struct.pack("<H", v) + b"\x00\x00\x00\x00\x00\x00")  # noqa: E731
+    base = jpeg((64, 48))
+    xmp = app1(b"http://ns.adobe.com/xap/1.0/\x00<x/>")
+    deux = base[:2] + xmp + app1(b"Exif\x00\x00" + tiff(3)) + app1(b"Exif\x00\x00" + tiff(8)) + base[2:]
+    net, exif = ie._retirer_app1_app2(deux)
+    assert ie._orientation(exif) == 3 and b"xap" not in net and net == base  # XMP (APP1) retiré aussi
+
+
+def test_app0_app14_tables_et_marqueurs_autonomes_sont_recopies():
+    base = jpeg((64, 48))
+    autonomes = b"\xff\x01\xff\xd3\xff\xff\xff\xff"  # TEM, RST3, puis remplissage FF avant le marqueur suivant
+    donnees = base[:2] + autonomes[:4] + base[2:]
+    net, exif = ie._retirer_app1_app2(donnees)
+    assert exif is None and net[:6] == b"\xff\xd8\xff\x01\xff\xd3" and net[6:] == base[2:]
+    avec_remplissage = base[:2] + b"\xff\xff\xff" + base[2:]
+    assert ie._retirer_app1_app2(avec_remplissage)[0] == base  # le remplissage FF est admis (et non recopié)
+    assert valider(base).largeur == 64
+
+
+def test_cmyk_adobe_app14_conserve_reste_sombre():
+    donnees = enregistrer(Image.new("CMYK", (40, 30), (0, 0, 0, 255)), "JPEG")
+    assert 0xEE in {m for m, _ in _segments(donnees)}  # APP14 d'Adobe présent
+    assert 0xEE in {m for m, _ in _segments(ie._retirer_app1_app2(donnees)[0])}
+    assert max(ouvrir(valider(donnees)).getpixel((5, 5))) < 80
+
+
+def test_les_octets_qui_ne_sont_pas_un_jpeg_sont_rendus_tels_quels():
+    for donnees in (png((64, 48)), b"", b"\xff", b"GIF89a", b"\xff\xd9"):
+        assert ie._retirer_app1_app2(donnees) == (donnees, None)
+
+
+def _jpeg_avec(apres_soi: bytes) -> bytes:
+    return b"\xff\xd8" + apres_soi
+
+
+STRUCTURES_HOSTILES = {
+    "longueur_0": _jpeg_avec(b"\xff\xe1\x00\x00" + b"Exif\x00\x00" + b"\xff\xda\x00\x02"),
+    "longueur_1": _jpeg_avec(b"\xff\xe2\x00\x01" + b"\xff\xda\x00\x02"),
+    "longueur_au_dela_de_la_fin": _jpeg_avec(b"\xff\xe1\xff\xff" + b"Exif\x00\x00" * 4),
+    "longueur_au_dela_d_un_octet": _jpeg_avec(b"\xff\xe0\x00\x0b" + b"JFIF\x00"),
+    "longueur_tronquee": _jpeg_avec(b"\xff\xe1\x00"),
+    "octet_autre_que_ff": _jpeg_avec(b"\x00\xe1\x00\x02\xff\xda\x00\x02"),
+    "octet_autre_que_ff_apres_segment": _jpeg_avec(b"\xff\xe0\x00\x02" + b"\x12\x34"),
+    "coupe_avant_sos": _jpeg_avec(b"\xff\xe0\x00\x04\x00\x00"),
+    "coupe_apres_soi": _jpeg_avec(b""),
+    "coupe_apres_ff": _jpeg_avec(b"\xff"),
+    "dix_mille_segments_vides": _jpeg_avec(b"\xff\xfe\x00\x02" * 10_000),
+    "remplissage_sans_fin": _jpeg_avec(b"\xff" * 5000),
+}
+
+
+@pytest.mark.parametrize("nom", sorted(STRUCTURES_HOSTILES))
+def test_structures_jpeg_hostiles_code_illisible_sans_autre_exception(nom):
+    donnees = STRUCTURES_HOSTILES[nom]
+    assert len(donnees) <= ie.TAILLE_MAX_IMAGE
+    with pytest.raises(ErreurImage) as e:
+        ie._retirer_app1_app2(donnees)
+    assert e.value.code == "illisible"
+    assert refus(donnees) == "illisible"
+
+
+def test_la_longueur_d_un_segment_est_controlee_avant_toute_copie():
+    """Un APP1 déclaré plus long que les octets restants est refusé, il n'est pas lu en silence (borne exacte)."""
+    base = jpeg((64, 48))
+    exact = base[:2] + b"\xff\xe1\x00\x06ABCD" + base[2:]
+    assert ie._retirer_app1_app2(exact)[0] == base
+    trop_long = base[:2] + b"\xff\xe1\x00\x07ABCD" + base[2:]  # un octet de plus que déclaré : avale le FF suivant
+    assert refus(trop_long) == "illisible"
+    seul = b"\xff\xd8\xff\xe1\x00\x06ABCD"
+    assert refus(seul + b"") == "illisible"  # fin atteinte sans SOS ni EOI
+    assert refus(b"\xff\xd8\xff\xe1\x00\x07ABCD") == "illisible"  # segment dépasse la fin de 1 octet
+
+
+def test_la_taille_est_controlee_avant_le_parcours_des_segments():
+    assert refus(b"\xff\xd8" + b"\xff\xfe\x00\x02" * (ie.TAILLE_MAX_IMAGE // 4)) == "taille"
+
+
+def test_aucune_tranche_ne_depasse_la_fin_des_octets_la_longueur_est_controlee_avant_la_copie():
+    """Garde structurelle (espion) : la borne de longueur et l'échec ultérieur « octet autre que FF » se recouvrent
+    (sans le contrôle, le refus vient quand même au tour suivant) ; seul l'espion sépare les deux protections."""
+
+    class Espion(bytes):
+        tranches: list = []
+
+        def __getitem__(self, cle):
+            if isinstance(cle, slice):
+                Espion.tranches.append((cle.start, cle.stop, len(self)))
+            return bytes.__getitem__(self, cle)
+
+    base = jpeg((64, 48))
+    for donnees in (base[:2] + b"\xff\xe1\x00\x07ABCD", base[:2] + b"\xff\xe1\xff\xffABCD", base[:2] + b"\xff\xe1\x00\x06ABCD"):
+        Espion.tranches = []
+        suite = Espion(donnees)
+        try:
+            ie._retirer_app1_app2(suite)
+        except ErreurImage:
+            pass
+        assert all(stop is None or stop <= taille for _, stop, taille in Espion.tranches), (donnees, Espion.tranches)
+    assert any(stop is not None and stop > 2 for _, stop, _ in Espion.tranches)  # dernier cas (valide) : l'espion voit des tranches

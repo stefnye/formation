@@ -591,12 +591,54 @@ def test_logo_a_gauche_dans_son_cadre_proportions_conservees():
     assert abscisses[ORGANISME_TEST] > x + largeur and abscisses["Feuille d'émargement"] > x + largeur
 
 
-@pytest.mark.parametrize("taille, attendu_mm", [((100, 300), (20 / 3, 20)), ((1200 // 4, 150), (40, 20)), ((60, 60), (20, 20))])
+@pytest.mark.parametrize("taille, attendu_mm", [((100, 300), (20 / 3, 20)), ((1200 // 4, 150), (40, 20)), ((600, 600), (20, 20))])
 def test_logo_hauteur_ou_largeur_limitante(taille, attendu_mm):
     octets = construire_images(feuilles=[feuille([])], logo=png_rgb(taille))
     (_, _, largeur, hauteur), = poses_en_couleur(octets, 0)
     assert (largeur / MM, hauteur / MM) == pytest.approx(attendu_mm, abs=0.2)
     assert largeur <= 45 * MM + 0.5 and hauteur <= 20 * MM + 0.5
+
+
+def _mm_par_pixel(ppp=150):
+    return 25.4 / ppp
+
+
+@pytest.mark.parametrize(
+    "taille, attendu_mm",
+    [
+        ((100, 40), (100 * 25.4 / 150, 40 * 25.4 / 150)),  # 16,9 x 6,8 mm : non agrandi jusqu'au cadre
+        ((60, 60), (60 * 25.4 / 150, 60 * 25.4 / 150)),  # 10,2 x 10,2 mm
+    ],
+)
+def test_petit_logo_jamais_agrandi_au_dela_de_150_ppp(taille, attendu_mm):
+    octets = construire_images(feuilles=[feuille([])], logo=png_rgb(taille))
+    (_, _, largeur, hauteur), = poses_en_couleur(octets, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx(attendu_mm, abs=0.1)
+
+
+def test_logo_borne_exacte_266_pixels_de_large_pour_45_mm():
+    assert pdf.RESOLUTION_MIN_PPP == 150
+    # 266 px a 150 ppp = 45,04 mm : le cadre (45 mm) limite ; 265 px = 44,87 mm : le plafond limite.
+    (_, _, l266, _), = poses_en_couleur(construire_images(feuilles=[feuille([])], logo=png_rgb((266, 50))), 0)
+    (_, _, l265, _), = poses_en_couleur(construire_images(feuilles=[feuille([])], logo=png_rgb((265, 50))), 0)
+    assert l266 / MM == pytest.approx(45, abs=0.02)
+    assert l265 / MM == pytest.approx(265 * 25.4 / 150, abs=0.02) and l265 / MM < 44.9
+
+
+def test_logo_grand_limite_par_le_cadre_pas_par_le_plafond():
+    (_, _, largeur, hauteur), = poses_en_couleur(construire_images(feuilles=[feuille([])], logo=png_rgb((600, 600))), 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx((20, 20), abs=0.1)
+
+
+def test_cachet_jamais_agrandi_au_dela_de_150_ppp_et_limite_par_le_cadre():
+    petit = construire_images(imprimer=True, logo=None, cachet=png_rgb((100, 100), (30, 200, 30)), feuilles=[feuille([])])
+    (_, _, largeur, hauteur), = poses_en_couleur(petit, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx((100 * 25.4 / 150,) * 2, abs=0.1)  # 16,9 mm, pas 35
+    grand = construire_images(imprimer=True, logo=None, cachet=png_rgb((600, 600), (30, 200, 30)), feuilles=[feuille([])])
+    (_, _, largeur, hauteur), = poses_en_couleur(grand, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx((35, 35), abs=0.1)
+    (_, _, l206, _), = poses_en_couleur(construire_images(imprimer=True, logo=None, cachet=png_rgb((207, 207), (30, 200, 30)), feuilles=[feuille([])]), 0)
+    assert l206 / MM == pytest.approx(35, abs=0.02)  # 207 px = 35,05 mm : le cadre limite
 
 
 def test_sans_logo_l_entete_est_celui_de_x2():
@@ -650,7 +692,7 @@ def test_cachet_imprime_sur_la_derniere_page_de_chaque_feuille():
     assert [len(images_rgb(p)) for p in pages] == [0, 1, 1, 1]  # A : page 2 ; B : page 3 ; C : page 4
     assert nombre_images(octets) == 1  # un seul objet pour trois impressions
     (x, y, largeur, hauteur), = poses_en_couleur(octets, 1)
-    assert largeur == pytest.approx(35 * MM, abs=0.5) and hauteur == pytest.approx(35 * MM, abs=0.5)
+    assert largeur == pytest.approx(96, abs=0.5) and hauteur == pytest.approx(96, abs=0.5)  # 200 px a 150 ppp = 33,9 mm (X2c ; 35 mm avant)
     assert x >= pdf.MARGE + pdf.CASE_FORMATEUR[0] - 0.5  # à droite de la case de signature
 
 
@@ -671,7 +713,7 @@ def test_cachet_seul_sans_case_de_signature():
     octets = construire_images(imprimer=True, logo=None, case=False, feuilles=[feuille([])])
     assert "Signature du formateur" not in texte(octets)
     (x, _, largeur, _), = poses_en_couleur(octets, 0)
-    assert largeur == pytest.approx(35 * MM, abs=0.5)
+    assert largeur == pytest.approx(200 * 72 / 150, abs=0.5)  # 200 px a 150 ppp = 33,9 mm (X2c ; 35 mm avant)
     assert x >= pdf.MARGE + pdf.CASE_FORMATEUR[0] - 0.5  # même place qu'à droite de la case
 
 
