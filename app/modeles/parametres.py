@@ -1,6 +1,6 @@
 """Paramètres de l'en-tête des feuilles PDF (table à une ligne, conception 2.5, 2.5 bis, F12, F28, F29, F40, F42).
 
-SQL paramétré uniquement. Les images (logo, cachet) sont dans `modeles/images_entete.py`, jamais ici.
+SQL paramétré uniquement. Le logo et le cachet ont leur propre modèle : jamais lus ici.
 """
 
 from __future__ import annotations
