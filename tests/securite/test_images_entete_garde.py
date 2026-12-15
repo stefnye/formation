@@ -1,0 +1,349 @@
+"""Garde (analyse du source) : images d'en-tête (logo, cachet) : lecteurs de `png`, envoi de fichier, Pillow (M31, F25 à F27, F33).
+
+Règles sur tous les fichiers de `app/` :
+(a) la colonne `png` de `images_entete` n'est lue (`SELECT`, `RETURNING`) que dans `lire_png` de
+    `modeles/images_entete.py` ; le nom de la table n'apparaît ailleurs que dans ce modèle et dans `db.py` (schéma) ;
+(b) `lire_png` n'est référencée que par `routes/parametres.py` et `routes/exports.py` (appel, import, alias, `getattr`) ;
+(c) aucun attribut `.filename`, `.content_type` ni `.headers` dans `app/routes/` (nom et type déclarés par le client
+    ne sont jamais lus) ; pas non plus de `getattr(…, "filename")` ;
+(d) dans `services/images_entete.py`, tout `Image.open` porte `formats=["PNG", "JPEG"]` littéral ; le module reste pur
+    (aucun import de base, de réseau ni de système de fichiers, aucun `open(`) ;
+(e) aucune affectation de `Image.MAX_IMAGE_PIXELS`, `ImageFile.LOAD_TRUNCATED_IMAGES` ni `PngImagePlugin.MAX_TEXT_*`
+    hors de `services/signatures.py`.
+Limites connues : une requête SQL construite par concaténation de morceaux ne contient plus le motif entier (les
+requêtes sont des constantes, garde M6) ; un alias d'un appel (`f = lire_png`) est vu par le nom, pas suivi.
+Chaque branche du détecteur a un témoin fautif qui ne passe que par elle (test_detecteur_*), et un témoin sain.
+"""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+RACINE = Path(__file__).resolve().parents[2] / "app"
+MODELE = "modeles/images_entete.py"
+SERVICE = "services/images_entete.py"
+SIGNATURES = "services/signatures.py"
+FONCTION_LECTURE = "lire_png"
+FICHIERS_DE_LA_TABLE = {MODELE, "db.py"}
+FICHIERS_LECTEURS = {"routes/parametres.py", "routes/exports.py"}
+ATTRIBUTS_UPLOAD = {"filename", "content_type", "headers"}
+REGLAGES_PILLOW = {"MAX_IMAGE_PIXELS", "LOAD_TRUNCATED_IMAGES"}
+MODULES_INTERDITS_AU_SERVICE = {"sqlite3", "os", "pathlib", "shutil", "socket", "urllib", "http", "requests", "httpx",
+                                "fastapi", "starlette", "app"}
+
+LECTURE_PNG = re.compile(r"\bSELECT\b[^;]*\bpng\b", re.IGNORECASE | re.DOTALL)
+RETOUR_PNG = re.compile(r"\bRETURNING\b[^;]*(\bpng\b|\*)", re.IGNORECASE | re.DOTALL)
+COMPTE_ETOILE = re.compile(r"\(\s*\*\s*\)")
+SELECT_ETOILE_TABLE = re.compile(r"\bSELECT\b[^;]*\*[^;]*\bimages_entete\b", re.IGNORECASE | re.DOTALL)
+TABLE = re.compile(r"\bimages_entete\b")
+
+LECTURE_HORS_LECTEUR = "select_png_hors_lire_png"
+RETOUR_HORS_LECTEUR = "returning_png_hors_lire_png"
+TABLE_HORS_MODELE = "table_hors_modele"
+LECTEUR_HORS_ROUTES = "lire_png_hors_routes_autorisees"
+ATTRIBUT_UPLOAD = "attribut_d_upload_dans_routes"
+GETATTR_UPLOAD = "getattr_d_upload_dans_routes"
+OPEN_SANS_FORMATS = "image_open_sans_formats"
+OPEN_FORMATS_AUTRES = "image_open_formats_non_litteraux"
+OPEN_IMPORTE = "open_importe_de_pil"
+SERVICE_IMPURE_IMPORT = "service_import_interdit"
+SERVICE_IMPURE_OPEN = "service_open_fichier"
+REGLAGE_AFFECTE = "reglage_global_de_pillow_affecte"
+REGLAGE_SETATTR = "reglage_global_de_pillow_setattr"
+
+
+def _chaine_est_reglage(nom: str) -> bool:
+    return nom in REGLAGES_PILLOW or nom.startswith("MAX_TEXT_")
+
+
+def _lit_png(chaine: str) -> bool:
+    return bool(LECTURE_PNG.search(chaine) or SELECT_ETOILE_TABLE.search(COMPTE_ETOILE.sub("()", chaine)))
+
+
+class _Analyse(ast.NodeVisitor):
+    def __init__(self, chemin: str) -> None:
+        self.chemin = chemin
+        self.pile: list[str] = []
+        self.violations: list[str] = []
+        self.appels_open = 0
+
+    # contexte ---------------------------------------------------------------------------------------
+    def visit_FunctionDef(self, n):
+        self.pile.append(n.name)
+        self.generic_visit(n)
+        self.pile.pop()
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def _dans_lecteur(self) -> bool:
+        return self.chemin == MODELE and FONCTION_LECTURE in self.pile
+
+    # (a) et (b) : chaînes et références --------------------------------------------------------------
+    def visit_Constant(self, n):
+        if isinstance(n.value, str):
+            chaine = n.value
+            if not self._dans_lecteur():
+                if _lit_png(chaine):
+                    self.violations.append(LECTURE_HORS_LECTEUR)
+                if RETOUR_PNG.search(chaine):
+                    self.violations.append(RETOUR_HORS_LECTEUR)
+            if TABLE.search(chaine) and self.chemin not in FICHIERS_DE_LA_TABLE:
+                self.violations.append(TABLE_HORS_MODELE)
+            if chaine == FONCTION_LECTURE and self._refuse_lecteur():
+                self.violations.append(LECTEUR_HORS_ROUTES)
+
+    def _refuse_lecteur(self) -> bool:
+        return self.chemin != MODELE and self.chemin not in FICHIERS_LECTEURS
+
+    def visit_Name(self, n):
+        if n.id == FONCTION_LECTURE and self._refuse_lecteur():
+            self.violations.append(LECTEUR_HORS_ROUTES)
+
+    # (c) ---------------------------------------------------------------------------------------------
+    def visit_Attribute(self, n):
+        if n.attr == FONCTION_LECTURE and self._refuse_lecteur():
+            self.violations.append(LECTEUR_HORS_ROUTES)
+        if self.chemin.startswith("routes/") and n.attr in ATTRIBUTS_UPLOAD:
+            self.violations.append(ATTRIBUT_UPLOAD)
+        self.generic_visit(n)
+
+    def visit_Call(self, n: ast.Call):
+        f = n.func
+        if isinstance(f, ast.Name) and f.id == "getattr" and self.chemin.startswith("routes/"):
+            if len(n.args) >= 2 and isinstance(n.args[1], ast.Constant) and n.args[1].value in ATTRIBUTS_UPLOAD:
+                self.violations.append(GETATTR_UPLOAD)
+        # (d)
+        if self.chemin == SERVICE:
+            if isinstance(f, ast.Attribute) and f.attr == "open" and isinstance(f.value, ast.Name) and f.value.id == "Image":
+                self.appels_open += 1
+                formats = next((k.value for k in n.keywords if k.arg == "formats"), None)
+                if formats is None:
+                    self.violations.append(OPEN_SANS_FORMATS)
+                elif not (
+                    isinstance(formats, ast.List)
+                    and [e.value if isinstance(e, ast.Constant) else None for e in formats.elts] == ["PNG", "JPEG"]
+                ):
+                    self.violations.append(OPEN_FORMATS_AUTRES)
+            elif isinstance(f, ast.Name) and f.id == "open":
+                self.violations.append(SERVICE_IMPURE_OPEN)
+        # (e)
+        if isinstance(f, ast.Name) and f.id == "setattr" and len(n.args) >= 2:
+            nom = n.args[1]
+            if isinstance(nom, ast.Constant) and isinstance(nom.value, str) and _chaine_est_reglage(nom.value):
+                if self.chemin != SIGNATURES:
+                    self.violations.append(REGLAGE_SETATTR)
+        self.generic_visit(n)
+
+    # (e) ---------------------------------------------------------------------------------------------
+    def _cibles(self, cibles):
+        if self.chemin == SIGNATURES:
+            return
+        for c in cibles:
+            for sous in ast.walk(c):
+                if isinstance(sous, ast.Attribute) and _chaine_est_reglage(sous.attr):
+                    self.violations.append(REGLAGE_AFFECTE)
+                    return
+
+    def visit_Assign(self, n):
+        self._cibles(n.targets)
+        self.generic_visit(n)
+
+    def visit_AugAssign(self, n):
+        self._cibles([n.target])
+        self.generic_visit(n)
+
+    def visit_AnnAssign(self, n):
+        self._cibles([n.target])
+        self.generic_visit(n)
+
+    # imports : (b), (d) ------------------------------------------------------------------------------
+    def visit_ImportFrom(self, n):
+        if any(a.name == FONCTION_LECTURE for a in n.names) and self._refuse_lecteur():
+            self.violations.append(LECTEUR_HORS_ROUTES)
+        if self.chemin == SERVICE:
+            module = (n.module or "").split(".")
+            if module[0] == "PIL" and any(a.name == "open" for a in n.names):
+                self.violations.append(OPEN_IMPORTE)
+            if n.level == 0 and module[0] in MODULES_INTERDITS_AU_SERVICE:
+                self.violations.append(SERVICE_IMPURE_IMPORT)
+
+    def visit_Import(self, n):
+        if self.chemin == SERVICE and any(a.name.split(".")[0] in MODULES_INTERDITS_AU_SERVICE for a in n.names):
+            self.violations.append(SERVICE_IMPURE_IMPORT)
+
+
+def analyser(source: str, chemin: str) -> _Analyse:
+    analyse = _Analyse(chemin)
+    analyse.visit(ast.parse(source))
+    return analyse
+
+
+def violations(source: str, chemin: str = "services/autre.py") -> set[str]:
+    return set(analyser(source, chemin).violations)
+
+
+# --- le code réel --------------------------------------------------------------------------------------
+
+
+def _fichiers() -> dict[str, str]:
+    fichiers = {f.relative_to(RACINE).as_posix(): f.read_text(encoding="utf-8") for f in sorted(RACINE.rglob("*.py"))}
+    assert len(fichiers) >= 25 and MODELE in fichiers and SERVICE in fichiers and SIGNATURES in fichiers
+    assert any(c.startswith("routes/") for c in fichiers) and "db.py" in fichiers  # le parcours ne passe pas à vide
+    return fichiers
+
+
+def test_app_respecte_la_garde_des_images_d_entete():
+    fichiers = _fichiers()
+    fautifs = {c: sorted(violations(s, c)) for c, s in fichiers.items() if violations(s, c)}
+    assert fautifs == {}
+
+
+def test_la_garde_voit_les_points_reels():
+    """Le détecteur n'est pas aveugle : il compte ce qui existe réellement (un renommage les ferait disparaître)."""
+    fichiers = _fichiers()
+    assert "def lire_png(" in fichiers[MODELE]
+    assert _lit_png("SELECT png FROM images_entete WHERE nature = ?")  # la requête réelle du lecteur est reconnue
+    analyse = analyser(fichiers[SERVICE], SERVICE)
+    assert analyse.appels_open >= 2 and analyse.violations == []
+    assert analyser(fichiers[MODELE], MODELE).violations == []
+    assert any("SELECT png" in c.value for c in ast.walk(ast.parse(fichiers[MODELE])) if isinstance(c, ast.Constant) and isinstance(c.value, str))
+
+
+def test_les_reglages_de_pillow_ne_sont_affectes_que_par_signatures():
+    fichiers = _fichiers()
+    affectes = {c for c, s in fichiers.items() if re.search(r"(MAX_IMAGE_PIXELS|LOAD_TRUNCATED_IMAGES|MAX_TEXT_\w+)\s*[-+]?=", s)}
+    assert affectes <= {SIGNATURES}
+    assert SIGNATURES in affectes  # l'affectation existe : la règle (e) a un objet
+
+
+# --- détecteur : un témoin fautif par branche, un témoin sain ---------------------------------------------------
+
+LECTEUR_SAIN = (
+    "def lire_png(connexion, nature):\n"
+    "    return connexion.execute('SELECT png FROM images_entete WHERE nature = ?', (nature,)).fetchone()\n"
+)
+SERVICE_SAIN = (
+    "from io import BytesIO\nfrom PIL import Image\n"
+    "def f(o):\n    return Image.open(BytesIO(o), formats=['PNG', 'JPEG'])\n"
+)
+
+
+def test_detecteur_temoins_sains():
+    assert violations(LECTEUR_SAIN, MODELE) == set()
+    assert violations(SERVICE_SAIN, SERVICE) == set()
+    assert violations("lire_png(c, 'logo')\nm.lire_png(c, 'cachet')\nfrom app.modeles.images_entete import lire_png", "routes/parametres.py") == set()
+    assert violations("from app.modeles.images_entete import lire_png", "routes/exports.py") == set()
+    assert violations("SELECT nature, largeur, hauteur FROM images_entete".join(["x = '", "'"]), MODELE) == set()
+    assert violations("x = 'SELECT COUNT(*) FROM images_entete'", MODELE) == set()
+    assert violations("x = 'image/png'\ny = 'data:image/png;base64,'\nz = 'signature_png'", "routes/exports.py") == set()
+    assert violations("Image.MAX_IMAGE_PIXELS = 1\nPngImagePlugin.MAX_TEXT_CHUNK = 2\nImageFile.LOAD_TRUNCATED_IMAGES = True", SIGNATURES) == set()
+    assert violations("x = reponse.status\nrequete.url", "routes/parametres.py") == set()
+    assert violations("y = autre.headers\nautre.filename", "securite/entetes.py") == set()  # hors routes/ : non visé
+    assert violations("x = Image.MAX_IMAGE_PIXELS\nprint(ImageFile.LOAD_TRUNCATED_IMAGES)", "services/pdf.py") == set()  # lecture seule
+    assert violations("import io\nfrom PIL import Image, ImageOps\nfrom dataclasses import dataclass\nfrom app.x import y".replace("from app.x import y", ""), SERVICE) == set()
+
+
+def test_detecteur_select_png_hors_du_lecteur():
+    q = "'SELECT png FROM images_entete WHERE nature = ?'"
+    assert violations(f"def autre(c):\n    return c.execute({q})", MODELE) == {LECTURE_HORS_LECTEUR}  # autre fonction du modèle
+    assert violations(f"x = {q}", MODELE) == {LECTURE_HORS_LECTEUR}  # niveau module
+    assert violations(f"def lire_png(c):\n    return c.execute({q})", "services/autre.py") == {LECTURE_HORS_LECTEUR, TABLE_HORS_MODELE}
+    assert violations(f"def lire_png(c):\n    return c.execute({q})", "db.py") == {LECTURE_HORS_LECTEUR}  # même nom, autre fichier
+    assert violations("x = 'select\\n  largeur, PNG\\nfrom images_entete'", MODELE) == {LECTURE_HORS_LECTEUR}
+    assert violations("x = 'SELECT length(png) FROM images_entete'", MODELE) == {LECTURE_HORS_LECTEUR}
+
+
+def test_detecteur_select_etoile_de_la_table():
+    assert violations("def f(c):\n    c.execute('SELECT * FROM images_entete')", MODELE) == {LECTURE_HORS_LECTEUR}
+    assert violations("def f(c):\n    c.execute('SELECT i.* FROM images_entete i')", MODELE) == {LECTURE_HORS_LECTEUR}
+
+
+def test_detecteur_returning_png():
+    assert violations("def f(c):\n    c.execute('DELETE FROM images_entete WHERE nature = ? RETURNING png')", MODELE) == {RETOUR_HORS_LECTEUR}
+    assert violations("def f(c):\n    c.execute('INSERT INTO images_entete (nature) VALUES (?) RETURNING *')", MODELE) == {RETOUR_HORS_LECTEUR}
+
+
+def test_detecteur_table_nommee_hors_du_modele():
+    assert violations("x = 'DELETE FROM images_entete'", "services/autre.py") == {TABLE_HORS_MODELE}
+    assert violations("x = 'DELETE FROM images_entete'", "routes/parametres.py") == {TABLE_HORS_MODELE}
+    assert violations("x = 'DELETE FROM images_entete'", "db.py") == set()
+
+
+def test_detecteur_lire_png_hors_des_routes_autorisees():
+    for chemin in ("routes/formations.py", "services/pdf.py", "modeles/parametres.py", "securite/sessions.py", "main.py"):
+        assert violations("x = lire_png(c, 'logo')", chemin) == {LECTEUR_HORS_ROUTES}, chemin  # Name
+    assert violations("x = images_entete.lire_png(c, 'logo')", "routes/kiosque.py") == {LECTEUR_HORS_ROUTES}  # Attribute
+    assert violations("from app.modeles.images_entete import lire_png as lire", "routes/public.py") == {LECTEUR_HORS_ROUTES}  # import
+    assert violations("from app.modeles import images_entete\nf = getattr(images_entete, 'lire_png')", "routes/public.py") == {LECTEUR_HORS_ROUTES}  # chaîne
+
+
+def test_detecteur_attributs_d_upload_dans_routes():
+    for attribut in ("filename", "content_type", "headers"):
+        assert violations(f"nom = fichier.{attribut}", "routes/parametres.py") == {ATTRIBUT_UPLOAD}, attribut
+    assert violations("x = fichier.file.read(10)\nf = fichier.size", "routes/parametres.py") == set()
+
+
+def test_detecteur_getattr_d_upload_dans_routes():
+    assert violations("n = getattr(fichier, 'filename', '')", "routes/parametres.py") == {GETATTR_UPLOAD}
+    assert violations("n = getattr(fichier, 'content_type')", "routes/exports.py") == {GETATTR_UPLOAD}
+    assert violations("n = getattr(fichier, 'filename', '')", "services/autre.py") == set()
+    assert violations("n = getattr(fichier, 'file')", "routes/parametres.py") == set()
+
+
+def test_detecteur_image_open_sans_formats():
+    assert violations("def f(o):\n    return Image.open(BytesIO(o))", SERVICE) == {OPEN_SANS_FORMATS}
+    assert violations("def f(o):\n    return Image.open(BytesIO(o), 'r')", SERVICE) == {OPEN_SANS_FORMATS}
+
+
+def test_detecteur_image_open_formats_non_litteraux():
+    base = "def f(o):\n    return Image.open(BytesIO(o), formats={})"
+    for formats in ("FORMATS", "['PNG']", "['PNG', 'JPEG', 'GIF']", "['JPEG', 'PNG']", "None", "('PNG', 'JPEG')", "['PNG', FORMAT]"):
+        assert violations(base.format(formats), SERVICE) == {OPEN_FORMATS_AUTRES}, formats
+
+
+def test_detecteur_image_open_dans_un_autre_fichier_n_est_pas_vise():
+    assert violations("def f(o):\n    return Image.open(BytesIO(o))", "services/pdf.py") == set()
+
+
+def test_detecteur_open_importe_de_pil_dans_le_service():
+    assert violations("from PIL.Image import open as ouvrir", SERVICE) == {OPEN_IMPORTE}
+    assert violations("from PIL import open", SERVICE) == {OPEN_IMPORTE}
+
+
+@pytest.mark.parametrize("source", ["import sqlite3", "import os.path", "from sqlite3 import connect", "from app import db",
+                                    "from app.modeles import parametres", "import socket", "from pathlib import Path",
+                                    "from fastapi import Request", "import httpx", "from urllib.request import urlopen"])
+def test_detecteur_service_impur_par_import(source):
+    assert violations(source, SERVICE) == {SERVICE_IMPURE_IMPORT}
+    assert violations(source, "services/autre.py") == set()
+
+
+def test_detecteur_service_impur_par_open_de_fichier():
+    assert violations("def f(c):\n    return open(c, 'rb').read()", SERVICE) == {SERVICE_IMPURE_OPEN}
+    assert violations("def f(c):\n    return open(c, 'rb').read()", "services/autre.py") == set()
+
+
+def test_detecteur_reglage_global_affecte():
+    for source in ("Image.MAX_IMAGE_PIXELS = None", "PIL.Image.MAX_IMAGE_PIXELS = 10", "ImageFile.LOAD_TRUNCATED_IMAGES = True",
+                   "PngImagePlugin.MAX_TEXT_CHUNK = 10**9", "PngImagePlugin.MAX_TEXT_MEMORY += 1",
+                   "Image.MAX_IMAGE_PIXELS: int = 5", "ImageFile.LOAD_TRUNCATED_IMAGES, x = True, 1"):
+        assert violations(source, "services/images_entete.py") == {REGLAGE_AFFECTE}, source
+        assert violations(source, "routes/parametres.py") == {REGLAGE_AFFECTE}, source
+    assert violations("Image.MAX_IMAGE_PIXELS = None", SIGNATURES) == set()
+
+
+def test_detecteur_reglage_global_par_setattr():
+    assert violations("setattr(Image, 'MAX_IMAGE_PIXELS', None)", "services/pdf.py") == {REGLAGE_SETATTR}
+    assert violations("setattr(ImageFile, 'LOAD_TRUNCATED_IMAGES', True)", "services/pdf.py") == {REGLAGE_SETATTR}
+    assert violations("setattr(PngImagePlugin, 'MAX_TEXT_CHUNK', 1)", "services/pdf.py") == {REGLAGE_SETATTR}
+    assert violations("setattr(Image, 'MAX_IMAGE_PIXELS', None)", SIGNATURES) == set()
+    assert violations("setattr(objet, 'autre', 1)", "services/pdf.py") == set()
+
+
+@pytest.mark.parametrize("source", ["x = 1", "def lire(c):\n    return 'SELECT nature FROM images'", "Image.new('RGB', (1, 1))",
+                                    "lire_png_autre(c)", "x = 'png'"])
+def test_detecteur_pas_de_faux_positif_sur_du_code_voisin(source):
+    assert violations(source, "routes/parametres.py") == set()
+    assert violations(source, "services/autre.py") == set()

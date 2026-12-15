@@ -472,3 +472,308 @@ def test_repr_sans_donnee_personnelle():
     e = entete()
     for objet in (ligne, f, e):
         assert "Secret" not in repr(objet) and NOM_FORMATEUR_TEST not in repr(objet) and "PNG" not in repr(objet)
+
+
+# --- 9. Logo, cachet et numéro de déclaration d'activité (F36, M31, M32 ; X2b) ---------------------
+
+NUMERO_TEST = "11 75 12345 75"
+LIBELLE_NUMERO_TEST = "N° de déclaration d'activité : 11 75 12345 75"
+MM = 72 / 25.4
+
+
+def png_rgb(taille=(300, 100), couleur=(200, 30, 30), mode="RGB", format="PNG") -> bytes:
+    """Image d'en-tête fabriquée par Pillow ; `couleur` distingue le logo du cachet (ReportLab fusionne les identiques)."""
+    image = Image.new(mode, taille, couleur if mode == "RGB" else (*couleur, 255))
+    ImageDraw.Draw(image).line([(0, 0), (taille[0] - 1, taille[1] - 1)], fill=(0, 0, 0) if mode == "RGB" else (0, 0, 0, 255), width=3)
+    sortie = io.BytesIO()
+    image.save(sortie, format=format)
+    return sortie.getvalue()
+
+
+LOGO = png_rgb((300, 100), (200, 30, 30))
+CACHET = png_rgb((200, 200), (30, 30, 200))
+
+
+def entete_images(logo=LOGO, cachet=CACHET, imprimer=False, numero="", nom=NOM_FORMATEUR_TEST, organisme=ORGANISME_TEST, case=True):
+    return pdf.Entete(
+        nom_formateur=nom,
+        organisme=organisme,
+        case_signature_formateur=case,
+        numero_declaration=numero,
+        logo_png=logo,
+        cachet_png=cachet,
+        imprimer_cachet=imprimer,
+    )
+
+
+def images_rgb(page) -> list[tuple[int, int, int]]:
+    """Images en couleur (logo, cachet ; jamais les signatures en gris) d'une page : (numéro d'objet, largeur, hauteur)."""
+    ressources = page["/Resources"]
+    trouvees = []
+    for reference in (ressources["/XObject"].values() if "/XObject" in ressources else []):
+        image = reference.get_object()
+        assert "/SMask" not in image
+        if image["/ColorSpace"] == "/DeviceRGB":
+            trouvees.append((reference.idnum, image["/Width"], image["/Height"]))
+    return trouvees
+
+
+def images_posees(page) -> list[tuple[float, float, float, float]]:
+    """(x, y, largeur, hauteur) en points de chaque image dessinée sur la page, matrices `cm` composées (q / Q)."""
+    contenu = page.get_contents().get_data().decode("latin-1")
+    pile: list[tuple[float, ...]] = []
+    courante = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    poses = []
+    for ligne in contenu.splitlines():
+        ligne = ligne.strip()
+        if ligne == "q":
+            pile.append(courante)
+        elif ligne == "Q":
+            courante = pile.pop()
+        elif ligne.endswith(" cm"):
+            a, b, c, d, e, f = (float(v) for v in ligne.split()[:6])
+            assert b == 0 and c == 0
+            sx, sy, ox, oy = courante[0], courante[3], courante[4], courante[5]
+            courante = (a * sx, 0.0, 0.0, d * sy, e * sx + ox, f * sy + oy)
+        elif ligne.endswith(" Do"):
+            poses.append((courante[4], courante[5], courante[0], courante[3]))
+    return poses
+
+
+def poses_en_couleur(octets: bytes, rang: int) -> list[tuple[float, float, float, float]]:
+    """Poses des images en couleur de la page `rang` (tout sauf les signatures, de largeur `LARGEUR_IMAGE`)."""
+    page = lecteur(octets).pages[rang]
+    return [p for p in images_posees(page) if abs(p[2] - pdf.LARGEUR_IMAGE) > 0.5]
+
+
+def trois_feuilles(lignes=None):
+    """Feuille A sur 2 pages (15 lignes de 20 mm), feuilles B et C sur 1 page : 4 pages."""
+    longue = feuille([pdf.LigneCandidat(i, f"Nom{i:03d}", "Prenom") for i in range(1, 16)], date="2027-01-11")
+    courte = feuille(lignes or [pdf.LigneCandidat(1, "Courte", "Feuille")], date="2027-01-12")
+    derniere = feuille([pdf.LigneCandidat(1, "Derniere", "Feuille")], date="2027-01-13")
+    return [longue, courte, derniere]
+
+
+def construire_images(feuilles=None, **options) -> bytes:
+    return pdf.construire(entete_images(**options), feuilles or trois_feuilles(), MAINTENANT)
+
+
+def test_constantes_d_image_d_entete():
+    assert pdf.COTE_IMAGE_MAX == 600
+
+
+def test_logo_sur_la_premiere_page_de_chaque_feuille_seulement():
+    pages = lecteur(construire_images()).pages
+    assert len(pages) == 4
+    assert [len(images_rgb(p)) for p in pages] == [1, 0, 1, 1]  # feuille A : pages 1 et 2 ; B : page 3 ; C : page 4
+
+
+def test_logo_incorpore_une_seule_fois_pour_trois_feuilles():
+    octets = construire_images()
+    assert nombre_images(octets) == 1  # aucune signature : le logo seul
+    identifiants = {i[0] for p in lecteur(octets).pages for i in images_rgb(p)}
+    assert len(identifiants) == 1
+
+
+def test_logo_a_gauche_dans_son_cadre_proportions_conservees():
+    octets = construire_images(feuilles=[feuille([])])
+    (x, y, largeur, hauteur), = poses_en_couleur(octets, 0)
+    assert largeur == pytest.approx(45 * MM, abs=0.5) and hauteur == pytest.approx(15 * MM, abs=0.5)  # 300 x 100 -> 45 x 15 mm
+    assert x == pytest.approx(pdf.MARGE, abs=0.5)
+    # Les lignes de l'en-tête sont à droite du logo, pas dessous.
+    abscisses = {}
+
+    def visiteur(t, cm, tm, police, taille):
+        if t.strip() in (ORGANISME_TEST, "Feuille d'émargement"):
+            abscisses[t.strip()] = cm[4] + tm[4]
+
+    lecteur(octets).pages[0].extract_text(visitor_text=visiteur)
+    assert abscisses[ORGANISME_TEST] > x + largeur and abscisses["Feuille d'émargement"] > x + largeur
+
+
+@pytest.mark.parametrize("taille, attendu_mm", [((100, 300), (20 / 3, 20)), ((1200 // 4, 150), (40, 20)), ((60, 60), (20, 20))])
+def test_logo_hauteur_ou_largeur_limitante(taille, attendu_mm):
+    octets = construire_images(feuilles=[feuille([])], logo=png_rgb(taille))
+    (_, _, largeur, hauteur), = poses_en_couleur(octets, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx(attendu_mm, abs=0.2)
+    assert largeur <= 45 * MM + 0.5 and hauteur <= 20 * MM + 0.5
+
+
+def test_sans_logo_l_entete_est_celui_de_x2():
+    sans = texte(construire_images(logo=None, cachet=None))
+    x2 = texte(pdf.construire(pdf.Entete(NOM_FORMATEUR_TEST, ORGANISME_TEST, True), trois_feuilles(), MAINTENANT))
+    assert sans == x2 and nombre_images(construire_images(logo=None)) == 0
+    assert sans.splitlines()[:3] == [ORGANISME_TEST, NOM_FORMATEUR_TEST, "Feuille d'émargement"]
+
+
+def test_avec_logo_le_texte_de_l_entete_est_le_meme_qu_sans_logo():
+    avec = plat(texte(construire_images(cachet=None)))
+    sans = plat(texte(construire_images(logo=None, cachet=None)))
+    assert sorted(avec.split()) == sorted(sans.split())
+
+
+def test_numero_apres_l_organisme_avant_le_formateur():
+    lignes = texte(construire_images(logo=None, cachet=None, numero=NUMERO_TEST)).splitlines()
+    assert lignes[:4] == [ORGANISME_TEST, LIBELLE_NUMERO_TEST, NOM_FORMATEUR_TEST, "Feuille d'émargement"]
+
+
+def test_numero_avec_logo_meme_ordre():
+    t = texte(construire_images(feuilles=[feuille([])], numero=NUMERO_TEST))
+    assert t.index(ORGANISME_TEST) < t.index(LIBELLE_NUMERO_TEST) < t.index(NOM_FORMATEUR_TEST)
+
+
+def test_numero_vide_aucune_ligne_ni_libelle_orphelin():
+    for options in ({}, {"logo": None}, {"nom": "", "organisme": "", "case": False, "logo": None}):
+        t = texte(construire_images(cachet=None, numero="", feuilles=[feuille([])], **options))
+        assert "déclaration" not in t and "N°" not in t
+        assert not any(ligne.strip() == "" for ligne in t.splitlines())
+
+
+def test_numero_imprime_tel_quel_et_sans_interpretation_du_balisage():
+    brut = "11755432175"
+    assert f"{pdf.LIBELLE_NUMERO}{brut}" in texte(construire_images(logo=None, numero=brut))  # jamais reformaté ici
+    piege = "<b>1</b> &amp; <img src='/etc/passwd'/>"
+    assert piege in texte(construire_images(logo=None, numero=piege))
+
+
+def test_cachet_non_imprime_si_le_drapeau_est_faux_par_defaut():
+    assert pdf.Entete("", "", True).imprimer_cachet is False
+    octets = construire_images(imprimer=False)
+    assert nombre_images(octets) == 1  # le logo seul
+    assert all(len(images_rgb(p)) <= 1 for p in lecteur(octets).pages)
+    assert not any(p[3] / MM == pytest.approx(35, abs=0.5) for i in range(4) for p in poses_en_couleur(octets, i))
+
+
+def test_cachet_imprime_sur_la_derniere_page_de_chaque_feuille():
+    octets = construire_images(imprimer=True, logo=None)
+    pages = lecteur(octets).pages
+    assert [len(images_rgb(p)) for p in pages] == [0, 1, 1, 1]  # A : page 2 ; B : page 3 ; C : page 4
+    assert nombre_images(octets) == 1  # un seul objet pour trois impressions
+    (x, y, largeur, hauteur), = poses_en_couleur(octets, 1)
+    assert largeur == pytest.approx(35 * MM, abs=0.5) and hauteur == pytest.approx(35 * MM, abs=0.5)
+    assert x >= pdf.MARGE + pdf.CASE_FORMATEUR[0] - 0.5  # à droite de la case de signature
+
+
+def test_cachet_proportions_conservees_dans_son_cadre():
+    octets = construire_images(imprimer=True, logo=None, cachet=png_rgb((400, 100), (30, 200, 30)), feuilles=[feuille([])])
+    (_, _, largeur, hauteur), = poses_en_couleur(octets, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx((35, 8.75), abs=0.2)
+
+
+def test_logo_et_cachet_ensemble_logo_en_tete_cachet_en_pied():
+    octets = construire_images(imprimer=True, feuilles=[feuille([])])
+    logo, cachet = sorted(poses_en_couleur(octets, 0), key=lambda p: -p[1])
+    assert logo[1] > cachet[1]  # le logo est au-dessus du cachet
+    assert nombre_images(octets) == 2
+
+
+def test_cachet_seul_sans_case_de_signature():
+    octets = construire_images(imprimer=True, logo=None, case=False, feuilles=[feuille([])])
+    assert "Signature du formateur" not in texte(octets)
+    (x, _, largeur, _), = poses_en_couleur(octets, 0)
+    assert largeur == pytest.approx(35 * MM, abs=0.5)
+    assert x >= pdf.MARGE + pdf.CASE_FORMATEUR[0] - 0.5  # même place qu'à droite de la case
+
+
+def test_case_sans_cachet_inchangee_et_cachet_absent_avec_drapeau_vrai_n_imprime_rien(caplog):
+    octets = construire_images(imprimer=True, logo=None, cachet=None, feuilles=[feuille([])])
+    assert nombre_images(octets) == 0 and "Signature du formateur :" in texte(octets)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]  # aucune image : aucun avertissement
+
+
+def test_cachet_non_controle_quand_il_n_est_pas_imprime(caplog):
+    construire_images(imprimer=False, cachet=b"pas une image")
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def _jpeg() -> bytes:
+    return png_rgb((100, 50), format="JPEG")
+
+
+def _png_cmyk_ou_p() -> bytes:
+    sortie = io.BytesIO()
+    Image.new("P", (100, 50)).save(sortie, format="PNG")
+    return sortie.getvalue()
+
+
+HORS_CONTROLE = [
+    pytest.param(_jpeg(), id="jpeg"),
+    pytest.param(png_rgb((601, 10)), id="601x10"),
+    pytest.param(png_rgb((10, 601)), id="10x601"),
+    pytest.param(png_rgb((100, 50), mode="RGBA"), id="RGBA"),
+    pytest.param(_png_cmyk_ou_p(), id="palette"),
+    pytest.param(png_rgb()[:-30], id="tronque"),
+    pytest.param(b"pas un png du tout", id="octets-non-png"),
+]
+
+
+@pytest.mark.parametrize("nature", ["logo", "cachet"])
+@pytest.mark.parametrize("hors", HORS_CONTROLE)
+def test_image_hors_controle_omise_export_reussi_et_journal(nature, hors, caplog, monkeypatch):
+    chargees: list[tuple] = []
+    vrai_load = Image.Image.load
+
+    def load_espion(self, *args, **kwargs):
+        chargees.append((self.size, self.mode, self.format))
+        return vrai_load(self, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "load", load_espion)
+    options = {nature: hors, "imprimer": True}
+    octets = construire_images(feuilles=[feuille([pdf.LigneCandidat(1, "Nom", "Prenom")])], **options)
+    assert len(images_rgb(lecteur(octets).pages[0])) == 1  # l'autre image, valide, reste
+    assert "Présents : 0 sur 1" in plat(texte(octets)) and "Signature du formateur :" in texte(octets)
+    avertissements = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert avertissements == ["Image d'en-tête illisible à l'export"]
+    # Aucun `load()` d'une image hors format, hors mode ou hors dimensions : le contrôle porte sur l'en-tête.
+    assert all(f == "PNG" and m == "RGB" and max(t) <= 600 for t, m, f in chargees if t != (600, 200))
+
+
+def test_image_hors_controle_toutes_les_deux_aucune_image_deux_avertissements(caplog):
+    octets = construire_images(logo=_jpeg(), cachet=png_rgb((601, 10)), imprimer=True, feuilles=[feuille([])])
+    assert nombre_images(octets) == 0
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == ["Image d'en-tête illisible à l'export"] * 2
+
+
+def test_image_hors_controle_un_seul_avertissement_par_image_et_par_export_quel_que_soit_le_nombre_de_feuilles(caplog):
+    octets = construire_images(logo=_jpeg(), cachet=png_rgb((601, 10)), imprimer=True)  # 3 feuilles, 4 pages
+    assert nombre_images(octets) == 0 and len(lecteur(octets).pages) == 4
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == ["Image d'en-tête illisible à l'export"] * 2
+
+
+def test_image_d_entete_valide_aux_bornes_600_x_600():
+    octets = construire_images(logo=png_rgb((600, 600)), feuilles=[feuille([])])
+    (_, _, largeur, hauteur), = poses_en_couleur(octets, 0)
+    assert (largeur / MM, hauteur / MM) == pytest.approx((20, 20), abs=0.2)
+
+
+def test_aucun_masque_aucune_ressource_active_et_police_unique_avec_logo_et_cachet():
+    octets = construire_images(imprimer=True, numero=NUMERO_TEST)
+    assert b"/SMask" not in octets and octets.count(b"\x89PNG") == 0
+    for motif in (rb"/URI", rb"/JavaScript", rb"/JS(?![A-Za-z])", rb"/OpenAction", rb"/AA(?![A-Za-z0-9+])", rb"/Launch",
+                  rb"/EmbeddedFile", rb"/Annots", rb"/XFA"):
+        assert re.search(motif, octets) is None, motif
+    assert octets.count(b"/FontFile2") == 1 and re.search(rb"/BaseFont /[A-Z]{6}\+DejaVuSans", octets)
+
+
+def test_metadonnees_et_determinisme_avec_logo_et_cachet():
+    premier, second = construire_images(imprimer=True, numero=NUMERO_TEST), construire_images(imprimer=True, numero=NUMERO_TEST)
+    assert premier == second
+    assert dict(lecteur(premier).metadata)["/Author"] == "" and dict(lecteur(premier).metadata)["/Producer"] == ""
+
+
+def test_images_et_numero_absents_des_repr():
+    e = entete_images(imprimer=True, numero=NUMERO_TEST)
+    assert "PNG" not in repr(e) and "x89" not in repr(e) and "logo_png" not in repr(e) and "cachet_png" not in repr(e)
+
+
+def test_controle_du_format_garde_meme_si_le_filtre_d_ouverture_est_contourne(monkeypatch, caplog):
+    """Seconde protection (format lu) : sans `formats=`, un JPEG RGB de taille valide s'ouvre ; il doit être refusé."""
+    vrai_open = Image.open
+
+    def ouvre_sans_filtre(fichier, mode="r", formats=None):
+        return vrai_open(fichier, mode)
+
+    monkeypatch.setattr(pdf.ImagePIL, "open", ouvre_sans_filtre)
+    octets = construire_images(logo=_jpeg(), cachet=None, feuilles=[feuille([])])
+    assert nombre_images(octets) == 0
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == ["Image d'en-tête illisible à l'export"]

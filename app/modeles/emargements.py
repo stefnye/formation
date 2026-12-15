@@ -1,12 +1,14 @@
 """Émargements (conception 2.2, E7). SQL paramétré uniquement.
 
-Seul module de l'application qui écrit (`INSERT`) ou lit (`signature_png`) la table `emargements` ;
+Seul module de l'application qui écrit (`INSERT`) ou lit (`signature_png`) la table `emargements`, par deux
+fonctions nommées : `lire_signature` et `pour_feuille` ;
 une garde (`tests/securite/test_ecriture_emargements.py`) le vérifie.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass, field
 
 from app import db
 
@@ -51,6 +53,29 @@ def lire_signature(connexion: sqlite3.Connection, emargement_id: int) -> bytes |
     """Seule lecture de `signature_png` de l'application (route de l'image, E19)."""
     ligne = connexion.execute("SELECT signature_png FROM emargements WHERE id = ?", (emargement_id,)).fetchone()
     return None if ligne is None else bytes(ligne[0])
+
+
+@dataclass(frozen=True)
+class LigneFeuille:
+    """Émargement d'une demi-journée pour l'export : la signature est cachée du `repr`."""
+
+    candidat_id: int
+    signe_le: int
+    mode: str
+    signature_png: bytes = field(repr=False)
+
+
+def pour_feuille(connexion: sqlite3.Connection, demi_journee_id: int) -> list[LigneFeuille]:
+    """Seconde et dernière lecture de `signature_png` (export PDF, F13) : uniquement la demi-journée demandée.
+
+    Lue dans la transaction de lecture ouverte par l'appelant (aucune transaction propre).
+    """
+    lignes = connexion.execute(
+        "SELECT candidat_id, signe_le, mode, signature_png FROM emargements WHERE demi_journee_id = ? "
+        "ORDER BY candidat_id",
+        (demi_journee_id,),
+    ).fetchall()
+    return [LigneFeuille(l["candidat_id"], l["signe_le"], l["mode"], bytes(l["signature_png"])) for l in lignes]
 
 
 def supprimer(connexion: sqlite3.Connection, emargement_id: int) -> bool:

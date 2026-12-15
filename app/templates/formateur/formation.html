@@ -3,7 +3,8 @@
 {% block contenu %}
 <h1>{{ formation.nom }}</h1>
 <p>Du {{ formation.date_debut | date_courte }} au {{ formation.date_fin | date_courte }}</p>
-<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/modifier">Modifier la formation</a></p>
+<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/modifier">Modifier la formation</a>
+{% if seances %}<a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/feuilles.pdf">Télécharger toutes les feuilles (PDF)</a>{% endif %}</p>
 {% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
 
 <h2>Demi-journées</h2>

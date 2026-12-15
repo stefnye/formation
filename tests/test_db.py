@@ -1,8 +1,11 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
 from app import db
+
+pytestmark = pytest.mark.usefixtures("hygiene_sortie")  # aucune sortie ni journal de donnée personnelle
 
 HASH = "$argon2id$v=19$m=65536,t=3,p=4$exemple$exemple"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 60  # 68 octets, octets magiques PNG
@@ -47,7 +50,7 @@ def test_pragmas(connexion):
 
 
 def test_user_version(connexion):
-    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 2 == db.VERSION_SCHEMA
 
 
 def test_schema_idempotent(configuration):
@@ -62,12 +65,12 @@ def test_schema_idempotent_meme_sans_user_version(connexion):
     # Rejeu du script complet sur une base existante : aucune erreur, une seule ligne parametres.
     connexion.execute("PRAGMA user_version = 0")
     db.initialiser_schema(connexion)
-    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 2
     assert connexion.execute("SELECT count(*) FROM parametres").fetchone()[0] == 1
 
 
 def test_base_plus_recente_refusee(connexion):
-    connexion.execute("PRAGMA user_version = 2")
+    connexion.execute("PRAGMA user_version = 3")
     with pytest.raises(db.ErreurBase):
         db.initialiser_schema(connexion)
 
@@ -232,6 +235,7 @@ def test_parametres_ligne_par_defaut(connexion):
     assert len(ligne) == 1
     assert (ligne[0]["id"], ligne[0]["nom_formateur"], ligne[0]["organisme"]) == (1, "", "")
     assert ligne[0]["case_signature_formateur"] == 1
+    assert (ligne[0]["numero_declaration"], ligne[0]["cachet_sur_feuilles"]) == ("", 0)
 
 
 def test_parametres_seconde_ligne_refusee(connexion):
@@ -268,3 +272,220 @@ def test_sql_injection_stocke_tel_quel(base):
     nom = "Robert'); DROP TABLE candidats;--"
     _candidat(c, f, nom, "X")
     assert c.execute("SELECT nom FROM candidats WHERE nom = ?", (nom,)).fetchone()[0] == nom
+
+
+# --- Schéma n° 2 et migration 1 -> 2 (X5, F38, conception 2.5 bis) ---------------------------------------------
+
+SCHEMA_V1 = Path(__file__).parent / "donnees" / "schema_v1.sql"  # copie exacte de `git show 3dc5136:app/schema.sql`
+MAGIQUE = b"\x89PNG\r\n\x1a\n"
+
+
+def _base_v1(chemin, nom_formateur="Nom-Formateur-V1"):
+    """Base telle que la version 1 l'a créée (schéma d'origine, `user_version = 1`), avec une valeur renseignée."""
+    c = db.connecter(chemin)
+    c.executescript(SCHEMA_V1.read_text(encoding="utf-8"))
+    c.execute("PRAGMA user_version = 1")
+    c.execute("UPDATE parametres SET nom_formateur = ?, organisme = 'Organisme-V1', case_signature_formateur = 0",
+              (nom_formateur,))
+    return c
+
+
+def _structure(c):
+    """Colonnes (noms, types, notnull, défauts, clés), index et clés étrangères de chaque table."""
+    tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    assert "images_entete" in tables and "parametres" in tables  # le parcours ne passe pas à vide
+    resultat = {}
+    for t in tables:
+        colonnes = [tuple(r) for r in c.execute(f"PRAGMA table_xinfo({t})")]
+        index = sorted(tuple(r)[1:] for r in c.execute(f"PRAGMA index_list({t})"))
+        cles = sorted(tuple(r)[1:] for r in c.execute(f"PRAGMA foreign_key_list({t})"))
+        resultat[t] = (colonnes, index, cles)
+    resultat["__index__"] = sorted(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'index'"))
+    return resultat
+
+
+def _png_stocke(n=100, magique=MAGIQUE):
+    return (magique + b"\x00" * n)[:n]
+
+
+def _insertions_invalides():
+    """Le même jeu rejoué sur les deux chemins : chaque entrée doit lever `IntegrityError`."""
+    ins = "INSERT INTO images_entete (nature, png, largeur, hauteur) VALUES (?, ?, ?, ?)"
+    return [
+        ("UPDATE parametres SET numero_declaration = ?", ("1234567890",)),  # 10 chiffres
+        ("UPDATE parametres SET numero_declaration = ?", ("123456789012",)),  # 12 chiffres
+        ("UPDATE parametres SET numero_declaration = ?", ("1234567890a",)),  # 11 caractères dont une lettre
+        ("UPDATE parametres SET numero_declaration = ?", ("\u0661" * 11,)),  # 11 chiffres arabo-indiens
+        ("UPDATE parametres SET numero_declaration = ?", ("11 75 12345 7",)),  # espaces : normalisés avant stockage
+        ("UPDATE parametres SET cachet_sur_feuilles = ?", (2,)),
+        (ins, ("photo", _png_stocke(), 10, 10)),
+        (ins, ("logo", _png_stocke(1_200_001), 10, 10)),  # un octet de trop
+        (ins, ("logo", _png_stocke(7), 10, 10)),  # trop court
+        (ins, ("logo", b"\xff\xd8\xff\xe0" + b"\x00" * 100, 10, 10)),  # octets JPEG
+        (ins, ("logo", _png_stocke(), 601, 10)),
+        (ins, ("logo", _png_stocke(), 10, 601)),
+        (ins, ("logo", _png_stocke(), 0, 10)),
+        (ins, ("logo", _png_stocke(), 10, 0)),
+        (ins, ("logo", None, 10, 10)),
+    ]
+
+
+def _insertions_valides():
+    ins = "INSERT INTO images_entete (nature, png, largeur, hauteur) VALUES (?, ?, ?, ?)"
+    return [
+        ("UPDATE parametres SET numero_declaration = ?", ("11759999975",)),
+        ("UPDATE parametres SET numero_declaration = ?", ("",)),
+        ("UPDATE parametres SET cachet_sur_feuilles = ?", (1,)),
+        (ins, ("logo", _png_stocke(8), 1, 1)),
+        (ins, ("cachet", _png_stocke(1_200_000), 600, 600)),
+    ]
+
+
+def _refus(c, cas):
+    resultat = []
+    for sql, params in cas:
+        try:
+            c.execute(sql, params)
+            resultat.append(False)
+        except sqlite3.IntegrityError:
+            resultat.append(True)
+    return resultat
+
+
+def test_base_neuve_vers_v2(tmp_path):
+    db.preparer_base(tmp_path / "neuve.sqlite3")
+    c = db.connecter(tmp_path / "neuve.sqlite3")
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    ligne = c.execute("SELECT * FROM parametres").fetchone()
+    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"]) == ("", 0)
+    assert c.execute("SELECT count(*) FROM images_entete").fetchone()[0] == 0
+
+
+def test_migration_v1_vers_v2_conserve_les_valeurs_et_pose_les_defauts(tmp_path):
+    c = _base_v1(tmp_path / "v1.sqlite3")
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert "numero_declaration" not in [r[1] for r in c.execute("PRAGMA table_info(parametres)")]
+    db.initialiser_schema(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    ligne = c.execute("SELECT * FROM parametres").fetchone()
+    assert (ligne["nom_formateur"], ligne["organisme"], ligne["case_signature_formateur"]) == ("Nom-Formateur-V1", "Organisme-V1", 0)
+    assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"]) == ("", 0)
+    assert c.execute("SELECT count(*) FROM images_entete").fetchone()[0] == 0
+    assert not c.in_transaction
+
+
+def test_migration_idempotente_et_donnees_des_autres_tables_conservees(tmp_path):
+    c = _base_v1(tmp_path / "v1.sqlite3")
+    f = _formation(c)
+    _candidat(c, f)
+    db.initialiser_schema(c)
+    db.initialiser_schema(c)  # déjà en version 2 : rien à faire
+    assert c.execute("SELECT count(*) FROM candidats").fetchone()[0] == 1
+    assert c.execute("SELECT count(*) FROM parametres").fetchone()[0] == 1
+
+
+def test_les_deux_chemins_aboutissent_au_meme_schema_et_aux_memes_contraintes(tmp_path):
+    neuve = db.connecter(tmp_path / "neuve.sqlite3")
+    db.initialiser_schema(neuve)
+    migree = _base_v1(tmp_path / "migree.sqlite3")
+    db.initialiser_schema(migree)
+    assert _structure(neuve) == _structure(migree)
+    cas = _insertions_invalides()
+    assert _refus(neuve, cas) == [True] * len(cas)
+    assert _refus(migree, cas) == [True] * len(cas)
+    valides = _insertions_valides()
+    assert _refus(neuve, valides) == [False] * len(valides)
+    assert _refus(migree, valides) == [False] * len(valides)
+
+
+def test_le_fichier_de_reference_v1_est_bien_la_version_1(tmp_path):
+    c = _base_v1(tmp_path / "v1.sqlite3")
+    colonnes = [r[1] for r in c.execute("PRAGMA table_info(parametres)")]
+    assert colonnes == ["id", "nom_formateur", "organisme", "case_signature_formateur"]
+    assert c.execute("SELECT count(*) FROM sqlite_master WHERE name = 'images_entete'").fetchone()[0] == 0
+
+
+def test_echec_au_milieu_de_la_migration_annule_tout(tmp_path):
+    c = _base_v1(tmp_path / "v1.sqlite3")
+    c.execute("CREATE TABLE images_entete (intrus TEXT)")  # fait échouer le `CREATE TABLE` du script, après les deux `ALTER`
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialiser_schema(c)
+    assert not c.in_transaction
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert [r[1] for r in c.execute("PRAGMA table_info(parametres)")] == [
+        "id", "nom_formateur", "organisme", "case_signature_formateur"
+    ]
+    assert [r[1] for r in c.execute("PRAGMA table_info(images_entete)")] == ["intrus"]
+    assert c.execute("SELECT nom_formateur FROM parametres").fetchone()[0] == "Nom-Formateur-V1"
+    # Une seconde base, ouverte à part, voit le même état (rien n'est resté à moitié validé).
+    autre = db.connecter(tmp_path / "v1.sqlite3")
+    assert autre.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert "numero_declaration" not in [r[1] for r in autre.execute("PRAGMA table_info(parametres)")]
+
+
+def test_echec_de_creation_du_schema_complet_annule_tout(tmp_path):
+    c = db.connecter(tmp_path / "neuve.sqlite3")
+    c.execute("CREATE TABLE candidats (intrus TEXT)")  # `IF NOT EXISTS` l'ignore ; une vue du même nom que formations échoue
+    c.execute("CREATE VIEW formations AS SELECT 1")
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialiser_schema(c)
+    assert not c.in_transaction
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert c.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('parametres', 'images_entete')").fetchone()[0] == 0
+
+
+def test_version_relue_sous_verrou(tmp_path):
+    """Deux démarrages simultanés : le second, après l'attente du verrou, voit la version 2 et ne migre pas."""
+    chemin = tmp_path / "v1.sqlite3"
+    c = _base_v1(chemin)
+    db.initialiser_schema(db.connecter(chemin))  # l'autre processus a déjà migré
+
+    class Perime:
+        """Connexion dont la première lecture de `user_version` est périmée (valait 1 avant le verrou)."""
+
+        def __init__(self, reelle):
+            self._reelle, self._lue = reelle, False
+
+        def execute(self, sql, *a):
+            if sql == "PRAGMA user_version" and not self._lue:
+                self._lue = True
+                return self._reelle.execute("SELECT 1")
+            return self._reelle.execute(sql, *a)
+
+        def __getattr__(self, nom):
+            return getattr(self._reelle, nom)
+
+    db.initialiser_schema(Perime(c))  # sans relecture sous verrou : `ALTER TABLE` en double -> OperationalError
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert not c.in_transaction
+
+
+def test_base_v3_refusee_sans_rien_modifier(tmp_path):
+    db.preparer_base(tmp_path / "x.sqlite3")
+    c = db.connecter(tmp_path / "x.sqlite3")
+    c.execute("PRAGMA user_version = 3")
+    avant = _structure(c)
+    with pytest.raises(db.ErreurBase):
+        db.initialiser_schema(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert _structure(c) == avant
+
+
+def test_suppression_de_l_image_efface_les_octets_du_fichier(tmp_path):
+    """`secure_delete` : la valeur n'est plus retrouvée dans le fichier après suppression (droit d'effacement)."""
+    chemin = tmp_path / "x.sqlite3"
+    db.preparer_base(chemin)
+    c = db.connecter(chemin)
+    marque = b"MARQUE-SECRETE-D-IMAGE" * 5
+    c.execute("INSERT INTO images_entete (nature, png, largeur, hauteur) VALUES ('logo', ?, 5, 5)", (MAGIQUE + marque,))
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert marque in chemin.read_bytes()
+    c.execute("DELETE FROM images_entete WHERE nature = 'logo'")
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert marque not in chemin.read_bytes()
+
+
+def test_instructions_decoupe_un_script_et_refuse_un_script_incomplet():
+    assert db._instructions("-- c ; ici\nSELECT 1;\n\nSELECT 'a;b';\n-- fin\n") == ["-- c ; ici\nSELECT 1;\n", "\nSELECT 'a;b';\n"]
+    with pytest.raises(db.ErreurBase):
+        db._instructions("SELECT 1;\nSELECT 2")

@@ -67,3 +67,40 @@ def test_demi_journee_de(donnees, connexion):
     identifiant = _inserer(donnees, connexion, demi_journee=donnees.apres_midi)
     assert emargements.demi_journee_de(connexion, identifiant) == donnees.apres_midi.id
     assert emargements.demi_journee_de(connexion, identifiant + 1000) is None
+
+
+def test_pour_feuille_ne_renvoie_que_la_demi_journee_demandee(donnees, connexion):
+    autre = PNG_CANVAS_TEST + b"\x00autre"
+    _inserer(donnees, connexion, candidat=donnees.premier, demi_journee=donnees.matin)
+    _inserer(donnees, connexion, candidat=donnees.second, demi_journee=donnees.matin, mode="assiste")
+    _inserer(donnees, connexion, candidat=donnees.premier, demi_journee=donnees.apres_midi, png=autre)
+    matin = emargements.pour_feuille(connexion, donnees.matin.id)
+    assert [(l.candidat_id, l.mode, l.signe_le, l.signature_png) for l in matin] == [
+        (donnees.premier.id, "qr", 1_800_000_000, PNG_CANVAS_TEST),
+        (donnees.second.id, "assiste", 1_800_000_000, PNG_CANVAS_TEST),
+    ]
+    apres_midi = emargements.pour_feuille(connexion, donnees.apres_midi.id)
+    assert [(l.candidat_id, l.signature_png) for l in apres_midi] == [(donnees.premier.id, autre)]
+    assert all(isinstance(l.signature_png, bytes) for l in matin + apres_midi)
+
+
+def test_pour_feuille_vide_et_demi_journee_inconnue(donnees, connexion):
+    assert emargements.pour_feuille(connexion, donnees.matin.id) == []
+    assert emargements.pour_feuille(connexion, 999999) == []
+
+
+def test_pour_feuille_n_ouvre_pas_de_transaction(donnees, connexion):
+    """Lue dans la transaction de lecture de l'appelant : elle n'en ouvre ni n'en ferme aucune."""
+    _inserer(donnees, connexion)
+    connexion.execute("BEGIN")
+    emargements.pour_feuille(connexion, donnees.matin.id)
+    assert connexion.in_transaction
+    connexion.execute("COMMIT")
+    emargements.pour_feuille(connexion, donnees.matin.id)
+    assert not connexion.in_transaction
+
+
+def test_repr_de_la_ligne_sans_signature(donnees, connexion):
+    _inserer(donnees, connexion, png=PNG_CANVAS_TEST + b"MARQUEUR-SIGNATURE")
+    (ligne,) = emargements.pour_feuille(connexion, donnees.matin.id)
+    assert "MARQUEUR" not in repr(ligne) and "signature_png" not in repr(ligne) and "PNG" not in repr(ligne)

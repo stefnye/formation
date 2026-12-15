@@ -7,7 +7,9 @@ Règles de sécurité :
 - tout texte variable (formation, nom, prénom, formateur, organisme) entre dans un `Paragraph` par
   `_paragraphe` seulement (échappement du mini-balisage) ; une garde AST le vérifie ;
 - les images ne viennent que de la mémoire (`io.BytesIO`) ; aucun réglage global de `rl_config` ;
-- seul journal : « Signature illisible à l'export », sans identifiant.
+- logo et cachet (F36, M31, M32) : relus avec contrôle (PNG, RGB, 600 x 600 au plus) avant `load()`, passés par
+  `io.BytesIO` ; le cachet n'est imprimé que si `imprimer_cachet` est vrai ;
+- seuls journaux : « Signature illisible à l'export » et « Image d'en-tête illisible à l'export », sans identifiant.
 """
 
 from __future__ import annotations
@@ -58,6 +60,11 @@ MARGE_CELLULE = 3  # points, de chaque côté (la date « 11/01/2027 à 09:07 »
 LARGEUR_IMAGE = 52.5 * mm  # rapport 3:1 du canvas (600 x 200), dans une colonne de 54 mm sans marge intérieure
 HAUTEUR_IMAGE = 17.5 * mm
 CASE_FORMATEUR = (70 * mm, 25 * mm)
+COTE_IMAGE_MAX = 600  # égale à `images_entete.COTE_STOCKE_MAX` (vérifié par X6)
+CADRE_LOGO = (45 * mm, 20 * mm)
+CADRE_CACHET = (35 * mm, 35 * mm)
+ECART_IMAGE = 4 * mm
+LIBELLE_NUMERO = "N° de déclaration d'activité : "
 
 LEGENDE = (
     "QR : signature tracée par le candidat sur son appareil pendant l'ouverture du QR. "
@@ -65,6 +72,7 @@ LEGENDE = (
     "la date et l'heure indiquées sont celles de la signature réelle."
 )
 SIGNATURE_ILLISIBLE = "Signature illisible"
+IMAGE_ENTETE_ILLISIBLE = "Image d'en-tête illisible à l'export"
 MODES = {"qr": "QR", "assiste": "Assisté"}
 
 
@@ -75,6 +83,10 @@ class Entete:
     nom_formateur: str = field(repr=False)
     organisme: str
     case_signature_formateur: bool
+    numero_declaration: str = ""  # déjà mis en forme par la route (« 11 75 12345 75 ») ; jamais reformaté ici
+    logo_png: bytes | None = field(default=None, repr=False)
+    cachet_png: bytes | None = field(default=None, repr=False)
+    imprimer_cachet: bool = False  # M32 : le cachet n'est imprimé que sur décision du formateur
 
 
 @dataclass(frozen=True)
@@ -186,6 +198,36 @@ def _png_pour_pdf(octets: bytes | None) -> bytes | None:
         return None
 
 
+def _image_entete_controlee(octets: bytes | None) -> tuple[bytes, tuple[int, int]] | None:
+    """Image d'en-tête stockée -> (octets, taille) si PNG RGB de 600 x 600 au plus, sinon `None` (F36).
+
+    Format, mode et dimensions sont contrôlés sur l'en-tête, avant tout `load()` ; le décodage complet
+    vérifie ensuite que le fichier est lisible. Aucune image : `None` sans journal.
+    """
+    if not octets:
+        return None
+    try:
+        image = ImagePIL.open(io.BytesIO(octets), formats=["PNG"])
+        largeur, hauteur = image.size
+        if (
+            image.format != "PNG"
+            or image.mode != "RGB"
+            or not (1 <= largeur <= COTE_IMAGE_MAX and 1 <= hauteur <= COTE_IMAGE_MAX)
+        ):
+            raise ValueError("image hors contrôle")
+        image.load()
+        return octets, (largeur, hauteur)
+    except Exception:  # noqa: BLE001 - toute image que Pillow ne lit pas sainement est « illisible »
+        journal.warning(IMAGE_ENTETE_ILLISIBLE)
+        return None
+
+
+def _image_dans_cadre(controlee: tuple[bytes, tuple[int, int]], cadre: tuple[float, float]) -> Image:
+    octets, (largeur, hauteur) = controlee
+    echelle = min(cadre[0] / largeur, cadre[1] / hauteur)  # proportions conservées
+    return Image(io.BytesIO(octets), width=largeur * echelle, height=hauteur * echelle)
+
+
 def _cellule_signature(ligne: LigneCandidat, style: ParagraphStyle):
     if ligne.signe_le is None:
         return ""
@@ -239,10 +281,12 @@ def _tableau(feuille: Feuille, largeur_utile: float) -> Table:
     return tableau
 
 
-def _en_tete(entete: Entete, feuille: Feuille) -> list:
+def _en_tete(entete: Entete, feuille: Feuille, largeur_utile: float, logo=None) -> list:
     elements = []
     if entete.organisme:
         elements.append(_paragraphe(entete.organisme, _style("organisme", 11)))
+    if entete.numero_declaration:
+        elements.append(_paragraphe(LIBELLE_NUMERO + entete.numero_declaration, _style("numero", 9)))
     if entete.nom_formateur:
         elements.append(_paragraphe(entete.nom_formateur, _style("formateur", 10)))
     elements += [
@@ -258,6 +302,22 @@ def _en_tete(entete: Entete, feuille: Feuille) -> list:
             _style("demi_journee", 10, spaceBefore=2 * mm, spaceAfter=4 * mm),
         ),
     ]
+    if logo is not None:  # F36 : logo à gauche, les lignes de l'en-tête à sa droite (première page de la feuille)
+        colonnes = [CADRE_LOGO[0] + ECART_IMAGE, largeur_utile - CADRE_LOGO[0] - ECART_IMAGE]
+        gabarit = Table([[_image_dans_cadre(logo, CADRE_LOGO), elements]], colWidths=colonnes)
+        gabarit.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("ALIGN", (0, 0), (0, 0), "LEFT"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
+        return [gabarit]
     return elements
 
 
@@ -270,16 +330,35 @@ def _case_formateur(entete: Entete) -> list:
     return elements
 
 
-def _elements_feuille(entete: Entete, feuille: Feuille, largeur_utile: float) -> list:
+def _groupe_signature(entete: Entete, cachet) -> list:
+    """Case du formateur (si activée) et cachet à sa droite (F8, F36) ; sans case, le cachet seul à la même place."""
+    if cachet is None:
+        return [Spacer(1, 4 * mm), *_case_formateur(entete)] if entete.case_signature_formateur else []
+    gauche = _case_formateur(entete) if entete.case_signature_formateur else [Spacer(CASE_FORMATEUR[0], 1)]
+    bloc = Table([[gauche, _image_dans_cadre(cachet, CADRE_CACHET)]], colWidths=[CASE_FORMATEUR[0] + ECART_IMAGE, CADRE_CACHET[0]], hAlign="LEFT")
+    bloc.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+    return [Spacer(1, 4 * mm), bloc]
+
+
+def _elements_feuille(entete: Entete, feuille: Feuille, largeur_utile: float, logo=None, cachet=None) -> list:
     presents = sum(1 for c in feuille.lignes if c.signe_le is not None)
     pied = f"{affichage.date_avec_jour(feuille.date)} {affichage.creneau(feuille.creneau)}"
-    elements: list = [_Marqueur(pied), *_en_tete(entete, feuille), _tableau(feuille, largeur_utile)]
+    elements: list = [_Marqueur(pied), *_en_tete(entete, feuille, largeur_utile, logo), _tableau(feuille, largeur_utile)]
     if not feuille.lignes:
         elements.append(_paragraphe("Aucun candidat", _style("vide", 10, spaceBefore=3 * mm)))
     elements.append(_paragraphe(f"Présents : {presents} sur {len(feuille.lignes)}", _style("synthese", 9, spaceBefore=3 * mm)))
     fin = [Spacer(1, 3 * mm), _paragraphe(LEGENDE, _style("legende", 8))]
-    if entete.case_signature_formateur:
-        fin += [Spacer(1, 4 * mm), *_case_formateur(entete)]
+    fin += _groupe_signature(entete, cachet)
     elements.append(KeepTogether(fin))
     return elements
 
@@ -308,10 +387,13 @@ def construire(entete: Entete, feuilles: list[Feuille], maintenant: datetime) ->
         keywords="",
         invariant=1,  # dates et /ID fixes (F11)
     )
+    # Images d'en-tête contrôlées une seule fois par export ; le cachet seulement si le formateur l'a décidé (M32).
+    logo = _image_entete_controlee(entete.logo_png)
+    cachet = _image_entete_controlee(entete.cachet_png) if entete.imprimer_cachet else None
     elements: list = []
     for rang, feuille in enumerate(feuilles):
         if rang:
             elements.append(PageBreak())
-        elements += _elements_feuille(entete, feuille, taille[0] - 2 * MARGE)
+        elements += _elements_feuille(entete, feuille, taille[0] - 2 * MARGE, logo, cachet)
     document.build(elements, canvasmaker=_fabrique_canvas(edite_le))
     return sortie.getvalue()

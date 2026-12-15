@@ -59,6 +59,9 @@ ROUTES_ATTENDUES = {
     # Étape 4 : côté formateur, « Marquer absent » (25) et image de la signature (26).
     ("POST", "/formateur/emargements/{emargement_id}/supprimer"): ("F", "synchroniseur"),
     ("GET", "/formateur/emargements/{emargement_id}/signature.png"): ("F", None),
+    # Étape 5 : export PDF d'une demi-journée (34) et de toute la formation (35), F (aucun CSRF : GET sans effet).
+    ("GET", "/formateur/demi-journees/{demi_journee_id}/feuille.pdf"): ("F", None),
+    ("GET", "/formateur/formations/{formation_id}/feuilles.pdf"): ("F", None),
     # Étape 5 : paramètres de l'en-tête des feuilles PDF (41 et 42).
     ("GET", "/formateur/parametres"): ("F", None),
     ("POST", "/formateur/parametres"): ("F", "synchroniseur"),
@@ -141,6 +144,13 @@ def test_toute_route_f_reelle_refusee_dans_les_etats_mdp_et_kiosque(
             else:
                 reponse = client.request(methode, chemin, data={"csrf": jeton}, follow_redirects=False)
                 assert reponse.status_code == 403, (methode, chemin)
+
+
+def test_les_routes_d_export_34_et_35_sont_dans_les_parcours_generiques(application, outils):
+    """Les parcours ci-dessous partent de `routes_f` : 34 et 35 y figurent (GET, F), sinon ils passeraient à vide."""
+    chemins = {r.path: methodes(r) for r in routes_f(application, outils)}
+    assert chemins["/formateur/demi-journees/{demi_journee_id}/feuille.pdf"] == ["GET"]
+    assert chemins["/formateur/formations/{formation_id}/feuilles.pdf"] == ["GET"]
 
 
 def test_toute_route_sous_formateur_est_protegee(application, outils):

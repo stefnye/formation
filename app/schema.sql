@@ -1,4 +1,6 @@
--- Schéma de la base (version 1). Voir docs/conception.md, sections 2.2, 2.3 et 2.5.
+-- Schéma de la base (version 2). Voir docs/conception.md, sections 2.2, 2.3, 2.5 et 2.5 bis.
+-- Base neuve : ce fichier complet. Base en version 1 : script de migration `MIGRATIONS[2]` de app/db.py
+-- (les deux chemins doivent aboutir au même schéma : tests/test_db.py).
 -- Appliqué par app/db.py dans une transaction ; idempotent (IF NOT EXISTS, INSERT OR IGNORE).
 
 CREATE TABLE IF NOT EXISTS formations (
@@ -86,6 +88,17 @@ CREATE TABLE IF NOT EXISTS parametres (
     id                       INTEGER PRIMARY KEY CHECK (id = 1),
     nom_formateur            TEXT NOT NULL DEFAULT '' CHECK (length(nom_formateur) <= 120),
     organisme                TEXT NOT NULL DEFAULT '' CHECK (length(organisme) <= 200),
-    case_signature_formateur INTEGER NOT NULL DEFAULT 1 CHECK (case_signature_formateur IN (0, 1))
+    case_signature_formateur INTEGER NOT NULL DEFAULT 1 CHECK (case_signature_formateur IN (0, 1)),
+    numero_declaration       TEXT NOT NULL DEFAULT ''
+        CHECK (numero_declaration = '' OR (length(numero_declaration) = 11 AND numero_declaration NOT GLOB '*[^0-9]*')),
+    cachet_sur_feuilles      INTEGER NOT NULL DEFAULT 0 CHECK (cachet_sur_feuilles IN (0, 1))
 ) STRICT;
 INSERT OR IGNORE INTO parametres (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS images_entete (
+    nature  TEXT PRIMARY KEY CHECK (nature IN ('logo', 'cachet')),
+    png     BLOB NOT NULL CHECK (length(png) BETWEEN 8 AND 1200000
+                                 AND substr(png, 1, 8) = X'89504E470D0A1A0A'),
+    largeur INTEGER NOT NULL CHECK (largeur BETWEEN 1 AND 600),
+    hauteur INTEGER NOT NULL CHECK (hauteur BETWEEN 1 AND 600)
+) STRICT;

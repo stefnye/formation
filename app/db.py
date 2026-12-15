@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import Request
 
-VERSION_SCHEMA = 1
+VERSION_SCHEMA = 2
 SQLITE_MINIMALE = (3, 37, 0)  # tables STRICT
 _FICHIER_SCHEMA = Path(__file__).with_name("schema.sql")
 
@@ -55,8 +55,52 @@ def transaction(connexion: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     connexion.execute("COMMIT")
 
 
+# Migrations : `MIGRATIONS[n]` fait passer la base de la version n - 1 à la version n (une seule transaction).
+# Le script de la version 2 reprend la section 2.5 bis de la conception ; `schema.sql` contient le schéma complet
+# (base neuve) et doit aboutir au même résultat (test d'équivalence des deux chemins dans tests/test_db.py).
+# `CREATE TABLE` sans `IF NOT EXISTS` : une table préexistante fait échouer la migration, qui est annulée.
+MIGRATIONS: dict[int, str] = {
+    2: """
+ALTER TABLE parametres ADD COLUMN numero_declaration TEXT NOT NULL DEFAULT ''
+    CHECK (numero_declaration = '' OR (length(numero_declaration) = 11 AND numero_declaration NOT GLOB '*[^0-9]*'));
+ALTER TABLE parametres ADD COLUMN cachet_sur_feuilles INTEGER NOT NULL DEFAULT 0
+    CHECK (cachet_sur_feuilles IN (0, 1));
+CREATE TABLE images_entete (
+    nature  TEXT PRIMARY KEY CHECK (nature IN ('logo', 'cachet')),
+    png     BLOB NOT NULL CHECK (length(png) BETWEEN 8 AND 1200000
+                                 AND substr(png, 1, 8) = X'89504E470D0A1A0A'),
+    largeur INTEGER NOT NULL CHECK (largeur BETWEEN 1 AND 600),
+    hauteur INTEGER NOT NULL CHECK (hauteur BETWEEN 1 AND 600)
+) STRICT;
+""",
+}
+
+
+def _instructions(script: str) -> list[str]:
+    """Découpe un script en instructions complètes (`sqlite3.complete_statement`), sans exécuter de script.
+
+    `executescript` validerait une transaction ouverte : on exécute donc instruction par instruction, ce qui
+    permet de relire la version DANS la transaction `BEGIN IMMEDIATE` (deux démarrages simultanés).
+    """
+    instructions: list[str] = []
+    courante = ""
+    for ligne in script.splitlines(keepends=True):
+        courante += ligne
+        if sqlite3.complete_statement(courante):
+            if courante.strip():
+                instructions.append(courante)
+            courante = ""
+    if courante.strip() and not all(l.strip().startswith("--") or not l.strip() for l in courante.splitlines()):
+        raise ErreurBase("Script de schéma incomplet.")
+    return instructions
+
+
 def initialiser_schema(connexion: sqlite3.Connection) -> None:
-    """Crée le schéma (idempotent) ; refuse une base plus récente que l'application."""
+    """Crée le schéma (base neuve) ou migre la base ; refuse une base plus récente que l'application.
+
+    Tout se passe dans une transaction `BEGIN IMMEDIATE`, version relue à l'intérieur, `user_version` écrit
+    dans la même transaction : un échec laisse la base dans sa version d'origine.
+    """
     verifier_sqlite()
     version = connexion.execute("PRAGMA user_version").fetchone()[0]
     if version > VERSION_SCHEMA:
@@ -65,10 +109,23 @@ def initialiser_schema(connexion: sqlite3.Connection) -> None:
         )
     if version == VERSION_SCHEMA:
         return
-    schema = _FICHIER_SCHEMA.read_text(encoding="utf-8")
-    script = f"BEGIN IMMEDIATE;\n{schema}\nPRAGMA user_version = {VERSION_SCHEMA};\nCOMMIT;"
+    connexion.execute("BEGIN IMMEDIATE")
     try:
-        connexion.executescript(script)
+        version = connexion.execute("PRAGMA user_version").fetchone()[0]  # relue sous verrou
+        if version > VERSION_SCHEMA:
+            raise ErreurBase(
+                f"La base est en version {version}, plus récente que l'application ({VERSION_SCHEMA})."
+            )
+        if version < VERSION_SCHEMA:
+            if version == 0:  # base neuve (ou rejeu du schéma complet, idempotent) : schéma n° VERSION_SCHEMA
+                scripts = [_FICHIER_SCHEMA.read_text(encoding="utf-8")]
+            else:
+                scripts = [MIGRATIONS[n] for n in range(version + 1, VERSION_SCHEMA + 1)]
+            for script in scripts:
+                for instruction in _instructions(script):
+                    connexion.execute(instruction)
+            connexion.execute(f"PRAGMA user_version = {VERSION_SCHEMA}")
+        connexion.execute("COMMIT")
     except BaseException:
         if connexion.in_transaction:
             connexion.execute("ROLLBACK")

@@ -87,6 +87,14 @@ PRENOM_AUTRE_FORMATION_TEST = "Etrangerprenom"
 # Paramètres de l'en-tête des feuilles PDF (X1, F20) : nom du formateur (donnée personnelle) et organisme.
 NOM_FORMATEUR_ENTETE_TEST = "Formateur-Entete-Test"
 ORGANISME_ENTETE_TEST = "Organisme-Entete-Test"
+# Images d'en-tête (X5, F37) : numéro de déclaration (nu et groupé), nom d'origine du fichier, modèle d'appareil
+# et coordonnées GPS du JPEG de test (métadonnées qui ne doivent ressortir d'aucun journal ni d'aucune réponse).
+NUMERO_DECLARATION_TEST = "11759999975"
+NUMERO_DECLARATION_GROUPE_TEST = "11 75 99999 75"
+NOM_FICHIER_IMAGE_TEST = "photo-cachet-secret-gps.jpg"
+APPAREIL_IMAGE_TEST = "Appareil-Secret-Test"
+GPS_LATITUDE_IMAGE_TEST = "48.858370"
+GPS_LONGITUDE_IMAGE_TEST = "2.294481"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -107,6 +115,12 @@ INTERDITS_DANS_LES_JOURNAUX = (
     PRENOM_AUTRE_FORMATION_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
     ORGANISME_ENTETE_TEST,
+    NUMERO_DECLARATION_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
+    NOM_FICHIER_IMAGE_TEST,
+    APPAREIL_IMAGE_TEST,
+    GPS_LATITUDE_IMAGE_TEST,
+    GPS_LONGITUDE_IMAGE_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

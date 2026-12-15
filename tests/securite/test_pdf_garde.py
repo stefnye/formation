@@ -152,7 +152,7 @@ def test_la_garde_voit_les_appels_du_module_pdf():
     """Le détecteur n'est pas aveugle : il compte les appels réels (un nom changé les ferait disparaître)."""
     analyse = analyser(_fichiers()[FICHIER_PDF], FICHIER_PDF)
     assert analyse.appels_paragraph == 1  # dans `_paragraphe`, seul point d'entrée
-    assert analyse.appels_image == 1 and analyse.violations == []
+    assert analyse.appels_image == 2 and analyse.violations == []  # signature, puis image d'en-tête (`_image_dans_cadre`)
 
 
 def test_aucun_autre_fichier_n_appelle_paragraph_ni_image_reportlab():

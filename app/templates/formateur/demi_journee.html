@@ -5,6 +5,7 @@
 <h2>{{ demi_journee.date | date_avec_jour }} — {{ demi_journee.creneau | creneau }}, début à {{ demi_journee.heure_debut }}</h2>
 <p class="actions">
   <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}/qr">QR code</a>
+  <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}/feuille.pdf">Télécharger la feuille (PDF)</a>
   <a class="bouton-secondaire" href="/formateur/demi-journees/{{ demi_journee.id }}/modifier">Modifier la demi-journée</a>
   <a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}">Retour à la formation</a>
 </p>
