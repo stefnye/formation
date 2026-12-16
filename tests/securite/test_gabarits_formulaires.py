@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
+from app.services.images_entete import NATURES
 from tests.test_main import ROUTES_ATTENDUES
 
 DOSSIER = Path(__file__).resolve().parents[2] / "app" / "templates"
 GABARITS = sorted(f for f in DOSSIER.rglob("*") if f.is_file())
 FORMULAIRE = re.compile(r"<form\b([^>]*)>(.*?)</form>", re.S | re.I)
-IDENTIFIANTS = ("1", "2")
 
 
 def test_gabarits_trouves():
@@ -101,16 +101,103 @@ def test_la_seule_balise_script_toleree_est_presente():
     assert any(BLOC_SCRIPTS_AUTORISE.search(g.read_text(encoding="utf-8")) for g in GABARITS)
 
 
+# Valeurs admises par NOM de paramètre de chemin (T5c). Déclarées côté tests, jamais lues depuis `app/` : la garde ne
+# doit pas suivre une mutation de l'application ; `test_valeurs_de_nature_alignees_sur_l_application` les confronte.
+VALEURS_DE_CHEMIN = {
+    "nature": "(?:logo|cachet)",
+    "jeton": "[A-Za-z0-9_-]{43}",  # secrets.token_urlsafe(32), app/services/qr.py
+}
+VALEUR_IDENTIFIANT = "[1-9][0-9]*"  # tout paramètre nommé `*_id`
+PARAMETRE = re.compile(r"\{([a-z_]+)\}")
+
+
+def valeur_de_chemin(nom: str) -> str:
+    if nom.endswith("_id"):
+        return VALEUR_IDENTIFIANT
+    if nom in VALEURS_DE_CHEMIN:
+        return VALEURS_DE_CHEMIN[nom]
+    raise ValueError(f"paramètre de chemin sans valeur admise : {nom!r} (à déclarer dans VALEURS_DE_CHEMIN)")
+
+
+def motifs_post(routes) -> dict[str, re.Pattern]:
+    """Motif de chaque route POST déclarée : texte littéral échappé, chaque `{nom}` remplacé par sa valeur typée."""
+    motifs = {}
+    for methode, chemin in routes:
+        if methode != "POST":
+            continue
+        morceaux = PARAMETRE.split(chemin)  # alternance texte / nom
+        motif = "".join(
+            valeur_de_chemin(morceau) if i % 2 else re.escape(morceau) for i, morceau in enumerate(morceaux)
+        )
+        motifs[chemin] = re.compile(motif)
+    return motifs
+
+
+def route_post_de(action: str, motifs: dict[str, re.Pattern]) -> str | None:
+    """Chemin déclaré dont `action` est une instance exacte (`fullmatch`), sinon None."""
+    for chemin, motif in motifs.items():
+        if motif.fullmatch(action):
+            return chemin
+    return None
+
+
+JETON_TEST = "A" * 43
+
+
+def test_route_post_de_temoins():
+    motifs = motifs_post(ROUTES_ATTENDUES)
+    assert motifs, "aucune route POST : la garde passerait à vide"
+    for sain, attendu in [
+        ("/formateur/parametres/images/logo", "/formateur/parametres/images/{nature}"),
+        ("/formateur/parametres/images/cachet/supprimer", "/formateur/parametres/images/{nature}/supprimer"),
+        ("/formateur/formations/3/candidats", "/formateur/formations/{formation_id}/candidats"),
+        ("/deconnexion", "/deconnexion"),
+        (f"/e/{JETON_TEST}/candidats/12", "/e/{jeton}/candidats/{candidat_id}"),
+    ]:
+        assert route_post_de(sain, motifs) == attendu, sain
+    for fautif in (
+        "/formateur/parametres/images/photo",  # valeur hors liste
+        "/formateur/parametres/images/1",  # nombre à la place de `nature`
+        "/formateur/formations/logo/modifier",  # mot à la place d'un identifiant
+        "/formateur/formations/0/modifier",
+        "/formateur/formations/1a/modifier",
+        "/formateur/parametres/images/LOGO",
+        "/formateur/parametres/images/logo/",  # ancrage final
+        "/x/formateur/parametres/images/logo",  # ancrage initial
+        "/formateur/parametres/images/logo.png",  # route GET 45, pas POST
+        "/e/court/candidats/1",  # jeton mal formé
+        f"/e/{JETON_TEST}x/candidats/1",
+    ):
+        assert route_post_de(fautif, motifs) is None, fautif
+    with pytest.raises(ValueError):
+        motifs_post({("POST", "/x/{inconnu}"): ("F", None)})
+    assert motifs_post({("GET", "/x/{inconnu}"): ("F", None)}) == {}  # seules les routes POST sont lues
+
+
+def test_valeurs_de_nature_alignees_sur_l_application():
+    """`nature` est déclarée côté tests ; elle doit égaler exactement `NATURES`, et chaque paramètre POST a sa valeur."""
+    assert re.fullmatch(r"\(\?:([a-z|]+)\)", VALEURS_DE_CHEMIN["nature"])
+    declarees = set(re.fullmatch(r"\(\?:([a-z|]+)\)", VALEURS_DE_CHEMIN["nature"]).group(1).split("|"))
+    assert declarees == set(NATURES)
+    noms = {
+        nom for (methode, chemin) in ROUTES_ATTENDUES if methode == "POST" for nom in PARAMETRE.findall(chemin)
+    }
+    assert noms, "aucun paramètre de chemin POST : la vérification passerait à vide"
+    for nom in noms:
+        valeur_de_chemin(nom)  # lève si absent
+
+
 def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
     application, outils, client_dans_l_etat, donnees, connexion
 ):
-    """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue."""
-    from tests.test_main import ids_existants, routes_f
+    """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue (valeurs typées)."""
+    from app.modeles import images_entete
+    from app.services.images_entete import valider
+    from tests.test_main import PNG_TEST, ids_existants, routes_f
 
-    modeles = {
-        re.sub(r"\{[a-z_]+\}", "{}", chemin): chemin for (methode, chemin) in ROUTES_ATTENDUES if methode == "POST"
-    }
+    motifs = motifs_post(ROUTES_ATTENDUES)
     client, _ = client_dans_l_etat(application, "normal")
+    images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la page 41 rend alors la suppression du logo
     ids = ids_existants(donnees, donnees.emarger(donnees.premier.id, donnees.matin.id))  # page 14 avec un présent
     pages = 0
     actions = set()
@@ -122,11 +209,16 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
         pages += 1
         for action in re.findall(r'<form\b[^>]*\baction="([^"]*)"', reponse.text):
             actions.add(action)
-            gabarit = re.sub(r"/\d+(?=/|$)", "/{}", action)
-            assert gabarit in modeles, action
+            assert route_post_de(action, motifs) is not None, action
     assert pages >= 5
     assert any("/emargements/" in a for a in actions)  # « Marquer absent » (route 25) rendu par la page 14
-    assert any("/candidats" in a for a in actions) and "/deconnexion" in {a for a in actions} | {"/deconnexion"}
+    assert any("/candidats" in a for a in actions)
+    assert "/deconnexion" in actions  # formulaire du gabarit de base, rendu par les pages F
+    assert {
+        "/formateur/parametres/images/logo",
+        "/formateur/parametres/images/cachet",
+        "/formateur/parametres/images/logo/supprimer",
+    } <= actions
 
 
 # --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---
