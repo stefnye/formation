@@ -69,12 +69,21 @@ def _ouvrir(octets: bytes) -> Image.Image:
         raise ErreurImage("format") from None
 
 
+# Marqueurs JPEG admis avant le premier SOS (X5c) : ceux que `JpegImagePlugin._open` lit aussi avec une longueur
+# (SOF C0 à C7 et C9 à CF, DHT, DAC, DQT, DNL, DRI, DHP, EXP, APPn, COM). Tout autre marqueur est refusé : un filtre
+# qui recopie ce qu'il ne comprend pas doit comprendre exactement ce que comprend le lecteur qu'il protège.
+MARQUEURS_A_LONGUEUR = frozenset(
+    [*range(0xC0, 0xC8), *range(0xC9, 0xD0), *range(0xDB, 0xF0), 0xFE]
+)
+
+
 def _retirer_app1_app2(octets: bytes) -> tuple[bytes, bytes | None]:
     """Pour un JPEG : octets SANS segments APP1 et APP2, et charge du premier APP1 « Exif\\0\\0 » (ou `None`).
 
     Pillow lit l'EXIF dès l'ouverture d'un JPEG sans densité JFIF et d'un MPO (APP2) et journalise alors en DEBUG
     la valeur des étiquettes (X5b) : ces segments sont retirés AVANT `Image.open`. Parcours borné par la longueur
-    des octets, jusqu'à `SOS` ou `EOI` (le reste est recopié tel quel). Structure invalide -> `ErreurImage("illisible")`.
+    des octets, jusqu'au premier `SOS` (le reste est recopié tel quel), liste fermée de marqueurs (X5c).
+    Structure invalide ou marqueur hors liste -> `ErreurImage("illisible")`.
     Octets qui ne commencent pas par `FF D8` : rendus tels quels (PNG et autres).
     """
     if octets[:2] != b"\xff\xd8":
@@ -91,13 +100,11 @@ def _retirer_app1_app2(octets: bytes) -> tuple[bytes, bytes | None]:
         if pos + 1 >= n:
             raise ErreurImage("illisible")
         marqueur = octets[pos + 1]
-        if marqueur in (0xDA, 0xD9):  # début des données ou fin : le reste tel quel
+        if marqueur == 0xDA:  # SOS : seul marqueur qui termine le parcours, le reste tel quel
             sortie.append(octets[pos:])
             break
-        if marqueur == 0x01 or 0xD0 <= marqueur <= 0xD7:  # marqueurs autonomes
-            sortie.append(octets[pos : pos + 2])
-            pos += 2
-            continue
+        if marqueur not in MARQUEURS_A_LONGUEUR:  # SOI, EOI, TEM, RSTn, JPG, JPGn, 00, 02 à BF : refus
+            raise ErreurImage("illisible")
         if pos + 4 > n:
             raise ErreurImage("illisible")
         (longueur,) = struct.unpack_from(">H", octets, pos + 2)

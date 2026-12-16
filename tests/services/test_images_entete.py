@@ -416,6 +416,18 @@ def mpo_indiscret() -> bytes:
 
 
 MPO_INDISCRET = mpo_indiscret()
+SECONDE_IMAGE_TEST = "Seconde-Image-Secret-Test"
+
+
+def mpo_seconde_image_indiscrete() -> bytes:
+    """MPO de Pillow + seconde image JPEG portant son propre EXIF (valeur distincte), après l'EOI de la première."""
+    exif = Image.Exif()
+    exif[0x0110] = SECONDE_IMAGE_TEST
+    seconde = enregistrer(Image.new("RGB", (60, 30), "blue"), "JPEG", exif=exif)
+    return MPO_INDISCRET + seconde
+
+
+MPO_SECONDE_INDISCRETE = mpo_seconde_image_indiscrete()
 
 
 @pytest.mark.parametrize("donnees", [JPEG_INDISCRET, JPEG_INDISCRET_DPI, MPO_INDISCRET], ids=["sans_dpi", "avec_dpi", "mpo"])
@@ -583,8 +595,8 @@ def test_exif_hostile_dans_un_jpeg_n_empeche_pas_le_ré_encodage():
 
 # --- X5b : segments APP1 et APP2 retirés AVANT l'ouverture par Pillow ------------------------------------------------
 
-DONNEES_INDISCRETES = [JPEG_INDISCRET, JPEG_INDISCRET_DPI, MPO_INDISCRET]
-IDENTIFIANTS = ["jpeg_sans_dpi", "jpeg_avec_dpi", "mpo"]
+DONNEES_INDISCRETES = [JPEG_INDISCRET, JPEG_INDISCRET_DPI, MPO_INDISCRET, MPO_SECONDE_INDISCRETE]
+IDENTIFIANTS = ["jpeg_sans_dpi", "jpeg_avec_dpi", "mpo", "mpo_seconde_image_exif_distinct"]
 
 
 @pytest.mark.parametrize("donnees", DONNEES_INDISCRETES, ids=IDENTIFIANTS)
@@ -594,7 +606,7 @@ def test_aucun_enregistrement_ni_valeur_de_test_dans_les_journaux_debug(caplog, 
     enregistrements = caplog.get_records("call")
     assert [r.name for r in enregistrements if r.name.startswith("PIL.TiffImagePlugin")] == []
     texte = " ".join(r.getMessage() for r in enregistrements)
-    for valeur in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST):
+    for valeur in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST, SECONDE_IMAGE_TEST):
         assert valeur not in texte
 
 
@@ -652,15 +664,22 @@ def test_seul_le_premier_app1_exif_fournit_l_orientation():
     assert ie._orientation(exif) == 3 and b"xap" not in net and net == base  # XMP (APP1) retiré aussi
 
 
-def test_app0_app14_tables_et_marqueurs_autonomes_sont_recopies():
+def test_app0_app14_tables_et_remplissage_sont_recopies_ou_admis():
     base = jpeg((64, 48))
-    autonomes = b"\xff\x01\xff\xd3\xff\xff\xff\xff"  # TEM, RST3, puis remplissage FF avant le marqueur suivant
-    donnees = base[:2] + autonomes[:4] + base[2:]
-    net, exif = ie._retirer_app1_app2(donnees)
-    assert exif is None and net[:6] == b"\xff\xd8\xff\x01\xff\xd3" and net[6:] == base[2:]
     avec_remplissage = base[:2] + b"\xff\xff\xff" + base[2:]
     assert ie._retirer_app1_app2(avec_remplissage)[0] == base  # le remplissage FF est admis (et non recopié)
     assert valider(base).largeur == 64
+    net, _ = ie._retirer_app1_app2(base)
+    assert net == base  # APP0, tables, SOF : recopiés tels quels
+
+
+@pytest.mark.parametrize("marqueur", [0x01, 0xD0, 0xD3, 0xD7, 0xD8, 0xD9])
+def test_tem_rst_soi_et_eoi_avant_sos_sont_refus_illisible(marqueur):
+    base = jpeg((64, 48))
+    donnees = base[:2] + b"\xff" + bytes([marqueur]) + base[2:]
+    assert refus(donnees) == "illisible"
+    with pytest.raises(ErreurImage):
+        ie._retirer_app1_app2(donnees)
 
 
 def test_cmyk_adobe_app14_conserve_reste_sombre():
@@ -743,3 +762,77 @@ def test_aucune_tranche_ne_depasse_la_fin_des_octets_la_longueur_est_controlee_a
             pass
         assert all(stop is None or stop <= taille for _, stop, taille in Espion.tranches), (donnees, Espion.tranches)
     assert any(stop is not None and stop > 2 for _, stop, _ in Espion.tranches)  # dernier cas (valide) : l'espion voit des tranches
+
+
+# --- X5c : le parcours lit exactement les marqueurs que lit Pillow (liste fermée avant SOS) --------------------------
+
+
+def test_les_marqueurs_admis_sont_ceux_que_pillow_lit_avec_une_longueur():
+    from PIL import JpegImagePlugin
+
+    de_pillow = {cle & 0xFF for cle, (_, _, gestionnaire) in JpegImagePlugin.MARKER.items() if gestionnaire is not None}
+    assert de_pillow - {0xDA} == set(ie.MARQUEURS_A_LONGUEUR)  # SOS (« Skip ») termine le parcours, il n'est pas admis
+    assert 0xDA not in ie.MARQUEURS_A_LONGUEUR
+    assert {0xC8, 0x00, 0x01, 0xD8, 0xD9, *range(0xD0, 0xD8), *range(0xF0, 0xFE)}.isdisjoint(ie.MARQUEURS_A_LONGUEUR)
+    assert {0xC0, 0xC4, 0xDB, 0xDD, 0xE0, 0xE1, 0xE2, 0xEE, 0xFE} <= set(ie.MARQUEURS_A_LONGUEUR)
+
+
+def _app1_cache() -> bytes:
+    exif = Image.Exif()
+    exif[0x0110] = APPAREIL_IMAGE_TEST
+    gps = exif.get_ifd(0x8825)
+    gps[1], gps[2], gps[3], gps[4] = "N", (48.0, 51.0, 30.1), "E", (2.0, 17.0, 40.0)
+    charge = b"Exif\x00\x00" + exif.tobytes()
+    return b"\xff\xe1" + struct.pack(">H", len(charge) + 2) + charge
+
+
+# Fabriqués à l'import (Pillow journalise ce qu'il écrit, pas ce que le test contrôle) : JPEG SANS densité JFIF.
+BASE_SANS_DENSITE = jpeg((64, 48), couleur="green")
+APP1_CACHE = _app1_cache()
+assert b"JFIF\x00\x01\x01\x01" not in BASE_SANS_DENSITE  # Pillow lit alors l'EXIF dès l'ouverture
+
+
+def _forme(nom):
+    """`FF D8`, marqueur `m` dont la « longueur » couvre un APP1 Exif, puis le JPEG ordinaire ; ou EOI avant l'APP1."""
+    base, app1 = BASE_SANS_DENSITE, APP1_CACHE
+    if nom == "eoi_avant_sos":
+        return base[:2] + b"\xff\xd9" + app1 + base[2:]
+    return base[:2] + b"\xff" + bytes([nom]) + struct.pack(">H", len(app1) + 2) + app1 + base[2:]
+
+
+@pytest.mark.parametrize("forme", [*range(0xFF), "eoi_avant_sos"], ids=[f"{m:02X}" for m in range(0xFF)] + ["eoi_avant_sos"])
+def test_differentiel_aucun_marqueur_ne_cache_un_app1_a_pillow(caplog, monkeypatch, forme):
+    """Pour chaque octet `m` de 00 à FE et la forme « EOI avant SOS » : aucune valeur de test en DEBUG, aucun
+    enregistrement TIFF, aucun appel à l'analyseur TIFF ; l'issue est « accepté » ou `illisible`, rien d'autre."""
+    from PIL import TiffImagePlugin
+
+    appels = []
+    original = TiffImagePlugin.ImageFileDirectory_v2.load
+    monkeypatch.setattr(
+        TiffImagePlugin.ImageFileDirectory_v2, "load", lambda self, *a, **k: appels.append(1) or original(self, *a, **k)
+    )
+    donnees = _forme(forme)
+    caplog.set_level(logging.DEBUG)
+    try:
+        valider(donnees)
+    except ErreurImage as e:
+        assert e.code in ("illisible", "format")  # refus par le parcours ou par Pillow ; aucune autre exception
+    enregistrements = caplog.get_records("call")
+    assert appels == []
+    assert [r.name for r in enregistrements if r.name.startswith("PIL.TiffImagePlugin")] == []
+    texte = " ".join(r.getMessage() for r in enregistrements)
+    for valeur in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST):
+        assert valeur not in texte
+
+
+def test_le_differentiel_couvre_des_formes_acceptees_et_refusees():
+    """Garde du différentiel : les formes ne sont pas toutes refusées (sinon le test ne prouverait rien du retrait)."""
+    resultats = {}
+    for forme in (0xE1, 0xE2, 0xFE, 0x00, 0xD9, "eoi_avant_sos"):
+        try:
+            valider(_forme(forme))
+            resultats[forme] = "accepte"
+        except ErreurImage as e:
+            resultats[forme] = e.code
+    assert resultats[0xE1] == "accepte" and resultats[0xE2] == "accepte" and resultats[0xFE] == "accepte"
+    assert resultats[0x00] == resultats[0xD9] == resultats["eoi_avant_sos"] == "illisible"
