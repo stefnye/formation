@@ -27,6 +27,8 @@ from tests.conftest import (
     PRENOM_CANDIDAT_TEST,
     AUTRE_PRENOM_CANDIDAT_TEST,
     CONTACT_DONNEES_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    ORGANISME_ENTETE_TEST,
     URL_HTTPS_TEST,
     URL_PUBLIQUE_TEST,
     champ_signature,
@@ -947,12 +949,10 @@ def test_c7_cookie_expire_et_mauvais_mot_de_passe_401_et_un_echec_compte(k, conn
 
 # --- 9. Identité et contact du responsable (X7, F39, F40, F44, M21) ---------------------------------------
 
-IDENTITE_FORMATEUR = "Formateur-Identite-Test"
-IDENTITE_ORGANISME = "Organisme-Identite-Test"
 BALISE_FORMAT_DETECTION = '<meta name="format-detection" content="telephone=no, email=no, address=no">'
 
 
-def regler_identite(connexion, nom=IDENTITE_FORMATEUR, organisme=IDENTITE_ORGANISME, contact=CONTACT_DONNEES_TEST):
+def regler_identite(connexion, nom=NOM_FORMATEUR_ENTETE_TEST, organisme=ORGANISME_ENTETE_TEST, contact=CONTACT_DONNEES_TEST):
     parametres.modifier(connexion, nom, organisme, False, contact_donnees=contact)
 
 
@@ -961,11 +961,11 @@ def test_liste_du_kiosque_recoit_responsable_et_contact_exacts(k, connexion):
     regler_identite(connexion)
     reponse = kiosque.client.get("/formateur/kiosque")
     assert reponse.status_code == 200
-    assert reponse.context["responsable"] == f"{IDENTITE_FORMATEUR}, {IDENTITE_ORGANISME}"
+    assert reponse.context["responsable"] == f"{NOM_FORMATEUR_ENTETE_TEST}, {ORGANISME_ENTETE_TEST}"
     assert reponse.context["contact"] == CONTACT_DONNEES_TEST
     regler_identite(connexion, nom="", contact="")
     reponse = kiosque.client.get("/formateur/kiosque")
-    assert reponse.context["responsable"] == IDENTITE_ORGANISME and reponse.context["contact"] is None
+    assert reponse.context["responsable"] == ORGANISME_ENTETE_TEST and reponse.context["contact"] is None
     regler_identite(connexion, nom="", organisme="", contact="")
     reponse = kiosque.client.get("/formateur/kiosque")
     assert reponse.context["responsable"] is None and reponse.context["contact"] is None
@@ -985,7 +985,7 @@ def test_pages_de_signature_et_de_confirmation_du_kiosque_sans_identite_ni_lectu
     deja = kiosque.client.get(f"/formateur/kiosque/candidats/{cid}")  # 409
     for page in (signature, confirmation, deja):
         assert "responsable" not in page.context and "contact" not in page.context
-        assert IDENTITE_FORMATEUR not in page.text and CONTACT_DONNEES_TEST not in page.text
+        assert NOM_FORMATEUR_ENTETE_TEST not in page.text and CONTACT_DONNEES_TEST not in page.text
     assert appels == []
 
 

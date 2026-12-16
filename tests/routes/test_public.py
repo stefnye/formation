@@ -26,6 +26,8 @@ from tests.conftest import (
     AUTRE_PRENOM_CANDIDAT_TEST,
     CHAMP_SIGNATURE_TEST,
     CONTACT_DONNEES_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    ORGANISME_ENTETE_TEST,
     PNG_CANVAS_TEST,
     PRENOM_CANDIDAT_TEST,
     URL_PUBLIQUE_TEST,
@@ -594,12 +596,10 @@ def test_signature_js_servi_sans_cookie(p):
 
 # --- 8. Identité et contact du responsable (X7, F39, F40, F44, M21) ---------------------------------------
 
-IDENTITE_FORMATEUR = "Formateur-Identite-Test"
-IDENTITE_ORGANISME = "Organisme-Identite-Test"
 BALISE_FORMAT_DETECTION = '<meta name="format-detection" content="telephone=no, email=no, address=no">'
 
 
-def regler_identite(connexion, nom=IDENTITE_FORMATEUR, organisme=IDENTITE_ORGANISME, contact=CONTACT_DONNEES_TEST):
+def regler_identite(connexion, nom=NOM_FORMATEUR_ENTETE_TEST, organisme=ORGANISME_ENTETE_TEST, contact=CONTACT_DONNEES_TEST):
     parametres.modifier(connexion, nom, organisme, False, contact_donnees=contact)
 
 
@@ -607,14 +607,14 @@ def test_liste_ouverte_recoit_responsable_et_contact_exacts(p, connexion):
     regler_identite(connexion)
     reponse = p.get(f"/e/{p.jeton}")
     assert reponse.status_code == 200
-    assert reponse.context["responsable"] == f"{IDENTITE_FORMATEUR}, {IDENTITE_ORGANISME}"
+    assert reponse.context["responsable"] == f"{NOM_FORMATEUR_ENTETE_TEST}, {ORGANISME_ENTETE_TEST}"
     assert reponse.context["contact"] == CONTACT_DONNEES_TEST
 
 
 def test_liste_ouverte_contact_vide_donne_none_et_identite_partielle(p, connexion):
     regler_identite(connexion, nom="", contact="")
     reponse = p.get(f"/e/{p.jeton}")
-    assert reponse.context["responsable"] == IDENTITE_ORGANISME  # un seul champ : lui seul
+    assert reponse.context["responsable"] == ORGANISME_ENTETE_TEST  # un seul champ : lui seul
     assert reponse.context["contact"] is None
     regler_identite(connexion, nom="", organisme="", contact="")
     reponse = p.get(f"/e/{p.jeton}")
@@ -630,7 +630,7 @@ def test_page_ferme_sans_identite_ni_lecture(p, connexion, horloge_figee, monkey
         reponse = p.get(f"/e/{p.jeton}")
         assert reponse.status_code == 403
         assert "responsable" not in reponse.context and "contact" not in reponse.context
-        assert IDENTITE_FORMATEUR not in reponse.text and CONTACT_DONNEES_TEST not in reponse.text
+        assert NOM_FORMATEUR_ENTETE_TEST not in reponse.text and CONTACT_DONNEES_TEST not in reponse.text
     assert appels == []
 
 
@@ -648,7 +648,7 @@ def test_pages_de_signature_et_de_confirmation_sans_identite_ni_lecture(p, conne
     assert confirmation.status_code == 200
     for page in (signature, confirmation):
         assert "responsable" not in page.context and "contact" not in page.context
-        assert IDENTITE_FORMATEUR not in page.text and CONTACT_DONNEES_TEST not in page.text
+        assert NOM_FORMATEUR_ENTETE_TEST not in page.text and CONTACT_DONNEES_TEST not in page.text
     assert appels == []
 
 
