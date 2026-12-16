@@ -14,14 +14,17 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 from pypdf import PdfReader
 
-from app.modeles import candidats, demi_journees, emargements, formations, jetons_qr, parametres
+from app.modeles import candidats, demi_journees, emargements, formations, images_entete, jetons_qr, parametres
 from app.routes import exports
 from app.services import emargement, pdf, signatures
+from app.services import images_entete as service_images
 from tests.conftest import (
     FORMATION_JOURNAL_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
     ORGANISME_ENTETE_TEST,
     URL_HTTPS_TEST,
+    CONTACT_DONNEES_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
     champ_signature,
     enregistrements_du_test,
 )
@@ -273,6 +276,8 @@ def test_semaphore_tenu_503_sans_lecture_ni_construction(exp, monkeypatch, espio
         for url in (url_demi_journee(exp.d.matin.id), url_formation(exp.d.formation.id)):
             reponse = exp.client.get(url)
             assert reponse.status_code == 503 and b"%PDF" not in reponse.content
+            assert "Service momentanément occupé : réessayez dans un instant." in reponse.text
+            assert "Une erreur est survenue." not in reponse.text
     finally:
         exports._SEMAPHORE.release()
     assert (espions.construire, espions.pour_feuille) == (0, 0)
@@ -423,3 +428,150 @@ def test_journal_nombre_de_feuilles_seulement(exp, caplog):
     exp.client.get(url_demi_journee(exp.d.matin.id))
     messages = [r.getMessage() for r in enregistrements_du_test(caplog) if r.name == "emargement.exports"]
     assert messages == ["Export PDF (2 feuilles)", "Export PDF (1 feuilles)"]
+
+
+# --- X6 : logo, cachet et numéro de déclaration (F13, F36, F43, M32) -----------------------------------------
+
+
+def image_entete(couleur: str, taille=(120, 60)) -> bytes:
+    sortie = io.BytesIO()
+    Image.new("RGB", taille, couleur).save(sortie, format="PNG")
+    return sortie.getvalue()
+
+
+@pytest.fixture
+def lectures_png(monkeypatch, connexion):
+    """Espion de `images_entete.lire_png` : natures lues, et état de la transaction au moment de chaque lecture."""
+    appels = SimpleNamespace(natures=[], dans_transaction=[])
+    lire = images_entete.lire_png
+
+    def espion(base, nature):
+        appels.natures.append(nature)
+        appels.dans_transaction.append(base.in_transaction)
+        return lire(base, nature)
+
+    monkeypatch.setattr(images_entete, "lire_png", espion)
+    return appels
+
+
+def configurer_entete(exp, *, cachet: bool, logo=True, image_cachet=True, numero=NUMERO_DECLARATION_GROUPE_TEST):
+    """Saisie par les routes 42 et 43 (le formateur connecté), comme en production."""
+    donnees = {
+        "csrf": exp.csrf,
+        "nom_formateur": NOM_FORMATEUR_ENTETE_TEST,
+        "organisme": ORGANISME_ENTETE_TEST,
+        "numero_declaration": numero,
+        "contact_donnees": CONTACT_DONNEES_TEST,
+        "case_signature_formateur": "oui",
+    }
+    if cachet:
+        donnees["cachet_sur_feuilles"] = "oui"
+    assert exp.client.post("/formateur/parametres", data=donnees, follow_redirects=False).status_code == 303
+    for nature, present, couleur in (("logo", logo, "blue"), ("cachet", image_cachet, "green")):
+        if present:
+            reponse = exp.client.post(
+                f"/formateur/parametres/images/{nature}",
+                data={"csrf": exp.csrf},
+                files={"fichier": ("x.png", image_entete(couleur), "image/png")},
+                follow_redirects=False,
+            )
+            assert reponse.status_code == 303
+
+
+def test_export_de_bout_en_bout_logo_cachet_numero_sans_contact(exp, lectures_png):
+    base = nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content)
+    configurer_entete(exp, cachet=True)
+    lectures_png.natures.clear()
+    for url in (url_formation(exp.d.formation.id), url_demi_journee(exp.d.matin.id)):
+        octets = exp.client.get(url).content
+        texte = " ".join(texte_des_pages(octets))
+        assert NUMERO_DECLARATION_GROUPE_TEST in texte  # tel que saisi (F28), jamais reformaté
+        assert CONTACT_DONNEES_TEST not in texte and "contact-donnees" not in texte  # F43
+        assert nombre_images(octets) >= 2  # logo et cachet présents
+    assert nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content) == base + 2
+
+
+def test_numero_exact_et_vide(exp):
+    configurer_entete(exp, cachet=False, logo=False, numero="AB 12/34")
+    assert "AB 12/34" in " ".join(texte_des_pages(exp.client.get(url_formation(exp.d.formation.id)).content))
+    configurer_entete(exp, cachet=False, logo=False, numero="")
+    assert "AB 12/34" not in " ".join(texte_des_pages(exp.client.get(url_formation(exp.d.formation.id)).content))
+
+
+def test_case_a_zero_le_cachet_n_est_jamais_lu_ni_imprime(exp, lectures_png, connexion):
+    base = nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content)
+    configurer_entete(exp, cachet=False)  # un cachet est stocké, la case reste décochée
+    assert set(images_entete.presentes(connexion)) == {"logo", "cachet"}
+    lectures_png.natures.clear()
+    lectures_png.dans_transaction.clear()
+    octets = exp.client.get(url_formation(exp.d.formation.id)).content
+    assert lectures_png.natures == ["logo"]  # espion : `lire_png("cachet")` jamais appelée
+    assert nombre_images(octets) == base + 1  # le logo seul
+
+
+def test_case_cochee_logo_puis_cachet_dans_la_transaction_de_lecture(exp, lectures_png):
+    configurer_entete(exp, cachet=True)
+    lectures_png.natures.clear()
+    lectures_png.dans_transaction.clear()
+    exp.client.get(url_demi_journee(exp.d.matin.id))
+    assert lectures_png.natures == ["logo", "cachet"]
+    assert lectures_png.dans_transaction == [True, True]  # même transaction que les émargements (F13)
+
+
+def test_case_cochee_sans_image_de_cachet_export_reussi_sans_cachet(exp):
+    base = nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content)
+    configurer_entete(exp, cachet=True, logo=False, image_cachet=False)
+    reponse = exp.client.get(url_formation(exp.d.formation.id))
+    assert reponse.status_code == 200 and nombre_images(reponse.content) == base
+
+
+def test_cachet_present_case_cochee_est_imprime_et_logo_seul_ne_l_est_pas(exp):
+    base = nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content)
+    configurer_entete(exp, cachet=True, logo=False)
+    assert nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content) == base + 1  # cachet seul
+    configurer_entete(exp, cachet=False, logo=False)
+    assert nombre_images(exp.client.get(url_formation(exp.d.formation.id)).content) == base  # drapeau à 0
+
+
+@pytest.mark.parametrize("route", [34, 35])
+def test_export_trop_volumineux_lire_png_jamais_appelee(exp, monkeypatch, lectures_png, route):
+    configurer_entete(exp, cachet=True)
+    lectures_png.natures.clear()
+    monkeypatch.setattr(pdf, "MAX_LIGNES_EXPORT", 2)
+    url = url_demi_journee(exp.d.matin.id) if route == 34 else url_formation(exp.d.formation.id)
+    assert exp.client.get(url).status_code == 409
+    assert lectures_png.natures == []
+
+
+def test_kiosque_303_inchange_lire_png_jamais_appelee(scenario, application, client_dans_l_etat, lectures_png):
+    client, _ = client_dans_l_etat(application, "kiosque")
+    for url in (url_demi_journee(scenario.d.matin.id), url_formation(scenario.d.formation.id)):
+        reponse = client.get(url, follow_redirects=False)
+        assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
+    assert lectures_png.natures == []
+
+
+def test_cote_maximal_du_pdf_egale_celui_des_images_stockees():
+    assert pdf.COTE_IMAGE_MAX == service_images.COTE_STOCKE_MAX == 600
+
+
+@pytest.mark.parametrize(
+    "case, image_cachet", [(False, True), (False, False), (True, True), (True, False)],
+    ids=["case0-cachet", "case0-sans-cachet", "case1-cachet", "case1-sans-cachet"],
+)
+def test_entete_transmise_au_pdf_drapeau_egal_a_la_case_et_cachet_seulement_si_coche(exp, monkeypatch, case, image_cachet):
+    """Test structurel (défense en profondeur, M32) : la case commande à la fois la lecture et le drapeau, chacun seul."""
+    recus = []
+    construire = pdf.construire
+
+    def espion(entete, *args, **kwargs):
+        recus.append(entete)
+        return construire(entete, *args, **kwargs)
+
+    monkeypatch.setattr(pdf, "construire", espion)
+    configurer_entete(exp, cachet=case, image_cachet=image_cachet)
+    assert exp.client.get(url_formation(exp.d.formation.id)).status_code == 200
+    (entete,) = recus
+    assert entete.imprimer_cachet is case  # drapeau = case, indépendamment de la présence d'une image
+    assert (entete.cachet_png is not None) is (case and image_cachet)  # jamais lue si la case est décochée
+    assert entete.logo_png is not None and entete.numero_declaration == NUMERO_DECLARATION_GROUPE_TEST

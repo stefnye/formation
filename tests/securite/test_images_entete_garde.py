@@ -13,6 +13,10 @@ Règles sur tous les fichiers de `app/` :
 (f) (X5b) `getexif`, `exif_transpose`, `_getexif` et `_getmp` n'apparaissent nulle part dans `app/` : ni nom, ni attribut,
     ni import (`from … import`), ni chaîne passée à `getattr` : Pillow journalise en DEBUG la valeur des étiquettes EXIF
     qu'ils lisent (modèle d'appareil, GPS) ; l'orientation est lue par `images_entete._orientation` seule.
+(g) (X6) `UploadFile` n'apparaît que dans `app/routes/` : ni nom (annotation comprise), ni attribut, ni import, ni chaîne
+    (annotation différée) ailleurs ; un fichier envoyé ne sort pas des routes en passant dans un service.
+(h) (X6) liste EXACTE des appelants de `lire_png` : `routes/parametres.py` (route 45) et `routes/exports.py` (X6) l'appellent
+    tous deux ; aucun autre fichier de `app/` ne l'appelle (la règle (b) interdit déjà de la référencer ailleurs).
 Limites connues : une requête SQL construite par concaténation de morceaux ne contient plus le motif entier (les
 requêtes sont des constantes, garde M6) ; un alias d'un appel (`f = lire_png`) est vu par le nom, pas suivi.
 Chaque branche du détecteur a un témoin fautif qui ne passe que par elle (test_detecteur_*), et un témoin sain.
@@ -56,6 +60,8 @@ SERVICE_IMPURE_OPEN = "service_open_fichier"
 REGLAGE_AFFECTE = "reglage_global_de_pillow_affecte"
 REGLAGE_SETATTR = "reglage_global_de_pillow_setattr"
 EXIF_INTERDIT = "lecture_exif_de_pillow_interdite"
+UPLOAD_HORS_ROUTES = "uploadfile_hors_routes"
+NOM_UPLOAD = "UploadFile"
 LECTEURS_EXIF_INTERDITS = {"getexif", "exif_transpose", "_getexif", "_getmp"}
 
 
@@ -91,6 +97,8 @@ class _Analyse(ast.NodeVisitor):
             chaine = n.value
             if chaine in LECTEURS_EXIF_INTERDITS:  # (f) chaîne : getattr(image, "getexif")
                 self.violations.append(EXIF_INTERDIT)
+            if chaine == NOM_UPLOAD and self._upload_interdit():  # (g) chaîne : annotation différée
+                self.violations.append(UPLOAD_HORS_ROUTES)
             if not self._dans_lecteur():
                 if _lit_png(chaine):
                     self.violations.append(LECTURE_HORS_LECTEUR)
@@ -101,12 +109,17 @@ class _Analyse(ast.NodeVisitor):
             if chaine == FONCTION_LECTURE and self._refuse_lecteur():
                 self.violations.append(LECTEUR_HORS_ROUTES)
 
+    def _upload_interdit(self) -> bool:
+        return not self.chemin.startswith("routes/")
+
     def _refuse_lecteur(self) -> bool:
         return self.chemin != MODELE and self.chemin not in FICHIERS_LECTEURS
 
     def visit_Name(self, n):
         if n.id in LECTEURS_EXIF_INTERDITS:  # (f) nom
             self.violations.append(EXIF_INTERDIT)
+        if n.id == NOM_UPLOAD and self._upload_interdit():  # (g) nom, annotation comprise
+            self.violations.append(UPLOAD_HORS_ROUTES)
         if n.id == FONCTION_LECTURE and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
 
@@ -114,6 +127,8 @@ class _Analyse(ast.NodeVisitor):
     def visit_Attribute(self, n):
         if n.attr in LECTEURS_EXIF_INTERDITS:  # (f) attribut
             self.violations.append(EXIF_INTERDIT)
+        if n.attr == NOM_UPLOAD and self._upload_interdit():  # (g) attribut
+            self.violations.append(UPLOAD_HORS_ROUTES)
         if n.attr == FONCTION_LECTURE and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
         if self.chemin.startswith("routes/") and n.attr in ATTRIBUTS_UPLOAD:
@@ -173,6 +188,8 @@ class _Analyse(ast.NodeVisitor):
     def visit_ImportFrom(self, n):
         if any(a.name in LECTEURS_EXIF_INTERDITS for a in n.names):  # (f) import
             self.violations.append(EXIF_INTERDIT)
+        if any(a.name == NOM_UPLOAD for a in n.names) and self._upload_interdit():  # (g) import
+            self.violations.append(UPLOAD_HORS_ROUTES)
         if any(a.name == FONCTION_LECTURE for a in n.names) and self._refuse_lecteur():
             self.violations.append(LECTEUR_HORS_ROUTES)
         if self.chemin == SERVICE:
@@ -403,3 +420,63 @@ def test_detecteur_f_import(nom):  # branche visit_ImportFrom seule
 @pytest.mark.parametrize("nom", NOMS_EXIF)
 def test_detecteur_f_chaine_de_getattr(nom):  # branche visit_Constant seule
     assert violations(f"getattr(im, '{nom}')()", "services/pdf.py") == {EXIF_INTERDIT}
+
+
+# --- (g) : UploadFile réservé aux routes (X6) -------------------------------------------------------------------
+
+
+def test_detecteur_g_temoins_sains():
+    assert violations("from fastapi import File, UploadFile\ndef f(fichier: UploadFile | None = File(None)): ...", "routes/parametres.py") == set()
+    assert violations("import starlette\nx = starlette.datastructures.UploadFile", "routes/exports.py") == set()
+    assert violations("def f(x: 'UploadFile'): ...", "routes/parametres.py") == set()
+    assert violations("x = 'UploadFile_autre'\nUploadFiles = 1", "services/autre.py") == set()  # noms voisins
+
+
+def test_detecteur_g_import():  # branche visit_ImportFrom seule
+    assert violations("from fastapi import UploadFile", "services/autre.py") == {UPLOAD_HORS_ROUTES}
+    assert violations("from starlette.datastructures import UploadFile as U", "modeles/autre.py") == {UPLOAD_HORS_ROUTES}
+
+
+def test_detecteur_g_annotation_nom():  # branche visit_Name seule (aucun import dans le témoin)
+    assert violations("def f(fichier: UploadFile): ...", "services/autre.py") == {UPLOAD_HORS_ROUTES}
+    assert violations("x: UploadFile | None = None", "main.py") == {UPLOAD_HORS_ROUTES}
+
+
+def test_detecteur_g_attribut():  # branche visit_Attribute seule
+    assert violations("def f(x: fastapi.UploadFile): ...", "services/autre.py") == {UPLOAD_HORS_ROUTES}
+    assert violations("x = datastructures.UploadFile", "securite/autre.py") == {UPLOAD_HORS_ROUTES}
+
+
+def test_detecteur_g_chaine():  # branche visit_Constant seule (annotation différée)
+    assert violations("def f(x: 'UploadFile'): ...", "services/autre.py") == {UPLOAD_HORS_ROUTES}
+
+
+def test_la_garde_g_voit_le_code_reel():
+    fichiers = _fichiers()
+    assert "UploadFile" in fichiers["routes/parametres.py"]  # l'usage légitime existe : la règle a un objet
+    assert not any(UPLOAD_HORS_ROUTES in violations(s, c) for c, s in fichiers.items())
+
+
+# --- (h) : liste exacte des appelants de lire_png (X6) -------------------------------------------------------------
+
+
+def appelle_lire_png(source: str) -> bool:
+    """Vrai si le source contient un APPEL de `lire_png` (nom ou attribut) ; un import ou une chaîne ne comptent pas."""
+    for noeud in ast.walk(ast.parse(source)):
+        if isinstance(noeud, ast.Call):
+            f = noeud.func
+            if (isinstance(f, ast.Name) and f.id == FONCTION_LECTURE) or (isinstance(f, ast.Attribute) and f.attr == FONCTION_LECTURE):
+                return True
+    return False
+
+
+def test_detecteur_h_appelants():
+    assert appelle_lire_png("x = lire_png(c, 'logo')") and appelle_lire_png("images_entete.lire_png(c, 'logo')")
+    assert not appelle_lire_png("from app.modeles.images_entete import lire_png")
+    assert not appelle_lire_png("x = 'lire_png(c)'\nlire_png_autre(c)")
+
+
+def test_les_deux_routes_et_elles_seules_appellent_lire_png():
+    fichiers = _fichiers()
+    appelants = {c for c, s in fichiers.items() if appelle_lire_png(s)}
+    assert appelants == FICHIERS_LECTEURS == {"routes/parametres.py", "routes/exports.py"}

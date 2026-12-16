@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from app import db, horloge
-from app.modeles import candidats, demi_journees, emargements, formations, parametres
+from app.modeles import candidats, demi_journees, emargements, formations, images_entete, parametres
 from app.routes.demi_journees import IdDemiJournee, demi_journee_ou_404, formation_de, page_detail
 from app.routes.formations import IdFormation, formation_ou_404, page_formation
 from app.securite.dependances import Contexte, formateur_requis
@@ -108,8 +108,20 @@ def _exporter(base: sqlite3.Connection, formation_id: int, demi_journee_id: int 
                 raise HTTPException(status_code=404)
             liste = candidats.lister_par_formation(base, formation_id)
             entete_lue = parametres.lire(base)
+            # F13, F36 : images relues dans la même transaction, après le contrôle de taille de la route ;
+            # le cachet n'est lu que si le formateur a coché la case (M32).
+            logo = images_entete.lire_png(base, "logo")
+            cachet = images_entete.lire_png(base, "cachet") if entete_lue.cachet_sur_feuilles else None
             feuilles = [_feuille(formation, s, liste, emargements.pour_feuille(base, s.id)) for s in seances]
-        entete = pdf.Entete(entete_lue.nom_formateur, entete_lue.organisme, entete_lue.case_signature_formateur)
+        entete = pdf.Entete(
+            entete_lue.nom_formateur,
+            entete_lue.organisme,
+            entete_lue.case_signature_formateur,
+            numero_declaration=entete_lue.numero_declaration,  # tel que stocké (F28) ; jamais le contact (F43)
+            logo_png=logo,
+            cachet_png=cachet,
+            imprimer_cachet=entete_lue.cachet_sur_feuilles,
+        )
         contenu = pdf.construire(entete, feuilles, horloge.maintenant())
     journal.info("Export PDF (%d feuilles)", len(feuilles))  # ni nom, ni intitulé, ni identifiant
     return contenu, len(feuilles)

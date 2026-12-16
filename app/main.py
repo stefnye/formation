@@ -36,6 +36,7 @@ MESSAGES_ERREUR = {
     413: "Requête trop volumineuse.",
     422: "Les données envoyées sont invalides.",
     429: "Trop de tentatives. Veuillez réessayer plus tard.",
+    503: "Service momentanément occupé : réessayez dans un instant.",
 }
 MESSAGE_ERREUR_PAR_DEFAUT = "Une erreur est survenue."
 
