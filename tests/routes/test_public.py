@@ -18,13 +18,14 @@ from PIL import Image
 
 from app import db
 from app.main import create_app
-from app.modeles import candidats, demi_journees, jetons_qr
+from app.modeles import candidats, demi_journees, jetons_qr, parametres
 from app.securite import csrf
 from app.services import emargement, signatures
 from tests.conftest import (
     AUTRE_NOM_CANDIDAT_TEST,
     AUTRE_PRENOM_CANDIDAT_TEST,
     CHAMP_SIGNATURE_TEST,
+    CONTACT_DONNEES_TEST,
     PNG_CANVAS_TEST,
     PRENOM_CANDIDAT_TEST,
     URL_PUBLIQUE_TEST,
@@ -589,3 +590,72 @@ def test_signature_js_servi_sans_cookie(p):
     reponse = p.client.get("/static/js/signature.js")
     assert reponse.status_code == 200 and "javascript" in reponse.headers["content-type"]
     assert "set-cookie" not in reponse.headers
+
+
+# --- 8. Identité et contact du responsable (X7, F39, F40, F44, M21) ---------------------------------------
+
+IDENTITE_FORMATEUR = "Formateur-Identite-Test"
+IDENTITE_ORGANISME = "Organisme-Identite-Test"
+BALISE_FORMAT_DETECTION = '<meta name="format-detection" content="telephone=no, email=no, address=no">'
+
+
+def regler_identite(connexion, nom=IDENTITE_FORMATEUR, organisme=IDENTITE_ORGANISME, contact=CONTACT_DONNEES_TEST):
+    parametres.modifier(connexion, nom, organisme, False, contact_donnees=contact)
+
+
+def test_liste_ouverte_recoit_responsable_et_contact_exacts(p, connexion):
+    regler_identite(connexion)
+    reponse = p.get(f"/e/{p.jeton}")
+    assert reponse.status_code == 200
+    assert reponse.context["responsable"] == f"{IDENTITE_FORMATEUR}, {IDENTITE_ORGANISME}"
+    assert reponse.context["contact"] == CONTACT_DONNEES_TEST
+
+
+def test_liste_ouverte_contact_vide_donne_none_et_identite_partielle(p, connexion):
+    regler_identite(connexion, nom="", contact="")
+    reponse = p.get(f"/e/{p.jeton}")
+    assert reponse.context["responsable"] == IDENTITE_ORGANISME  # un seul champ : lui seul
+    assert reponse.context["contact"] is None
+    regler_identite(connexion, nom="", organisme="", contact="")
+    reponse = p.get(f"/e/{p.jeton}")
+    assert reponse.context["responsable"] is None and reponse.context["contact"] is None
+
+
+def test_page_ferme_sans_identite_ni_lecture(p, connexion, horloge_figee, monkeypatch):
+    regler_identite(connexion)
+    appels = []
+    monkeypatch.setattr(parametres, "lire_identite", lambda *a, **k: appels.append(1))
+    for instant in (DEBUT - SECONDE, FIN):  # pas encore ouvert, puis fermé
+        horloge_figee(instant)
+        reponse = p.get(f"/e/{p.jeton}")
+        assert reponse.status_code == 403
+        assert "responsable" not in reponse.context and "contact" not in reponse.context
+        assert IDENTITE_FORMATEUR not in reponse.text and CONTACT_DONNEES_TEST not in reponse.text
+    assert appels == []
+
+
+def test_pages_de_signature_et_de_confirmation_sans_identite_ni_lecture(p, connexion, monkeypatch):
+    regler_identite(connexion)
+    champ = p.champ(p.d.premier.id)  # avant l'espion : la page de signature lit déjà les données du test
+    appels = []
+    monkeypatch.setattr(parametres, "lire_identite", lambda *a, **k: appels.append(1))
+    signature = p.get(p.url_signer(p.d.premier.id))  # 37
+    assert signature.status_code == 200
+    envoi = p.poster(p.d.premier.id, champ)  # 38
+    assert envoi.status_code == 303
+    p.get(p.url_signer(p.d.premier.id))  # 409 « déjà émargé »
+    confirmation = p.get(f"/e/{p.jeton}/confirmation")  # 39
+    assert confirmation.status_code == 200
+    for page in (signature, confirmation):
+        assert "responsable" not in page.context and "contact" not in page.context
+        assert IDENTITE_FORMATEUR not in page.text and CONTACT_DONNEES_TEST not in page.text
+    assert appels == []
+
+
+def test_format_detection_et_aucun_nouveau_lien_sur_la_liste(p, connexion):
+    sans = p.get(f"/e/{p.jeton}")
+    regler_identite(connexion)
+    avec = p.get(f"/e/{p.jeton}")
+    assert BALISE_FORMAT_DETECTION in sans.text and BALISE_FORMAT_DETECTION in avec.text
+    assert avec.text.count("<a") == sans.text.count("<a") == 2  # un lien par candidat, rien d'autre
+    assert "mailto:" not in avec.text and "tel:" not in avec.text

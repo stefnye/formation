@@ -127,3 +127,26 @@ def test_independant_de_locale():
         assert a.date_avec_jour("2027-01-11") == "lundi 11/01/2027"
     finally:
         locale.setlocale(locale.LC_TIME, ancien)
+
+
+# --- Identité du responsable sous la mention (X7, F39) ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "nom, organisme, attendu",
+    [
+        ("Alice Martin", "Organisme Test", "Alice Martin, Organisme Test"),
+        ("Alice Martin", "", "Alice Martin"),
+        ("", "Organisme Test", "Organisme Test"),
+        ("", "", None),
+        ("   ", "  \t ", None),
+        ("  Alice Martin ", "   ", "Alice Martin"),
+        ("   ", " Organisme Test ", "Organisme Test"),
+    ],
+)
+def test_responsable(nom, organisme, attendu):
+    assert a.responsable(nom, organisme) == attendu
+
+
+def test_responsable_ordre_nom_puis_organisme_sans_echappement():
+    assert a.responsable("Zoé <b>", "Alpha & Co") == "Zoé <b>, Alpha & Co"

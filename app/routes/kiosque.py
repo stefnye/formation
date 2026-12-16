@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request
 from fastapi.responses import RedirectResponse
 
 from app import db, horloge
-from app.modeles import candidats, demi_journees, emargements, formations
+from app.modeles import candidats, demi_journees, emargements, formations, parametres
 from app.modeles import formateur as modele_formateur
 from app.routes import rendre
 from app.routes.demi_journees import IdDemiJournee, RAISON_PAS_COMMENCEE, page_detail, plage_assistee_de
@@ -130,10 +130,18 @@ def liste_noms(
         liste = candidats.lister_par_formation(base, formation.id)
         libelles = affichage.libelles_publics(liste)  # calculé sur tous les candidats de la formation
         lignes = [{"id": c.id, "libelle": libelles[c.id]} for c in sorted(liste, key=affichage.cle_de_tri)]
+    identite = parametres.lire_identite(base)  # F40 : sur cette liste seulement
     return rendre(
         request,
         "kiosque/liste_noms.html",
-        {"formation": formation, "demi_journee": seance, "lignes": lignes, "message": message},
+        {
+            "formation": formation,
+            "demi_journee": seance,
+            "lignes": lignes,
+            "message": message,
+            "responsable": affichage.responsable(identite.nom_formateur, identite.organisme),
+            "contact": identite.contact_donnees or None,
+        },
     )
 
 

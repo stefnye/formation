@@ -131,3 +131,12 @@ def date_heure(horodatage_utc: int) -> str:
     """Horodatage Unix UTC -> `11/01/2027 à 09:00` (Europe/Paris)."""
     paris = horloge.vers_paris(horodatage_utc)
     return f"{paris.strftime('%d/%m/%Y')} à {heure(paris)}"
+
+
+def responsable(nom_formateur: str, organisme: str) -> str | None:
+    """Identité du responsable sous la mention (F39) : « nom, organisme », l'un des deux seul, ou `None`.
+
+    Espaces de bord retirés ; une valeur faite d'espaces seuls compte pour vide. Aucun échappement (Jinja2).
+    """
+    parties = [v for v in (nom_formateur.strip(), organisme.strip()) if v]
+    return ", ".join(parties) or None

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app import db, horloge
-from app.modeles import candidats, demi_journees, emargements, formations, jetons_qr
+from app.modeles import candidats, demi_journees, emargements, formations, jetons_qr, parametres
 from app.routes import rendre
 from app.securite import csrf
 from app.securite.dependances import configuration_de
@@ -139,10 +139,18 @@ def liste_noms(request: Request, jeton: str, base: sqlite3.Connection = Depends(
     liste = candidats.lister_par_formation(base, seance.formation_id)
     libelles = affichage.libelles_publics(liste)  # calculé sur tous les candidats de la formation
     lignes = [{"id": c.id, "libelle": libelles[c.id]} for c in sorted(liste, key=affichage.cle_de_tri)]
+    identite = parametres.lire_identite(base)  # F40 : sur cette liste seulement, jamais sur les autres pages
     return rendre(
         request,
         "public/liste_noms.html",
-        {"jeton": jeton, "formation": formation_ou_404(base, seance), "demi_journee": seance, "lignes": lignes},
+        {
+            "jeton": jeton,
+            "formation": formation_ou_404(base, seance),
+            "demi_journee": seance,
+            "lignes": lignes,
+            "responsable": affichage.responsable(identite.nom_formateur, identite.organisme),
+            "contact": identite.contact_donnees or None,
+        },
     )
 
 
