@@ -2069,6 +2069,40 @@ Relu : `git show 185d05a` (T8 : `tests/e2e/test_export_pdf_navigateur.py` et `te
 
 **Suite** : C9 et H12 en parallèle, puis T8b, puis R5e. La validation de l'étape 5 par le formateur suit R5e ; tout le reste de la liste du formateur (rapport R5) peut être essayé dès maintenant sur 185d05a.
 
+### État R5e (opus-architecte, 2026-12-16, sur f10a2e3 : C9, H12, T8b ; départ 185d05a)
+
+Relu : `git diff 185d05a` limité aux fichiers des fiches (le reste du delta est f1deaea, R5, docs seuls). Commits : 97f94c4 (intermédiaire : `app/securite/entetes.py`, `README.md`), 0cad3bf (`tests/securite/test_entetes.py`, `tests/routes/test_parametres.py`), f10a2e3 (`tests/e2e/test_parametres_images_navigateur.py`). **Chaque fichier touché est dans la liste exclusive de sa fiche** ; arbre propre. Copies hors dépôt `scratchpad/r5e/base` = `git archive f10a2e3`, `scratchpad/r5e/ancien` = `git archive 185d05a` avec les trois fichiers de tests de f10a2e3 ; mutations : `scratchpad/r5e/outils/muter.py`, journaux `m/*.log`.
+
+**Témoins non mutés d'abord** (copie `base`) : tests C9 (`test_entetes.py`, `test_parametres.py`) **186 passés, 0 sauté** ; `-m navigateur` sur le fichier de T8b **5 passés, 6 sautés**. Dans le dépôt (HEAD f10a2e3) : suite complète `-rs` **2080 passés, 6 sautés** (2043 de R5 + 37 tests C9 : 4 + 1 + 1 + 18 + 11 + 1 dans `test_entetes.py`, variante `cachet` du test 600 Kio) ; `-m navigateur -rs` **48 passés, 6 sautés**, 2032 désélectionnés. Les 6 sauts sont toujours les variantes WebKit et Firefox des tests 140, 233 et 368 de `test_parametres_images_navigateur.py` (« NON VÉRIFIÉ : … indisponible ») : **non comptés comme verts**.
+
+**Ancien code (185d05a, nouveaux tests)** : `test_entetes.py` en erreur de collecte (`CHEMINS_ENVOI_IMAGE` absent) ; `test_parametres.py -k 600` **2 échecs** ; parcours 6 de T8b **1 échec** (`get_by_text("L'image dépasse 400 Kio.")` introuvable). Les tests visent bien la correction.
+
+**C9 : acceptée.** `_page_erreur(code, chemin)` : le chemin ne sert qu'à l'égalité `chemin in CHEMINS_ENVOI_IMAGE` (deux chemins exacts) ; la page n'est faite que de constantes (`_PAGES_ERREUR`, `MESSAGE_IMAGE_TROP_LOURDE`, `_LIEN_RETOUR_PARAMETRES`) ; aucune donnée de la requête (chemin, chaîne de requête, `Origin`, corps) n'y entre → vérifié par lecture et par `test_413_des_envois_d_image_porte_message_et_lien_de_retour` (égalité à `PAGE_413_IMAGE_REFERENCE`, absence de `secret_chemin`, du chemin et de l'origine). Les deux `_repondre(…, 413, chemin)` transmettent le chemin. La page 413 hors des deux chemins et la page 403 sont égales octet pour octet aux constantes de référence du test (identiques à 185d05a, `<p>` déplacé dans `message` sans changer la sortie). **Contrôle d'`Origin` non affaibli** : le diff ne touche ni la liste blanche, ni l'ordre (Origin avant taille), ni `ENTETES_FIXES` (`Referrer-Policy: same-origin` inchangée) ; `test_403_prime_sur_413_…` garde l'ordre sur un chemin d'image. Le fixture `nu` (middleware seul, route qui lit le corps) est justifié : les routes 43 réelles refusent à 400 Kio + 1 avant que le flux n'atteigne 512 Kio, le refus « flux » n'est donc atteignable qu'ainsi. Le lien vise une route F : une session kiosque ou sans session qui fabriquerait un envoi de plus de 512 Kio sur ces chemins verrait le lien, mais la route 41 la renvoie comme avant (rien n'est exposé) → accepté sans changement.
+
+Mutations rejouées (copie `base`, tests C9 ; nav = `-m navigateur` sur le fichier de T8b) — **toutes tuées** :
+- (a) `startswith` au lieu de l'égalité → **8 échecs** `test_413_ailleurs_page_identique_octet_pour_octet[…/logo/supprimer, …/logox, …/logo/, …/cachet/x × content_length, flux]`.
+- (b) lien sur toute page 413 → **18 échecs** (`test_413_ailleurs_…`, les 9 chemins × 2 modes).
+- (c) lien aussi sur la page 403 → **3 échecs** `test_403_page_inchangee_…[logo, cachet]`, `test_403_prime_sur_413_…`.
+- (d) chemin non transmis par le refus « flux » → **2 échecs** `test_413_des_envois_d_image_…[logo-flux, cachet-flux]`.
+- (d2, ajoutée) chemin non transmis par le refus `Content-Length` → **4 échecs** (`…[*-content_length]`, `test_600_kio_…[logo, cachet]`).
+- (e) « 400 Ko » → **7 échecs** (`test_413_des_envois_d_image_…` × 4, `test_message_aligne_sur_celui_du_service_d_images`, `test_600_kio_…` × 2).
+- (f) chemin inséré dans la page → **4 échecs** `test_413_des_envois_d_image_…`.
+- (g, ajoutée) lien retiré → **6 échecs** C9 ; nav **1 échec** (T8b : lien « Retour aux paramètres » introuvable).
+- (h, ajoutée) lien vers `/formateur` au lieu de `/formateur/parametres` → **6 échecs** C9 ; nav **1 échec** (T8b, `href`).
+- (i, ajoutée) `Origin` étranger toléré sur les chemins d'image → **5 échecs** dont `tests/test_main.py::test_csrf_generique_sur_chaque_post_f` et `tests/routes/test_parametres.py::test_coherence_politique_de_referent_servie_et_controle_origin_des_routes_42_a_44`.
+
+**H12 : acceptée.** Une ligne de README §6.8, texte identique à la fiche.
+
+**T8b : acceptée.** Branche 413 : message chiffré, `href` exact, clic réel sur le lien, `wait_for_url` sur la page 41, ancien logo `naturalWidth == 320` après chargement des images ; branche « coupure » inchangée. Échoue sur 185d05a et sur les mutations (g) et (h).
+
+**Menaces touchées** : M31 (refus de taille, F31) — `tests/securite/test_entetes.py` (tests C9 ci-dessus), `tests/routes/test_parametres.py::test_600_kio_refuses_par_le_middleware_413_rien_ecrit[logo, cachet]`, e2e parcours 6 ; M14 — `hygiene_sortie` active sur `tests/securite/` et `tests/routes/` (pas de journal nouveau) ; M20, M30 — `tests/test_main.py` inchangé et vert, (i) tuée. Aucun test manquant.
+
+**Verdict R5e : C9, H12 et T8b acceptées, aucune correction.** **L'étape 5 est prête pour la validation du formateur** (sur f10a2e3). Réserve inchangée : WebKit et Firefox non vérifiés ici (6 sauts).
+
+Liste du formateur (rapport R5), **point 4 mis à jour** — Image trop lourde : dans Paramètres, envoyer comme cachet (ou logo) une photo prise au téléphone (1 à 5 Mo). Attendu : page « Erreur 413 » avec « Requête trop volumineuse. », puis « L'image dépasse 400 Kio. » et un lien « Retour aux paramètres » ; ce lien ramène à la page des paramètres, où l'image précédente est toujours affichée (rien n'a été enregistré). Une image entre 400 et environ 500 Kio donne le message « L'image dépasse 400 Kio. » directement sur la page des paramètres. Sous Safari : si une erreur de connexion s'affiche au lieu de la page 413 (« coupure »), noter l'URL et le message exact ; ce n'est pas une fuite, mais une décision sera prise (F31).
+
+**Leçons pour CLAUDE.md** : inchangées depuis R5 (4 leçons proposées, en attente de l'accord du formateur ; la leçon 4 est confirmée par C9). Rien de nouveau dans `docs/retours.md`.
+
 ### 13.4 Menaces touchées par l'étape 5 et tests attendus
 
 | Menace | Volet étape 5 | Test(s) attendu(s) (fichier) |
