@@ -146,6 +146,7 @@ TEMOINS_FAUTIFS = {
         SAIN.replace('<p class="information">Responsable', '<p class="information" onclick="x()">Responsable'),
         {"balises HTML"},
     ),
+    "quatrième paragraphe d'information": (SAIN + '<p class="information">Texte ajouté</p>\n', {"balises HTML"}),
 }
 
 
