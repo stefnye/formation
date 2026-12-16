@@ -313,8 +313,16 @@ def test_logo_et_cachet_envoi_apercu_pdf_taille_et_suppression(moteur, site, hyg
             assert refus[0][1] == 413
             expect(page.get_by_role("heading", name="Erreur 413")).to_be_visible()
             expect(page.get_by_text(MESSAGE_413)).to_be_visible()
-            page.go_back()  # la page 413 n'offre pas de lien de retour : le bouton « précédent » ramène aux paramètres
+            expect(page.get_by_text(MESSAGE_TAILLE)).to_be_visible()  # limite chiffrée (C9)
+            lien_retour = page.get_by_role("link", name="Retour aux paramètres")
+            assert lien_retour.get_attribute("href") == "/formateur/parametres"
+            lien_retour.click()  # le lien (et non l'historique) ramène aux paramètres
+            page.wait_for_url(f"{site.origine}/formateur/parametres")
             expect(page.get_by_role("heading", name="Paramètres des feuilles PDF")).to_be_visible()
+            page.wait_for_function("() => [...document.images].every(i => i.complete)")
+            apercu_logo = page.get_by_role("img", name="Logo enregistré")  # l'ancien logo est toujours affiché
+            expect(apercu_logo).to_be_visible()
+            assert apercu_logo.evaluate("i => i.naturalWidth") == 320
         else:  # coupure de connexion : la page des paramètres reste affichée, sans message
             expect(page.get_by_role("heading", name="Paramètres des feuilles PDF")).to_be_visible()
         # Rien n'a été écrit : l'aperçu est toujours celui du logo de 320 pixels, et le formulaire fonctionne encore.
