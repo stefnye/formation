@@ -35,6 +35,13 @@ _PAGES_ERREUR = {
 }
 
 
+# Envois d'image d'en-tête (logo, cachet) : seuls chemins dont la page 413 dit quoi faire.
+# Égalité exacte sur le chemin (jamais un préfixe) ; le chemin choisit des constantes, il n'est jamais inséré.
+CHEMINS_ENVOI_IMAGE = frozenset({"/formateur/parametres/images/logo", "/formateur/parametres/images/cachet"})
+MESSAGE_IMAGE_TROP_LOURDE = "L'image dépasse 400 Kio."
+_LIEN_RETOUR_PARAMETRES = '<p><a href="/formateur/parametres">Retour aux paramètres</a></p>'
+
+
 class _RequeteTropVolumineuse(Exception):
     pass
 
@@ -48,15 +55,18 @@ def _sans_cache(chemin: str) -> bool:
     )
 
 
-def _page_erreur(code: int) -> bytes:
+def _page_erreur(code: int, chemin: str) -> bytes:
     # Page statique minimale (aucune donnée de la requête) : le middleware s'exécute
-    # avant le routage et ne dépend pas des gabarits.
-    message = _PAGES_ERREUR[code]
+    # avant le routage et ne dépend pas des gabarits. Le chemin ne fait que choisir
+    # parmi des constantes.
+    message = f"<p>{_PAGES_ERREUR[code]}</p>"
+    if code == 413 and chemin in CHEMINS_ENVOI_IMAGE:
+        message += f"<p>{MESSAGE_IMAGE_TROP_LOURDE}</p>{_LIEN_RETOUR_PARAMETRES}"
     return (
         '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<link rel="stylesheet" href="/static/css/style.css">'
-        f"<title>Erreur {code}</title></head><body><h1>Erreur {code}</h1><p>{message}</p></body></html>"
+        f"<title>Erreur {code}</title></head><body><h1>Erreur {code}</h1>{message}</body></html>"
     ).encode("utf-8")
 
 
@@ -76,7 +86,7 @@ class EntetesSecuriteMiddleware:
             entetes["Cache-Control"] = "no-store"
 
     async def _repondre(self, send: Send, code: int, chemin: str) -> None:
-        corps = _page_erreur(code)
+        corps = _page_erreur(code, chemin)
         debut: Message = {
             "type": "http.response.start",
             "status": code,

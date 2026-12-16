@@ -267,7 +267,7 @@ Messages possibles, tels qu'ils s'affichent :
 | Fichier trop lourd | `L'image dépasse 400 Kio.` |
 | Dimensions hors limites | `L'image est trop grande : 1 million de pixels au plus (par exemple 1000 × 1000), 16 à 4000 pixels de côté.` |
 | Image illisible | `L'image n'a pas pu être lue.` |
-| Fichier beaucoup trop lourd pour l'application | `Requête trop volumineuse.` (erreur 413) |
+| Fichier beaucoup trop lourd pour l'application (plus de 500 Kio environ) | Page « Erreur 413 » : `Requête trop volumineuse.` puis `L'image dépasse 400 Kio.`, avec un lien « Retour aux paramètres ». Réduire l'image (voir ci-dessus) puis l'envoyer de nouveau. |
 
 Après un enregistrement réussi, la page affiche : `Paramètres enregistrés.`
 
