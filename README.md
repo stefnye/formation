@@ -241,7 +241,7 @@ Ouvrir « Paramètres » dans le menu, page « Paramètres des feuilles PDF ». 
 
 - **Nom du formateur** (120 caractères au plus) et **Organisme** (200 caractères au plus) : imprimés en tête de chaque feuille.
 - **Numéro de déclaration d'activité** (20 caractères au plus) : tel qu'il figure sur le récépissé. Aucun contrôle de forme : le numéro est imprimé tel que saisi.
-- **Case de signature du formateur** : la case est imprimée vide. Sur la feuille, le formateur signe à la main.
+- **Case de signature du formateur** : si la case « Imprimer une case de signature du formateur en bas de chaque feuille » est cochée, une case vide est imprimée à la fin de chaque feuille, avec le nom du formateur dessous. Le formateur y signe à la main.
 - **Logo** : imprimé en haut de la première page de chaque feuille, dans un cadre de 45 × 20 mm.
 - **Cachet** : imprimé dans le bloc de signature, à droite de la case du formateur si elle est imprimée (cadre de 35 × 35 mm), seulement si la case « Imprimer le cachet sur les feuilles » est cochée. Un cachet imprimé est une reproduction de votre cachet : ne cocher la case que si vous l'utilisez à cet usage.
 - **Contact pour les données personnelles** (200 caractères au plus) : adresse électronique ou postale, sans contrôle de forme. Il s'affiche aux candidats sous la mention d'information, sur la liste publique et sur la liste du kiosque. Il n'est **pas** imprimé sur la feuille.
@@ -252,7 +252,7 @@ Le nom du formateur et l'organisme s'affichent aussi aux candidats, sous la ment
 
 - Taille : 400 Kio au plus, 1 million de pixels au plus (par exemple 1000 × 1000), 16 à 4000 pixels de côté. Une image d'au moins 300 pixels de large s'imprime nettement.
 - Les métadonnées (date de prise de vue, localisation, etc.) sont retirées à l'envoi : l'image enregistrée est une nouvelle image.
-- Pour réduire une image trop lourde sur macOS : l'ouvrir dans Aperçu, menu « Outils », « Ajuster la taille », indiquer une largeur de 600 pixels, puis « Fichier », « Exporter… » au format PNG. Les libellés peuvent varier selon la version de macOS.
+- Pour réduire une image trop lourde sur macOS : l'ouvrir dans Aperçu, menu « Outils », « Ajuster la taille », indiquer une largeur de 600 pixels, puis « Fichier », « Exporter… » : au format PNG pour un logo en aplats de couleur, au format JPEG pour une photo ou un scan (un scan enregistré en PNG dépasse facilement 400 Kio). Les libellés peuvent varier selon la version de macOS.
 
 Messages possibles, tels qu'ils s'affichent :
 
@@ -289,7 +289,7 @@ Chaque feuille indique la date et l'heure d'édition (« édité le … à … (
 - Une absence reste une case vide, sans barre ni signature.
 - Pour un émargement, la feuille indique le mode (« QR » ou « Assisté ») et la date et l'heure réelles de la signature.
 
-**Limites.** Un export ne peut pas dépasser 5 000 lignes, c'est-à-dire le nombre de candidats multiplié par le nombre de demi-journées. Au-delà, l'application affiche « Export trop volumineux : exportez les demi-journées une par une. ». Pour une formation sans demi-journée, elle affiche « Aucune demi-journée : rien à exporter. ». Si un autre export occupe l'application pendant plus de 30 secondes d'attente, elle affiche « Service momentanément occupé : réessayez dans un instant. ».
+**Limites.** Un export ne peut pas dépasser 5 000 lignes, c'est-à-dire le nombre de candidats multiplié par le nombre de demi-journées. Au-delà, l'application affiche « Export trop volumineux : exportez les demi-journées une par une. ». Pour une formation sans demi-journée, elle affiche « Aucune demi-journée : rien à exporter. ». Si un autre export est déjà en cours et ne se termine pas dans les 30 secondes, elle affiche « Service momentanément occupé : réessayez dans un instant. ».
 
 ---
 
@@ -415,7 +415,7 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
   > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
-- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet et le numéro de déclaration d'activité sont des données de l'organisme : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
+- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
 - Police des feuilles PDF : DejaVu Sans 2.37, fournie dans `app/polices/DejaVuSans.ttf`, avec sa licence dans `app/polices/LICENCE-DejaVu.txt` (licence libre : Bitstream Vera, DejaVu en domaine public). Elle couvre les lettres accentuées et les noms étrangers (par exemple « Łukasz »). Rien à installer.
 - Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager.
 - Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique de l'application (étape 6) ne les supprime pas. Les ranger hors des dossiers partagés ou synchronisés avec un espace public, et les supprimer du poste au terme de la durée de conservation de 5 ans.
