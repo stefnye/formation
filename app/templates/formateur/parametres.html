@@ -4,7 +4,8 @@
 <h1>Paramètres des feuilles PDF</h1>
 {% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
-<p>Ces informations figurent en tête de chaque feuille d'émargement. Un champ laissé vide n'est pas imprimé.</p>
+<p>Ces informations figurent en tête de chaque feuille d'émargement, sauf le contact pour les données personnelles (voir plus bas). Un champ laissé vide n'est pas imprimé.</p>
+<p>Longueurs maximales : nom du formateur 120 caractères, organisme 200, numéro de déclaration 20, contact 200.</p>
 <form method="post" action="/formateur/parametres" novalidate>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h2>En-tête des feuilles</h2>
@@ -23,6 +24,7 @@
     <input type="checkbox" id="cachet_sur_feuilles" name="cachet_sur_feuilles" value="oui"{% if valeurs.cachet_sur_feuilles %} checked{% endif %}>
     <label for="cachet_sur_feuilles">Imprimer le cachet sur les feuilles</label>
   </p>
+  <p>Sur la feuille imprimée, la case de signature reste vide : vous y signez à la main.</p>
   <p>Sans cachet enregistré (voir plus bas), cette case n'imprime rien.</p>
   <h2>Informations affichées aux candidats</h2>
   <p>Le nom du formateur, l'organisme et le contact pour les données personnelles s'affichent aussi aux candidats, sous la mention d'information des listes d'émargement.</p>
@@ -38,7 +40,7 @@
 {% for nature, titre, envoi in (("logo", "Logo", "Envoyer le logo"), ("cachet", "Cachet", "Envoyer le cachet")) %}
 <section aria-labelledby="titre-{{ nature }}">
   <h2 id="titre-{{ nature }}">{{ titre }}</h2>
-  <p>PNG ou JPEG, 400 Kio et 1 million de pixels au plus.</p>
+  <p>PNG ou JPEG, 400 Kio et 1 million de pixels au plus. Chaque côté fait de 16 à 4000 pixels, par exemple 1000 × 1000 pixels. Une image d'au moins 300 pixels de large s'imprime nettement. Les métadonnées de l'image sont retirées à l'envoi.</p>
   {% if images[nature] is defined %}
   <p><img src="/formateur/parametres/images/{{ nature }}.png" alt="{{ titre }} enregistré" width="{{ images[nature][0] }}" height="{{ images[nature][1] }}"></p>
   {% endif %}

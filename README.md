@@ -42,6 +42,8 @@ Installer l'application et ses dépendances :
 python3 -m pip install -e .
 ```
 
+Les bibliothèques installées (dont ReportLab, qui fabrique les PDF) sont en Python pur ou livrées en version précompilée pour macOS, y compris avec Python 3.14 : aucune bibliothèque système et aucun paquet Homebrew à ajouter.
+
 L'environnement virtuel doit être activé (`source .venv/bin/activate`) à chaque nouvelle session de Terminal.
 
 ---
@@ -233,6 +235,62 @@ Le mode assisté se fait sur le Mac qui exécute l'application, à `http://local
 
 > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
+### 6.8 Paramètres des feuilles PDF
+
+Ouvrir « Paramètres » dans le menu, page « Paramètres des feuilles PDF ». Ces réglages servent à toutes les feuilles exportées.
+
+- **Nom du formateur** (120 caractères au plus) et **Organisme** (200 caractères au plus) : imprimés en tête de chaque feuille.
+- **Numéro de déclaration d'activité** (20 caractères au plus) : tel qu'il figure sur le récépissé. Aucun contrôle de forme : le numéro est imprimé tel que saisi.
+- **Case de signature du formateur** : la case est imprimée vide. Sur la feuille, le formateur signe à la main.
+- **Logo** : imprimé en haut de la première page de chaque feuille, dans un cadre de 45 × 20 mm.
+- **Cachet** : imprimé dans le bloc de signature, à droite de la case du formateur si elle est imprimée (cadre de 35 × 35 mm), seulement si la case « Imprimer le cachet sur les feuilles » est cochée. Un cachet imprimé est une reproduction de votre cachet : ne cocher la case que si vous l'utilisez à cet usage.
+- **Contact pour les données personnelles** (200 caractères au plus) : adresse électronique ou postale, sans contrôle de forme. Il s'affiche aux candidats sous la mention d'information, sur la liste publique et sur la liste du kiosque. Il n'est **pas** imprimé sur la feuille.
+
+Le nom du formateur et l'organisme s'affichent aussi aux candidats, sous la mention d'information (« Responsable du traitement : … »). Le nom du formateur est une donnée personnelle : le mentionner au registre (section 9).
+
+**Logo et cachet.** Choisir un fichier PNG ou JPEG, puis cliquer sur « Envoyer le logo » ou « Envoyer le cachet ». L'aperçu s'affiche ensuite. Pour retirer une image, cliquer sur « Supprimer le logo » ou « Supprimer le cachet ».
+
+- Taille : 400 Kio au plus, 1 million de pixels au plus (par exemple 1000 × 1000), 16 à 4000 pixels de côté. Une image d'au moins 300 pixels de large s'imprime nettement.
+- Les métadonnées (date de prise de vue, localisation, etc.) sont retirées à l'envoi : l'image enregistrée est une nouvelle image.
+- Pour réduire une image trop lourde sur macOS : l'ouvrir dans Aperçu, menu « Outils », « Ajuster la taille », indiquer une largeur de 600 pixels, puis « Fichier », « Exporter… » au format PNG. Les libellés peuvent varier selon la version de macOS.
+
+Messages possibles, tels qu'ils s'affichent :
+
+| Situation | Message |
+|---|---|
+| Champ trop long | `Nom du formateur : Ce champ ne doit pas dépasser 120 caractères.` (ou `Organisme`, `Numéro de déclaration d'activité`, `Contact pour les données personnelles`, avec la limite du champ) |
+| Caractère non admis (contrôle, format) | `Nom du formateur : Ce champ contient un caractère non autorisé.` (même principe pour chaque champ) |
+| Case de signature modifiée à la main | `La case de signature n'est pas valide.` |
+| Case du cachet modifiée à la main | `La case du cachet n'est pas valide.` |
+| Envoi sans fichier | `Choisissez un fichier.` |
+| Format autre que PNG ou JPEG | `Format non accepté : envoyez une image PNG ou JPEG.` |
+| Fichier trop lourd | `L'image dépasse 400 Kio.` |
+| Dimensions hors limites | `L'image est trop grande : 1 million de pixels au plus (par exemple 1000 × 1000), 16 à 4000 pixels de côté.` |
+| Image illisible | `L'image n'a pas pu être lue.` |
+| Fichier beaucoup trop lourd pour l'application | `Requête trop volumineuse.` (erreur 413) |
+
+Après un enregistrement réussi, la page affiche : `Paramètres enregistrés.`
+
+En cas d'erreur, la page est réaffichée avec les valeurs saisies et rien n'est enregistré.
+
+### 6.9 Exporter les feuilles (PDF)
+
+- Sur la page d'une demi-journée : « Télécharger la feuille (PDF) ». Le fichier contient une feuille.
+- Sur la page de la formation : « Télécharger toutes les feuilles (PDF) ». Le fichier contient une feuille par demi-journée, chacune sur une nouvelle page, dans l'ordre des demi-journées.
+
+Noms des fichiers : la date, le créneau et l'identifiant seulement, jamais le nom d'une formation ou d'un candidat :
+
+- `emargement-AAAA-MM-JJ-matin-djN.pdf` ou `emargement-AAAA-MM-JJ-apres-midi-djN.pdf` pour une demi-journée (exemple : `emargement-2027-01-11-matin-dj12.pdf`) ;
+- `emargement-formation-N.pdf` pour toute la formation.
+
+Chaque feuille indique la date et l'heure d'édition (« édité le … à … (heure de Paris) ») : elle reflète l'état de la base à cet instant. Une modification faite après le téléchargement n'y figure pas : télécharger de nouveau la feuille.
+
+- Une demi-journée à venir s'exporte : la feuille est vierge.
+- Une absence reste une case vide, sans barre ni signature.
+- Pour un émargement, la feuille indique le mode (« QR » ou « Assisté ») et la date et l'heure réelles de la signature.
+
+**Limites.** Un export ne peut pas dépasser 5 000 lignes, c'est-à-dire le nombre de candidats multiplié par le nombre de demi-journées. Au-delà, l'application affiche « Export trop volumineux : exportez les demi-journées une par une. ». Pour une formation sans demi-journée, elle affiche « Aucune demi-journée : rien à exporter. ». Si un autre export occupe l'application pendant plus de 30 secondes d'attente, elle affiche « Service momentanément occupé : réessayez dans un instant. ».
+
 ---
 
 ## 7. Lancer l'application
@@ -345,7 +403,7 @@ python3 -m playwright install chromium
 python3 -m pytest -m navigateur
 ```
 
-Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dépôt.
+Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dépôt. L'extra `test` installe aussi `pypdf`, qui relit les PDF produits par l'application dans les tests.
 
 ---
 
@@ -357,8 +415,10 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
   > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
-- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
+- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet et le numéro de déclaration d'activité sont des données de l'organisme : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
+- Police des feuilles PDF : DejaVu Sans 2.37, fournie dans `app/polices/DejaVuSans.ttf`, avec sa licence dans `app/polices/LICENCE-DejaVu.txt` (licence libre : Bitstream Vera, DejaVu en domaine public). Elle couvre les lettres accentuées et les noms étrangers (par exemple « Łukasz »). Rien à installer.
 - Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager.
+- Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique de l'application (étape 6) ne les supprime pas. Les ranger hors des dossiers partagés ou synchronisés avec un espace public, et les supprimer du poste au terme de la durée de conservation de 5 ans.
 
 ---
 
@@ -368,3 +428,17 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 - Activer `hsts = true` dans `emargement.toml` seulement une fois HTTPS en place.
 - Faire relire la configuration et les routes par une revue de sécurité avant mise en ligne.
 - Vérifier que `.env`, `emargement.toml` et `data/` ne sont jamais versionnés.
+
+---
+
+## 11. Mise à jour de l'application
+
+La version de l'étape 5 modifie la base (schéma n° 2 : champs de l'en-tête des feuilles, contact, images du logo et du cachet). Avant de lancer une nouvelle version qui modifie la base :
+
+1. Arrêter l'application avec `Ctrl+C`.
+2. Copier le dossier `data/` dans un autre dossier. Il contient `emargement.sqlite3` et, s'ils existent, les fichiers `emargement.sqlite3-wal` et `emargement.sqlite3-shm` : la base est ouverte en mode WAL, il faut donc copier le dossier entier alors que l'application est arrêtée.
+3. Lancer la nouvelle version. La mise à jour de la base est automatique. Si elle échoue, la base reste dans son état précédent.
+
+La copie contient des données personnelles : la conserver seulement le temps nécessaire, et la supprimer au terme de la durée de conservation de 5 ans (section 9).
+
+Les sauvegardes régulières ne sont pas encore prévues dans l'application : elles seront traitées avant la mise en ligne (section 10).

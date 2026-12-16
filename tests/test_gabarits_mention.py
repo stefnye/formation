@@ -50,6 +50,8 @@ BALISES_JINJA_ATTENDUES = [
     "{% endif %}",
 ]
 INTERDITS = ["<a", "href", "mailto:", "tel:", "<script", "<img", "<form"]
+OUVRANT = '<p class="information">'
+PARAGRAPHE_OUVRANT = re.compile(r"<p\b[^>]*>")
 
 
 def premier_paragraphe(source: str) -> str | None:
@@ -71,6 +73,10 @@ def anomalies(source: str) -> set[str]:
     for interdit in INTERDITS:
         if interdit in minuscules:
             trouvees.add(f"interdit {interdit}")
+    # Liste fermée : hors balises Jinja2 et des trois paragraphes attendus, aucun `<` ni `>`.
+    reste = BALISES_JINJA.sub("", source).replace(OUVRANT, "").replace("</p>", "")
+    if "<" in reste or ">" in reste or PARAGRAPHE_OUVRANT.findall(source) != [OUVRANT] * 3:
+        trouvees.add("balises HTML")
     return trouvees
 
 
@@ -116,14 +122,30 @@ TEMOINS_FAUTIFS = {
         {"balises Jinja2"},
     ),
     "ordre contact puis responsable": (_lignes_identite_inversees(), {"balises Jinja2"}),
-    "lien <a href=\"/\">": (SAIN + '<a href="/">Accueil</a>\n', {"interdit <a", "interdit href"}),
-    "<a> seul": (SAIN + "<a>x</a>\n", {"interdit <a"}),
-    "href seul": (SAIN + "<p>href</p>\n", {"interdit href"}),
+    "lien <a href=\"/\">": (SAIN + '<a href="/">Accueil</a>\n', {"interdit <a", "interdit href", "balises HTML"}),
+    "<a> seul": (SAIN + "<a>x</a>\n", {"interdit <a", "balises HTML"}),
+    "href seul": (SAIN + "href\n", {"interdit href"}),
     "mailto: en texte": (SAIN + "mailto:x@exemple.invalid\n", {"interdit mailto:"}),
     "tel:": (SAIN + "tel:0102030405\n", {"interdit tel:"}),
-    "<script>": (SAIN + "<script></script>\n", {"interdit <script"}),
-    "<img>": (SAIN + '<img src="x">\n', {"interdit <img"}),
-    "<form>": (SAIN + "<form></form>\n", {"interdit <form"}),
+    "<script>": (SAIN + "<script></script>\n", {"interdit <script", "balises HTML"}),
+    "<img>": (SAIN + '<img src="x">\n', {"interdit <img", "balises HTML"}),
+    "<form>": (SAIN + "<form></form>\n", {"interdit <form", "balises HTML"}),
+    "meta refresh en fin de première ligne": (
+        SAIN.replace("(cnil.fr).</p>", '(cnil.fr).</p><meta http-equiv="refresh" content="30;url=https://exemple.invalid/">'),
+        {"balises HTML"},
+    ),
+    "iframe en fin de première ligne": (
+        SAIN.replace("(cnil.fr).</p>", '(cnil.fr).</p><iframe src="https://exemple.invalid/"></iframe>'),
+        {"balises HTML"},
+    ),
+    "style en fin de troisième ligne": (
+        SAIN.replace(LIGNE_CONTACT, LIGNE_CONTACT + "<style>p{display:none}</style>"),
+        {"balises HTML"},
+    ),
+    "onclick sur le paragraphe d'identité": (
+        SAIN.replace('<p class="information">Responsable', '<p class="information" onclick="x()">Responsable'),
+        {"balises HTML"},
+    ),
 }
 
 
