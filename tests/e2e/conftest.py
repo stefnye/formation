@@ -29,7 +29,18 @@ import uvicorn  # noqa: E402
 
 from app.config import charger_configuration  # noqa: E402
 from app.main import create_app  # noqa: E402
-from tests.conftest import JOURNAUX_EXCLUS, MOTIF_JETON_43, enregistrements_du_test  # noqa: E402
+from tests.conftest import (  # noqa: E402
+    APPAREIL_IMAGE_TEST,
+    CONTACT_DONNEES_TEST,
+    JOURNAUX_EXCLUS,
+    MOTIF_JETON_43,
+    NOM_FICHIER_IMAGE_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
+    NUMERO_DECLARATION_TEST,
+    ORGANISME_ENTETE_TEST,
+    enregistrements_du_test,
+)
 
 # Environnement de développement : navigateurs préinstallés ici, sans jamais lancer `playwright install`.
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and Path("/opt/pw-browsers").is_dir():
@@ -39,6 +50,21 @@ IDENTIFIANT = "formateur-e2e"
 # Noms et prénoms fictifs saisis par les parcours (`preparer_seance_ouverte`, `bureau`, gestion) : donnée
 # personnelle de candidat, jamais attendue dans un journal. Ajoutés aux interdits de `hygiene_e2e` par `_serveur`.
 NOMS_CANDIDATS_E2E = ("DUPONT", "MARTIN", "Marie", "Paul", "Jean", "Jacques", "Alice", "Alicia", "BERNARD", "Luc", "Dupont")
+# Paramètres de l'en-tête saisis par les parcours de T8 (F20, F37, F44) et valeurs piégées : donnée du responsable
+# de traitement, jamais attendue dans un journal. Ajoutées aux interdits de `hygiene_e2e` par `_serveur`.
+VALEUR_PIEGEE_E2E = "<img src=x onerror=alert(1)>"
+CONTACT_TELEPHONE_E2E = "01 23 45 67 89"  # forme de numéro que certains navigateurs transforment en lien `tel:`
+DONNEES_PARAMETRES_E2E = (
+    NOM_FORMATEUR_ENTETE_TEST,
+    ORGANISME_ENTETE_TEST,
+    NUMERO_DECLARATION_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
+    CONTACT_DONNEES_TEST,
+    NOM_FICHIER_IMAGE_TEST,
+    APPAREIL_IMAGE_TEST,
+    VALEUR_PIEGEE_E2E,
+    CONTACT_TELEPHONE_E2E,
+)
 
 
 def pytest_collection_modifyitems(items):
@@ -145,7 +171,7 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", ur
         time.sleep(0.05)
     else:  # pragma: no cover
         pytest.fail("Le serveur de test n'a pas démarré.")
-    interdits.extend([cle, mdp, IDENTIFIANT, *NOMS_CANDIDATS_E2E])
+    interdits.extend([cle, mdp, IDENTIFIANT, *NOMS_CANDIDATS_E2E, *DONNEES_PARAMETRES_E2E])
     try:
         yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3", url_publique=publique)
     finally:
