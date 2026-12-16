@@ -1,7 +1,8 @@
 """Mention d'information des candidats (RGPD, article 13) sur les deux listes de noms (conception 12.4, H8, Q22).
 
 Le texte est celui de `docs/conception.md` §12.4 (H8), reproduit ici mot pour mot. Les deux listes rendues
-(publique et kiosque) doivent l'afficher exactement, une seule fois, sans lien ni script.
+(publique et kiosque) doivent l'afficher exactement, une seule fois, sans lien ni script. Depuis X7 et H11, le
+gabarit ajoute deux lignes d'identité (responsable du traitement, contact) après ce paragraphe (Q30, Q32).
 """
 
 import html
@@ -18,6 +19,7 @@ pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 
 DOSSIER = Path(__file__).resolve().parents[1] / "app" / "templates"
 PARTIEL = DOSSIER / "_mention_information.html"
+PARTIEL_NOM = "_mention_information.html"
 LISTES = ["public/liste_noms.html", "kiosque/liste_noms.html"]
 INCLUDE = '{% include "_mention_information.html" %}'
 
@@ -29,17 +31,50 @@ TEXTE_ATTENDU = (
     "supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, "
     "adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr)."
 )
+LIGNE_RESPONSABLE = (
+    '{% if responsable %}<p class="information">Responsable du traitement : {{ responsable }}</p>{% endif %}'
+)
+LIGNE_CONTACT = (
+    '{% if contact %}<p class="information">Contact pour les données personnelles : {{ contact }}</p>{% endif %}'
+)
+SAIN = PARTIEL.read_text(encoding="utf-8")
+
 PARAGRAPHE = re.compile(r'<p class="information">(.*?)</p>', re.S)
+BALISES_JINJA = re.compile(r"\{%.*?%\}|\{\{.*?\}\}", re.S)
+BALISES_JINJA_ATTENDUES = [
+    "{% if responsable %}",
+    "{{ responsable }}",
+    "{% endif %}",
+    "{% if contact %}",
+    "{{ contact }}",
+    "{% endif %}",
+]
+INTERDITS = ["<a", "href", "mailto:", "tel:", "<script", "<img", "<form"]
 
 
-def texte_du_paragraphe(source: str) -> str:
-    """Contenu du paragraphe d'information, espaces normalisés, balises retirées."""
+def premier_paragraphe(source: str) -> str | None:
+    """Texte du premier paragraphe d'information (H8), espaces normalisées, balises retirées."""
     corps = PARAGRAPHE.findall(source)
-    assert len(corps) == 1, f"{len(corps)} paragraphe(s) d'information au lieu d'un"
+    if not corps:
+        return None
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", corps[0])).split())
 
 
-def rendre(gabarit: str) -> str:
+def anomalies(source: str) -> set[str]:
+    """Écarts au gabarit. Une étiquette par branche (et par interdit) : un témoin ne doit en produire qu'une."""
+    trouvees = set()
+    if premier_paragraphe(source) != TEXTE_ATTENDU:
+        trouvees.add("texte H8")
+    if BALISES_JINJA.findall(source) != BALISES_JINJA_ATTENDUES:
+        trouvees.add("balises Jinja2")
+    minuscules = source.lower()
+    for interdit in INTERDITS:
+        if interdit in minuscules:
+            trouvees.add(f"interdit {interdit}")
+    return trouvees
+
+
+def rendre(gabarit: str, **identite) -> str:
     """Rendu réel du gabarit avec l'environnement Jinja2 de l'application (même autoescape et mêmes filtres)."""
     modeles = Jinja2Templates(directory=str(DOSSIER))
     for nom_filtre in ("date_courte", "date_avec_jour", "creneau", "date_heure"):
@@ -52,18 +87,61 @@ def rendre(gabarit: str) -> str:
         "jeton": "jeton-de-test",
         "message": None,
     }
+    contexte.update(identite)
     return modeles.env.get_template(gabarit).render(contexte)
 
 
-def test_texte_du_partiel_est_exact():
-    assert texte_du_paragraphe(PARTIEL.read_text(encoding="utf-8")) == TEXTE_ATTENDU
+def test_texte_du_premier_paragraphe_est_le_texte_h8():
+    assert premier_paragraphe(SAIN) == TEXTE_ATTENDU
 
 
-def test_partiel_sans_lien_sans_expression_sans_script():
-    contenu = PARTIEL.read_text(encoding="utf-8")
-    for interdit in ("<a", "{{", "{%", "<script", "<img", "<form"):
-        assert interdit not in contenu.lower(), interdit
-    assert re.findall(r"<(\w+)", contenu) == ["p"], "seule balise permise : <p>"
+def test_partiel_sain_sans_anomalie():
+    assert anomalies(SAIN) == set()
+
+
+def test_partiel_contient_les_deux_lignes_d_identite_dans_l_ordre():
+    assert SAIN.splitlines()[1:] == [LIGNE_RESPONSABLE, LIGNE_CONTACT]
+
+
+def _lignes_identite_inversees():
+    return SAIN.replace(LIGNE_RESPONSABLE + "\n" + LIGNE_CONTACT, LIGNE_CONTACT + "\n" + LIGNE_RESPONSABLE)
+
+
+TEMOINS_FAUTIFS = {
+    "texte H8 modifié d'un mot": (SAIN.replace("réclamation", "plainte", 1), {"texte H8"}),
+    "|safe sur responsable": (SAIN.replace("{{ responsable }}", "{{ responsable|safe }}"), {"balises Jinja2"}),
+    "|safe sur contact": (SAIN.replace("{{ contact }}", "{{ contact|safe }}"), {"balises Jinja2"}),
+    "variable autre que responsable et contact": (
+        SAIN.replace("{{ contact }}", "{{ autre }}"),
+        {"balises Jinja2"},
+    ),
+    "ordre contact puis responsable": (_lignes_identite_inversees(), {"balises Jinja2"}),
+    "lien <a href=\"/\">": (SAIN + '<a href="/">Accueil</a>\n', {"interdit <a", "interdit href"}),
+    "<a> seul": (SAIN + "<a>x</a>\n", {"interdit <a"}),
+    "href seul": (SAIN + "<p>href</p>\n", {"interdit href"}),
+    "mailto: en texte": (SAIN + "mailto:x@exemple.invalid\n", {"interdit mailto:"}),
+    "tel:": (SAIN + "tel:0102030405\n", {"interdit tel:"}),
+    "<script>": (SAIN + "<script></script>\n", {"interdit <script"}),
+    "<img>": (SAIN + '<img src="x">\n', {"interdit <img"}),
+    "<form>": (SAIN + "<form></form>\n", {"interdit <form"}),
+}
+
+
+@pytest.mark.parametrize("nom", list(TEMOINS_FAUTIFS))
+def test_garde_repere_chaque_temoin_fautif(nom):
+    source, attendu = TEMOINS_FAUTIFS[nom]
+    assert source != SAIN, "le témoin doit différer du fichier livré"
+    assert anomalies(source) == attendu, nom
+
+
+def test_partiel_ne_contient_pas_de_lien_ni_de_script():
+    minuscules = SAIN.lower()
+    for interdit in INTERDITS:
+        assert interdit not in minuscules, interdit
+
+
+def test_seules_balises_jinja_attendues_dans_l_ordre():
+    assert BALISES_JINJA.findall(SAIN) == BALISES_JINJA_ATTENDUES
 
 
 @pytest.mark.parametrize("gabarit", LISTES)
@@ -76,6 +154,62 @@ def test_liste_inclut_le_partiel_a_la_place_de_l_ancien_paragraphe(gabarit):
 @pytest.mark.parametrize("gabarit", LISTES)
 def test_liste_rendue_affiche_le_texte_exact_une_seule_fois(gabarit):
     rendu = rendre(gabarit)
-    assert texte_du_paragraphe(rendu) == TEXTE_ATTENDU, gabarit
+    assert premier_paragraphe(rendu) == TEXTE_ATTENDU, gabarit
     assert rendu.count(TEXTE_ATTENDU) == 1, gabarit
     assert "<a " not in rendu.split('<p class="information">')[1].split("</p>")[0], gabarit
+
+
+def test_rendu_responsable_script_echappe():
+    rendu = rendre(PARTIEL_NOM, responsable="<script>alert(1)</script>")
+    assert "<script" not in rendu
+    assert "Responsable du traitement : &lt;script&gt;alert(1)&lt;/script&gt;</p>" in rendu
+
+
+def test_rendu_contact_lien_echappe_sans_lien_cree():
+    lien = '<a href="mailto:x@exemple.invalid">x</a>'
+    rendu = rendre(PARTIEL_NOM, contact=lien)
+    assert "<a" not in rendu
+    assert "Contact pour les données personnelles : &lt;a href=&#34;mailto:x@exemple.invalid&#34;&gt;" in rendu
+
+
+def test_rendu_mailto_reste_du_texte():
+    rendu = rendre(PARTIEL_NOM, contact="mailto:x@exemple.invalid")
+    assert "<a" not in rendu
+    assert "Contact pour les données personnelles : mailto:x@exemple.invalid</p>" in rendu
+
+
+@pytest.mark.parametrize("responsable,contact", [(None, None), ("", ""), (None, ""), ("", None)])
+def test_identite_absente_ou_vide_un_seul_paragraphe(responsable, contact):
+    rendu = rendre(PARTIEL_NOM, responsable=responsable, contact=contact)
+    assert len(PARAGRAPHE.findall(rendu)) == 1
+    assert premier_paragraphe(rendu) == TEXTE_ATTENDU
+    assert "Responsable du traitement" not in rendu
+    assert "Contact pour les données personnelles" not in rendu
+
+
+def test_responsable_seul_affiche_sa_ligne():
+    rendu = rendre(PARTIEL_NOM, responsable="Formateur de test", contact=None)
+    assert len(PARAGRAPHE.findall(rendu)) == 2
+    assert "Responsable du traitement : Formateur de test</p>" in rendu
+    assert "Contact pour les données personnelles" not in rendu
+
+
+def test_contact_seul_affiche_sa_ligne():
+    rendu = rendre(PARTIEL_NOM, responsable="", contact="contact.test@exemple.invalid")
+    assert len(PARAGRAPHE.findall(rendu)) == 2
+    assert "Contact pour les données personnelles : contact.test@exemple.invalid</p>" in rendu
+    assert "Responsable du traitement" not in rendu
+
+
+def test_deux_lignes_d_identite_dans_l_ordre():
+    rendu = rendre(PARTIEL_NOM, responsable="Formateur de test", contact="contact.test@exemple.invalid")
+    assert len(PARAGRAPHE.findall(rendu)) == 3
+    assert rendu.index("Responsable du traitement") < rendu.index("Contact pour les données personnelles")
+
+
+@pytest.mark.parametrize("gabarit", LISTES)
+def test_liste_avec_identite_affiche_les_deux_lignes_apres_la_mention(gabarit):
+    rendu = rendre(gabarit, responsable="Formateur de test", contact="contact.test@exemple.invalid")
+    assert premier_paragraphe(rendu) == TEXTE_ATTENDU, gabarit
+    assert rendu.count("Responsable du traitement : Formateur de test</p>") == 1, gabarit
+    assert rendu.count("Contact pour les données personnelles : contact.test@exemple.invalid</p>") == 1, gabarit
