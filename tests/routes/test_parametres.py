@@ -613,11 +613,14 @@ def png_bruit_de_taille():
     return sortie.getvalue()
 
 
-def test_600_kio_refuses_par_le_middleware_413_rien_ecrit(formateur, connexion):
+@pytest.mark.parametrize("nature", ["logo", "cachet"])
+def test_600_kio_refuses_par_le_middleware_413_rien_ecrit(formateur, connexion, nature):
     avant = tables(connexion)
-    reponse = envoyer(formateur, "logo", b"\x89PNG\r\n\x1a\n" + bytes(600 * 1024))
+    reponse = envoyer(formateur, nature, b"\x89PNG\r\n\x1a\n" + bytes(600 * 1024))
     assert reponse.status_code == 413
     assert "Requête trop volumineuse." in reponse.text
+    assert "L'image dépasse 400 Kio." in reponse.text
+    assert 'href="/formateur/parametres"' in reponse.text and "Retour aux paramètres" in reponse.text
     assert tables(connexion) == avant
 
 

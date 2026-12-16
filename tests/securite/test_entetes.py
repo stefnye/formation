@@ -232,3 +232,114 @@ def test_page_403_feuille_autorisee_par_sa_propre_csp(c):
     css = c.get(href)
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
+
+
+# --- C9 : page 413 des envois d'image (logo, cachet) : message et lien de retour ---
+
+from app.securite.entetes import CHEMINS_ENVOI_IMAGE, MESSAGE_IMAGE_TROP_LOURDE  # noqa: E402
+from app.services import images_entete  # noqa: E402
+
+DEBUT_PAGE = (
+    '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<link rel="stylesheet" href="/static/css/style.css">'
+)
+PAGE_413_REFERENCE = (
+    DEBUT_PAGE + "<title>Erreur 413</title></head><body><h1>Erreur 413</h1>"
+    "<p>Requête trop volumineuse.</p></body></html>"
+)
+PAGE_403_REFERENCE = (
+    DEBUT_PAGE + "<title>Erreur 403</title></head><body><h1>Erreur 403</h1>"
+    "<p>Accès refusé. Si le problème persiste, prévenez le formateur.</p></body></html>"
+)
+PAGE_413_IMAGE_REFERENCE = (
+    DEBUT_PAGE + "<title>Erreur 413</title></head><body><h1>Erreur 413</h1>"
+    "<p>Requête trop volumineuse.</p><p>L'image dépasse 400 Kio.</p>"
+    '<p><a href="/formateur/parametres">Retour aux paramètres</a></p></body></html>'
+)
+LIEN_RETOUR = 'href="/formateur/parametres"'
+
+
+@pytest.fixture
+def nu(configuration):
+    """Le seul middleware devant une application qui lit le corps sur n'importe quel chemin :
+    le refus « flux » ne se produit que si la route lit le corps (les vraies routes refusent avant)."""
+    from fastapi import FastAPI
+
+    from app.securite.entetes import EntetesSecuriteMiddleware
+
+    app = FastAPI()
+    app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
+
+    @app.post("/{chemin:path}")
+    async def lire(request: Request):
+        return {"taille": len(await request.body())}
+
+    return TestClient(app, base_url=URL)
+
+
+def _gros_par_content_length(c, chemin, **entetes):
+    return c.post(f"{chemin}?x=secret_chemin", content=b"x" * (TAILLE_MAX_REQUETE + 1), headers=entetes)
+
+
+def _gros_par_flux(c, chemin, **entetes):
+    def morceaux():
+        for _ in range(20):
+            yield b"x" * 65536
+
+    return c.post(f"{chemin}?x=secret_chemin", content=morceaux(), headers=entetes)
+
+
+@pytest.mark.parametrize("fabrique", [_gros_par_content_length, _gros_par_flux], ids=["content_length", "flux"])
+@pytest.mark.parametrize("chemin", sorted(CHEMINS_ENVOI_IMAGE))
+def test_413_des_envois_d_image_porte_message_et_lien_de_retour(nu, chemin, fabrique):
+    r = fabrique(nu, chemin, origin=URL)
+    assert r.status_code == 413
+    assert r.text == PAGE_413_IMAGE_REFERENCE
+    assert MESSAGE_IMAGE_TROP_LOURDE in r.text and LIEN_RETOUR in r.text and "Retour aux paramètres" in r.text
+    for interdit in ("secret_chemin", chemin, "?x=", URL):
+        assert interdit not in r.text
+    assert r.headers["x-frame-options"] == "DENY" and r.headers["content-security-policy"] == CSP
+
+
+def test_les_deux_chemins_d_envoi_d_image_sont_exactement_ceux_de_la_fiche():
+    assert CHEMINS_ENVOI_IMAGE == frozenset(
+        {"/formateur/parametres/images/logo", "/formateur/parametres/images/cachet"}
+    )
+
+
+def test_message_aligne_sur_celui_du_service_d_images():
+    assert MESSAGE_IMAGE_TROP_LOURDE == images_entete.MESSAGES["taille"] == "L'image dépasse 400 Kio."
+
+
+CHEMINS_SANS_LIEN = [
+    "/formateur/parametres",
+    "/formateur/parametres/images/logo/supprimer",
+    "/formateur/parametres/images/logox",
+    "/formateur/parametres/images/photo",
+    "/formateur/parametres/images/logo/",
+    "/formateur/parametres/images/cachet/x",
+    "/e/x/candidats/1",
+    "/formateur/kiosque/candidats/1",
+    "/formateur/ecrire",
+]
+
+
+@pytest.mark.parametrize("fabrique", [_gros_par_content_length, _gros_par_flux], ids=["content_length", "flux"])
+@pytest.mark.parametrize("chemin", CHEMINS_SANS_LIEN)
+def test_413_ailleurs_page_identique_octet_pour_octet(nu, chemin, fabrique):
+    r = fabrique(nu, chemin)
+    assert r.status_code == 413
+    assert r.content == PAGE_413_REFERENCE.encode("utf-8")
+
+
+@pytest.mark.parametrize("chemin", sorted(CHEMINS_ENVOI_IMAGE) + CHEMINS_SANS_LIEN)
+def test_403_page_inchangee_et_sans_lien_meme_sur_les_chemins_d_image(c, chemin):
+    r = c.post(f"{chemin}?x=secret_chemin", content=b"x", headers={"origin": "http://pirate.example"})
+    assert r.status_code == 403
+    assert r.content == PAGE_403_REFERENCE.encode("utf-8")
+
+
+def test_403_prime_sur_413_meme_avec_corps_trop_gros_sur_un_chemin_d_image(c):
+    r = _gros_par_content_length(c, "/formateur/parametres/images/cachet", origin="http://pirate.example")
+    assert r.status_code == 403 and r.content == PAGE_403_REFERENCE.encode("utf-8")
