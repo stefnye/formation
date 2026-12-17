@@ -417,17 +417,24 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
   - les données supprimées sont effacées du fichier de la base, et non seulement retirées de l'écran. Si la base est occupée au moment de l'effacement, l'opération est reprise au contrôle suivant, et le journal l'indique ;
   - les paramètres, le logo, le cachet et le compte du formateur ne sont pas supprimés (ils peuvent être supprimés depuis les paramètres) ;
   - aucun réglage ne désactive ni ne retarde la purge ;
-  - la date de suppression suit l'heure du Mac : garder l'horloge synchronisée (section 7) ;
+  - la date de suppression suit l'heure de la machine : si l'horloge faisait un saut de plusieurs années dans le futur, des formations encore à conserver seraient supprimées sans retour. Garder l'horloge synchronisée automatiquement (section 7) ; ce risque est accepté par le formateur avec cette mesure et des sauvegardes bornées ;
   - le bandeau du tableau de bord prévient 30 jours avant la suppression d'une formation (valeur par défaut, réglable dans `emargement.toml`, section `[purge]`, clé `rappel_jours`) : « La formation {nom} sera supprimée automatiquement le {date}. Exportez ses feuilles d'émargement si nécessaire. » Une fois la date atteinte, le bandeau indique que la suppression doit se faire aujourd'hui ;
   - journal dans le Terminal : après chaque purge, une ligne « Purge automatique : {n} formation(s) supprimée(s). », y compris « 0 ». Elle ne contient ni nom, ni identifiant, ni date. En cas d'échec, la ligne « Purge automatique en échec ({nom de l'erreur technique}) : nouvelle tentative dans l'heure. » est écrite ; si le vidage de la base est incomplet, la ligne « Vidage du journal de la base incomplet : nouvelle tentative dans l'heure. » est écrite. L'application continue de fonctionner dans les deux cas.
+  - Si la purge échoue, le tableau de bord affiche : « La suppression automatique des données anciennes n'a pas pu se faire ; elle sera retentée dans l'heure. Si ce message reste affiché plus d'un jour, prévenez la personne qui gère l'hébergement. » Le message disparaît dès que la purge suivante réussit ;
+  - La page de chaque formation indique « Suppression automatique prévue le JJ/MM/AAAA. »
 - Mention d'information affichée aux candidats (texte exact, sur les listes publique et assistée) :
 
   > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
-- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles.
+- Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles. Y indiquer aussi la durée des copies : sauvegardes de l'hébergeur, données effacées des sauvegardes au plus tard 30 jours après leur suppression ; copie faite avant une mise à jour, supprimée dès que la nouvelle version fonctionne ; feuilles PDF, supprimées au plus tard à la date de suppression de leur formation.
 - Police des feuilles PDF : DejaVu Sans 2.37, fournie dans `app/polices/DejaVuSans.ttf`, avec sa licence dans `app/polices/LICENCE-DejaVu.txt` (licence libre : Bitstream Vera, DejaVu en domaine public). Elle couvre les lettres accentuées et les noms étrangers (par exemple « Łukasz »). Rien à installer.
 - Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager.
-- Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique de l'application (étape 6) ne les supprime pas. Les ranger hors des dossiers partagés ou synchronisés avec un espace public, et les supprimer du poste au terme de la durée de conservation de 5 ans.
+- Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique ne les supprime pas. Les ranger dans un seul dossier, hors des dossiers partagés ou synchronisés avec un espace public, et supprimer les feuilles d'une formation au plus tard à sa date de suppression automatique (affichée sur la page de la formation).
+- Copies que la purge n'atteint pas :
+  - L'application ne fait elle-même aucune sauvegarde (version 1).
+  - Copie de `data/` faite avant une mise à jour : la supprimer dès que la nouvelle version fonctionne (section 11).
+  - Pendant les essais sur le Mac : exclure le dossier `data/` de Time Machine (Réglages Système, Général, Time Machine, Options…, bouton « + », choisir le dossier `data/`) et ne pas placer le dossier de l'application dans un dossier synchronisé avec iCloud Drive (dont Bureau et Documents si leur synchronisation est activée) ; les instantanés locaux de Time Machine sont supprimés par macOS après 24 heures.
+  - En ligne : sauvegardes et instantanés de l'hébergeur gardés **30 jours au plus**.
 
 ---
 
@@ -437,6 +444,8 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 - Activer `hsts = true` dans `emargement.toml` seulement une fois HTTPS en place.
 - Faire relire la configuration et les routes par une revue de sécurité avant mise en ligne.
 - Vérifier que `.env`, `emargement.toml` et `data/` ne sont jamais versionnés.
+- Régler les sauvegardes et instantanés de l'hébergeur sur 30 jours au plus, et l'inscrire au registre (section 9).
+- Vérifier que l'horloge du serveur est synchronisée automatiquement (NTP) : la purge et la validité des QR codes en dépendent.
 
 ---
 
@@ -448,6 +457,6 @@ La version de l'étape 5 modifie la base (schéma n° 2 : champs de l'en-tête d
 2. Copier le dossier `data/` dans un autre dossier. Il contient `emargement.sqlite3` et, s'ils existent, les fichiers `emargement.sqlite3-wal` et `emargement.sqlite3-shm` : la base est ouverte en mode WAL, il faut donc copier le dossier entier alors que l'application est arrêtée.
 3. Lancer la nouvelle version. La mise à jour de la base est automatique. Si elle échoue, la base reste dans son état précédent.
 
-La copie contient des données personnelles : la conserver seulement le temps nécessaire, et la supprimer au terme de la durée de conservation de 5 ans (section 9).
+La copie contient des données personnelles : la supprimer dès que la nouvelle version fonctionne (section 9).
 
-Les sauvegardes régulières ne sont pas encore prévues dans l'application : elles seront traitées avant la mise en ligne (section 10).
+L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes de l'hébergeur sont gardées 30 jours au plus (sections 9 et 10).
