@@ -442,6 +442,12 @@ form.formulaire-en-ligne {
   margin: 0;
 }
 
+.message-erreur p + p,
+.message-avertissement p + p,
+.message-info p + p {
+  margin-top: 0.5rem;
+}
+
 /* Boutons secondaires : contour seul */
 .bouton-secondaire {
   color: #0a4d8c;
