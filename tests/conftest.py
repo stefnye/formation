@@ -100,6 +100,7 @@ CONTACT_DONNEES_TEST = "contact-donnees-test@exemple.invalid"  # contact pour le
 FORMATION_PURGEE_TEST = "Formation-Purgee-Test"
 NOM_PURGE_TEST = "PURGE-NOM-TEST"
 PRENOM_PURGE_TEST = "Prenom-Purge-Test"
+FORMATION_RAPPEL_TEST = "Formation-Rappel-Test"  # noms des formations du bandeau de rappel (P3b)
 MARQUEUR_PURGE_OCTETS = "MARQUEUR-PURGE-OCTETS"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
@@ -131,6 +132,7 @@ INTERDITS_DANS_LES_JOURNAUX = (
     FORMATION_PURGEE_TEST,
     NOM_PURGE_TEST,
     PRENOM_PURGE_TEST,
+    FORMATION_RAPPEL_TEST,
     MARQUEUR_PURGE_OCTETS,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
