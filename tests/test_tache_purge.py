@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import zoneinfo
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
@@ -185,14 +186,25 @@ def test_echec_de_demarrage_laisse_l_etat_en_echec_sans_date(base, monkeypatch):
     assert (etat.en_echec, etat.derniere_date) == (True, None)  # sans date : la reprise du même jour reste due
 
 
-def test_exception_de_l_horloge_dans_la_boucle_ne_la_tue_pas(base, connexion, compteur, caplog, monkeypatch):
+# Pannes réalistes de l'horloge : base des fuseaux absente (sous-classe de KeyError) et valeur invalide ; une
+# capture limitée à `RuntimeError` (ou à `RuntimeError` et `KeyError`) les laisserait tuer la tâche.
+EXCEPTIONS_HORLOGE = [
+    pytest.param(zoneinfo.ZoneInfoNotFoundError, id="ZoneInfoNotFoundError"),
+    pytest.param(ValueError, id="ValueError"),
+]
+
+
+@pytest.mark.parametrize("classe", EXCEPTIONS_HORLOGE)
+def test_exception_de_l_horloge_dans_la_boucle_ne_la_tue_pas(
+    base, connexion, compteur, caplog, monkeypatch, classe
+):
     reel = horloge.aujourd_hui
     appels = {"n": 0}
 
     def aujourd_hui():
         appels["n"] += 1
         if appels["n"] == 3:  # 1 : démarrage (tâche) ; 2 : démarrage (`executer`) ; 3 : premier réveil
-            raise RuntimeError("detail-secret-horloge")
+            raise classe("detail-secret-horloge")
         return reel()
 
     monkeypatch.setattr(horloge, "aujourd_hui", aujourd_hui)
@@ -206,15 +218,16 @@ def test_exception_de_l_horloge_dans_la_boucle_ne_la_tue_pas(base, connexion, co
     assert compteur["executer"] == 2
     erreurs = [r for r in enregistrements_du_test(caplog) if r.levelno == logging.ERROR]
     assert [r.getMessage() for r in erreurs] == [
-        "Purge automatique en échec (RuntimeError) : nouvelle tentative dans l'heure."
+        f"Purge automatique en échec ({classe.__name__}) : nouvelle tentative dans l'heure."
     ]
     assert erreurs[0].exc_info is None
     assert "detail-secret-horloge" not in "".join(r.getMessage() for r in enregistrements_du_test(caplog))
 
 
-def test_exception_au_demarrage_n_empeche_pas_de_servir(base, caplog, monkeypatch):
+@pytest.mark.parametrize("classe", EXCEPTIONS_HORLOGE)
+def test_exception_au_demarrage_n_empeche_pas_de_servir(base, caplog, monkeypatch, classe):
     def aujourd_hui():
-        raise RuntimeError("detail-secret-demarrage")
+        raise classe("detail-secret-demarrage")
 
     monkeypatch.setattr(horloge, "aujourd_hui", aujourd_hui)
     etat = tache_purge.EtatPurge()
@@ -222,8 +235,9 @@ def test_exception_au_demarrage_n_empeche_pas_de_servir(base, caplog, monkeypatc
     assert etat.en_echec is True
     erreurs = [r for r in enregistrements_du_test(caplog) if r.levelno == logging.ERROR]
     assert [r.getMessage() for r in erreurs] == [
-        "Purge automatique en échec (RuntimeError) : nouvelle tentative dans l'heure."
+        f"Purge automatique en échec ({classe.__name__}) : nouvelle tentative dans l'heure."
     ]
+    assert "detail-secret-demarrage" not in "".join(r.getMessage() for r in enregistrements_du_test(caplog))
 
 
 # --- Vidage incomplet ---------------------------------------------------------------------------------
