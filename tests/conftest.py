@@ -96,6 +96,11 @@ APPAREIL_IMAGE_TEST = "Appareil-Secret-Test"
 GPS_LATITUDE_IMAGE_TEST = "48.858370"
 GPS_LONGITUDE_IMAGE_TEST = "2.294481"
 CONTACT_DONNEES_TEST = "contact-donnees-test@exemple.invalid"  # contact pour les données personnelles (F44)
+# Purge (étape 6, G21) : intitulé et candidat d'une formation purgée, marqueur d'octets cherché dans les fichiers bruts.
+FORMATION_PURGEE_TEST = "Formation-Purgee-Test"
+NOM_PURGE_TEST = "PURGE-NOM-TEST"
+PRENOM_PURGE_TEST = "Prenom-Purge-Test"
+MARQUEUR_PURGE_OCTETS = "MARQUEUR-PURGE-OCTETS"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -123,6 +128,10 @@ INTERDITS_DANS_LES_JOURNAUX = (
     GPS_LATITUDE_IMAGE_TEST,
     GPS_LONGITUDE_IMAGE_TEST,
     CONTACT_DONNEES_TEST,
+    FORMATION_PURGEE_TEST,
+    NOM_PURGE_TEST,
+    PRENOM_PURGE_TEST,
+    MARQUEUR_PURGE_OCTETS,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
