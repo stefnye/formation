@@ -3,7 +3,9 @@
 Règles sur tous les fichiers de `app/` (chaînes littérales hors docstrings, noms et attributs) :
 (a) `DELETE FROM formations` n'apparaît que dans `services/purge.py` (la suppression manuelle est refusée, Q13) ;
 (b) aucun `VACUUM`, `auto_vacuum` ni `incremental_vacuum` (G13) ;
-(c) aucun `foreign_keys` ni `secure_delete` réglé à OFF, 0, FALSE, NO ou FAST (G5) ;
+(c) liste blanche (G5) : chaque `foreign_keys` ou `secure_delete` suivi de `=` ou `(` dans une constante est suivi, dans la
+    même constante, de `ON` (casse indifférente) ; toute autre valeur, ou aucune (f-chaîne, concaténation), est une violation ;
+    SQLite lit comme OFF tout ce qui n'est ni `on`, `yes`, `true` ni un entier non nul (`'off'`, `-1`, `00`, `none`) ;
 (d) aucun `date.today`, `datetime.now`, `datetime.utcnow`, `time.time` dans `services/purge.py` et `tache_purge.py`
     (tout passe par `horloge`, G14) ; l'absence de `tache_purge.py` est acceptée (créé par P2) ;
 (e) `executer` (de `purge`) n'est référencée que par `app/tache_purge.py` : nom, attribut, import ou chaîne (`getattr`).
@@ -24,8 +26,10 @@ SUPPRESSION_FORMATIONS = re.compile(r"\bDELETE\s+FROM\s+formations\b", re.IGNORE
 VACUUM = re.compile(r"\bVACUUM\b", re.IGNORECASE)
 AUTO_VACUUM = re.compile(r"\bauto_vacuum\b", re.IGNORECASE)
 INCREMENTAL_VACUUM = re.compile(r"\bincremental_vacuum\b", re.IGNORECASE)
-CLES_ETRANGERES_OFF = re.compile(r"\bforeign_keys\s*(=|\()\s*(OFF|0|FALSE|NO)\b", re.IGNORECASE)
-SECURE_DELETE_FAIBLE = re.compile(r"\bsecure_delete\s*(=|\()\s*(OFF|0|FALSE|NO|FAST)\b", re.IGNORECASE)
+# Liste blanche : la seule valeur admise après `=` ou `(` est `ON` suivi d'une fin de mot ; une constante qui
+# s'arrête après `=` (f-chaîne, concaténation) ne vérifie pas l'anticipation négative et est donc refusée.
+CLES_ETRANGERES_OFF = re.compile(r"\bforeign_keys\s*[=(](?!\s*ON\b)", re.IGNORECASE)
+SECURE_DELETE_FAIBLE = re.compile(r"\bsecure_delete\s*[=(](?!\s*ON\b)", re.IGNORECASE)
 
 REGLES_CHAINES = {
     "suppression_de_formations_hors_purge": SUPPRESSION_FORMATIONS,
@@ -130,6 +134,26 @@ def test_temoin_sain():
     assert violations({PURGE: SAIN_PURGE, TACHE: SAIN_TACHE, "routes/x.py": SAIN_AUTRE}) == []
 
 
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "PRAGMA foreign_keys = ON",
+        "PRAGMA foreign_keys=on",
+        "PRAGMA foreign_keys(ON)",
+        "PRAGMA secure_delete = ON",
+        "PRAGMA secure_delete=on",
+        "PRAGMA secure_delete(ON)",
+        "PRAGMA main.secure_delete = ON",
+        "PRAGMA secure_delete",  # lecture seule
+        "PRAGMA foreign_keys",
+        "PRAGMA main.secure_delete",
+    ],
+)
+def test_temoins_sains_de_la_liste_blanche(instruction):
+    code = f"def f(c):\n    return c.execute({instruction!r})"
+    assert violations({PURGE: SAIN_PURGE, "db.py": code}) == []
+
+
 def test_temoin_sain_sans_tache_purge():
     """`tache_purge.py` n'existe pas encore (P2) : la garde l'accepte."""
     assert violations({PURGE: SAIN_PURGE, "routes/x.py": SAIN_AUTRE}) == []
@@ -149,6 +173,25 @@ def test_temoin_sain_sans_tache_purge():
         ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = OFF')"),
         ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete=FAST')"),
         ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete(0)')"),
+        # liste blanche : valeurs que SQLite lit comme OFF ou comme un effacement partiel
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute(\"PRAGMA secure_delete = 'off'\")"),
+        ("secure_delete_affaibli", "db.py", 'def f(c):\n    c.execute("PRAGMA secure_delete = \\"off\\"")'),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = -1')"),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = 00')"),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = none')"),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute(\"PRAGMA secure_delete = 'fast'\")"),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = FAST')"),
+        ("secure_delete_affaibli", "db.py", "def f(c, v):\n    c.execute(f'PRAGMA secure_delete = {v}')"),  # constante close après `=`
+        ("secure_delete_affaibli", "db.py", "def f(c, v):\n    c.execute('PRAGMA secure_delete = ' + v)"),
+        ("secure_delete_affaibli", "db.py", "def f(c):\n    c.execute('PRAGMA secure_delete = ONE')"),  # fin de mot
+        ("cles_etrangeres_desactivees", "db.py", "def f(c):\n    c.execute(\"PRAGMA foreign_keys = 'off'\")"),
+        ("cles_etrangeres_desactivees", "db.py", 'def f(c):\n    c.execute("PRAGMA foreign_keys = \\"off\\"")'),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c):\n    c.execute('PRAGMA foreign_keys = -1')"),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c):\n    c.execute('PRAGMA foreign_keys = 00')"),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c):\n    c.execute('PRAGMA foreign_keys = none')"),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c):\n    c.execute('PRAGMA foreign_keys = FAST')"),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c, v):\n    c.execute(f'PRAGMA foreign_keys = {v}')"),
+        ("cles_etrangeres_desactivees", "db.py", "def f(c, v):\n    c.execute('PRAGMA foreign_keys = ' + v)"),
     ],
 )
 def test_detecteur_motifs_de_chaine(regle, fichier, code):

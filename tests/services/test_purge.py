@@ -260,6 +260,19 @@ class TestPreconditions:
             purge.purger(base, AUJOURD_HUI, MAINTENANT)
         assert len(lignes(base, "formations")) == 1
 
+    def test_secure_delete_fast_laisse_les_octets_d_une_signature_reelle(self, base, configuration):
+        """Contrôle de `[FAST]` : sans `purger`, FAST libère les pages de débordement sans les remettre à zéro."""
+        chemin = configuration.chemin_base
+        purgee = _preparer_octets(base)  # signature de 20 000 octets
+        base.execute("PRAGMA secure_delete = FAST")
+        assert base.execute("PRAGMA secure_delete").fetchone()[0] == 2
+        base.execute("BEGIN IMMEDIATE")
+        base.execute("DELETE FROM formations WHERE id = ?", (purgee["formation"],))
+        base.execute("COMMIT")
+        base.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        assert lignes(base, "formations") == [] and lignes(base, "emargements", "formation_id", purgee["formation"]) == []
+        assert _occurrences(_octets(chemin)[0]) >= 4  # le refus protège d'un cas réel : la suite reste dans le fichier
+
 
 # --- 7. Octets ---------------------------------------------------------------------------------
 SUITE_SIGNATURE = b"SUITE-OCTETS-SIGNATURE-PURGE-0123456789"
@@ -270,10 +283,28 @@ def _octets(chemin) -> tuple[bytes, bytes]:
     return chemin.read_bytes(), wal.read_bytes() if wal.exists() else b""
 
 
+TAILLE_SIGNATURE = 20_000  # forme réelle d'une signature de canvas : plus de quatre pages de 4096 o (pages de débordement)
+TRAILING = b"\0" * 60  # complément ajouté par `ajouter_formation` après la signature
+
+
+def _signature_realiste() -> bytes:
+    """Octets écrits à la main : `ajouter_formation` ajoute l'en-tête PNG puis ce corps puis 60 octets nuls."""
+    corps = TAILLE_SIGNATURE - len(PNG) - len(TRAILING)
+    return (SUITE_SIGNATURE * (corps // len(SUITE_SIGNATURE) + 1))[:corps]
+
+
 def _preparer_octets(c):
-    ajouter_formation(
-        c, "2020-01-01", "Purgee", ((MARQUEUR_PURGE_OCTETS, PRENOM_PURGE_TEST),), signature=SUITE_SIGNATURE * 3
+    """Formation échue dont la signature mesure 20 000 octets ; renvoie ses identifiants."""
+    ids = ajouter_formation(
+        c, "2020-01-01", "Purgee", ((MARQUEUR_PURGE_OCTETS, PRENOM_PURGE_TEST),), signature=_signature_realiste()
     )
+    stockee = c.execute("SELECT length(signature_png) FROM emargements").fetchone()[0]
+    assert stockee == TAILLE_SIGNATURE  # le scénario porte bien la taille visée
+    return ids
+
+
+def _occurrences(contenu: bytes) -> int:
+    return contenu.count(SUITE_SIGNATURE)
 
 
 class TestOctets:
@@ -285,17 +316,19 @@ class TestOctets:
             base.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         principal, wal = _octets(chemin)
         present = principal if avec_point_de_controle else wal
-        assert MARQUEUR_PURGE_OCTETS.encode() in present and SUITE_SIGNATURE in present  # le scénario est réel
+        assert MARQUEUR_PURGE_OCTETS.encode() in present
+        assert _occurrences(present) >= 4  # le scénario couvre plusieurs pages (débordement)
         resultat = purge.purger(base, AUJOURD_HUI, MAINTENANT)
         assert resultat.vidage_complet is True
         for contenu in _octets(chemin):
             assert MARQUEUR_PURGE_OCTETS.encode() not in contenu
-            assert SUITE_SIGNATURE not in contenu
+            assert _occurrences(contenu) == 0
 
     def test_lecteur_ouvert_vidage_incomplet_et_avertissement(self, base, configuration, monkeypatch, caplog):
         chemin = configuration.chemin_base
         _preparer_octets(base)
         base.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        assert _occurrences(_octets(chemin)[0]) >= 4
         lecteur = db.connecter(chemin)
         lecteur.execute("BEGIN")
         lecteur.execute("SELECT count(*) FROM formations").fetchone()  # snapshot ouvert : le journal ne peut être tronqué
@@ -319,16 +352,21 @@ class TestOctets:
         assert purge.vider_journal(chemin) is True
         for contenu in _octets(chemin):
             assert MARQUEUR_PURGE_OCTETS.encode() not in contenu
+            assert _occurrences(contenu) == 0
 
     def test_point_de_controle_meme_sans_formation_purgee(self, base, configuration):
         """G12 : les suppressions de la journée (candidat supprimé) quittent aussi le journal."""
         chemin = configuration.chemin_base
-        ajouter_formation(base, "2026-06-01", "Gardee", ((MARQUEUR_PURGE_OCTETS, PRENOM_PURGE_TEST),))
+        ajouter_formation(
+            base, "2026-06-01", "Gardee", ((MARQUEUR_PURGE_OCTETS, PRENOM_PURGE_TEST),), signature=_signature_realiste()
+        )
+        assert sum(_occurrences(contenu) for contenu in _octets(chemin)) >= 4
         base.execute("DELETE FROM emargements")
         base.execute("DELETE FROM candidats")
         assert purge.purger(base, AUJOURD_HUI, MAINTENANT).formations == 0
         for contenu in _octets(chemin):
             assert MARQUEUR_PURGE_OCTETS.encode() not in contenu
+            assert _occurrences(contenu) == 0
 
 
 # --- 8. Concurrence ----------------------------------------------------------------------------
