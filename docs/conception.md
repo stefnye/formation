@@ -2426,3 +2426,52 @@ Fichier exclusif : `README.md`. Textes à reprendre exactement ; aucune autre se
 5. §11 : remplacer « La copie contient des données personnelles : la conserver seulement le temps nécessaire, et la supprimer au terme de la durée de conservation de 5 ans (section 9). » par « La copie contient des données personnelles : la supprimer dès que la nouvelle version fonctionne (section 9). » ; remplacer « Les sauvegardes régulières ne sont pas encore prévues dans l'application : elles seront traitées avant la mise en ligne (section 10). » par « L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes de l'hébergeur sont gardées 30 jours au plus (sections 9 et 10). »
 6. §10 : ajouter « Régler les sauvegardes et instantanés de l'hébergeur sur 30 jours au plus, et l'inscrire au registre (section 9). » et « Vérifier que l'horloge du serveur est synchronisée automatiquement (NTP) : la purge et la validité des QR codes en dépendent. »
 - Critère : textes identiques à cette fiche et, pour les points 2, aux gabarits de P4 (vérifié en R6b) ; `grep -n "étape 6" README.md` ne renvoie plus la puce des PDF.
+
+### 14.8 État R6b (opus-architecte, 2026-12-17, sur 7d34650)
+
+Relecture de P3 (9d90887), H14 (aucun commit : `.message-avertissement` existe depuis 6d3b911), H13b (63f93a9), P1b (285a22f), P2b (f99b448) et P4 (7d34650). Diffs `bae3a16..7d34650` limités aux fichiers des fiches (P3 : ses trois fichiers ; P4 : ses six fichiers, `page_formation` seule dans `app/routes/formations.py`). Copies hors dépôt : `git archive` de 7d34650 et de bae3a16 dans le scratchpad (`r6b/HEAD`, `r6b/bae3a16`, une copie par mutation sous `r6b/mut/`, import de `app` vérifié depuis la copie).
+
+**Suites (dépôt, HEAD 7d34650)** : `.venv/bin/python -m pytest -rs` → **2238 passés, 6 sautés** (WebKit et Firefox indisponibles, `test_parametres_images_navigateur.py` : « NON VÉRIFIÉ », non comptés verts) ; `-m navigateur -rs` → **48 passés, 6 sautés** (mêmes), 2190 désélectionnés. Conformes aux rapports.
+
+**Textes et échappement** (comparés aux fiches, caractère pour caractère) : G19, deux phrases (à venir et « aujourd'hui ») ; Q35, texte littéral sans variable, `<div class="message-erreur" role="alert">`, après « Nouvelle formation », hors de `{% if rappels %}` ; Q36, deux lignes, juste après « Du … au … », rien au tableau de bord. Nom de formation rendu par Jinja2 sans `|safe` (autoescape actif, `app/main.py:79`) ; dates par `conservation.echeance` (G2) et `date_courte`, jour de Paris (`horloge.aujourd_hui`) ; `app.state.purge` créé par `create_app` hors du `lifespan` (route 7 jamais en `AttributeError`). Contrastes H14 : texte `#5c3b00` sur `#fff4d6` 9,2:1, bordure `#8a5a00` 5,4:1 (AA). README (H13b) : les six points identiques à la fiche, alerte identique au gabarit ; `grep "étape 6" README.md` vide.
+
+**« Ancien code » de P4 (écart du rapport, rejoué ici)** : tests de 7d34650 sur l'application de **bae3a16** (dernier commit vérifié) → **12 échecs, 258 passés** : les 8 tests positifs de Q36 et les 4 tests positifs de Q35 ; passent, comme attendu, les 4 tests d'absence ou de kiosque et tous les tests de P1b, P2b (tests seuls, aucun changement d'`app/`).
+
+**Mutations** (fichiers : `tests/routes/test_tableau_de_bord.py`, `tests/routes/test_formations.py`, `tests/services/test_purge.py`, `tests/securite/test_purge_garde.py`, `tests/test_tache_purge.py`). Témoin non muté lancé et lu d'abord : **212 passés, 0 sauté** (et 270 avec `test_conservation.py`, `test_main.py`).
+
+| Tâche | Mutation | Résultat (test qui échoue) |
+|---|---|---|
+| P4 Q35 | condition retirée (alerte toujours) | tuée : `test_alerte_absente_apres_un_demarrage_normal`, `test_vidage_incomplet_seul_…` (+1) |
+| P4 Q35 | `vidage_incomplet` lu ; `EtatPurge()` neuf lu | tuées : `test_alerte_presente_…` (×2), `test_alerte_apres_echec_au_demarrage_puis_disparait_…` (+1) |
+| P4 Q35 | alerte dans `{% if rappels %}` ; un mot changé ; nom de classe ajouté | tuées : `test_alerte_presente_sans_aucune_formation_a_rappeler` (+2) ; 4 tests ; 4 tests |
+| P4 Q36 | formule naïve ; `date_debut` ; `<` ; date UTC | tuées : `test_suppression_prevue_date_de_g2_…` ; `…_suit_la_modification_de_date_fin` (+1) ; `…_formation_echue_dit_aujourd_hui` (+1) ; `…_suit_la_date_de_paris[23:30Z]` |
+| P4 Q36 | ligne absente des pages réaffichées par une erreur (`{% if erreur %}` en tête, forme nette de « calcul dans la route 10 seulement ») | tuée : `test_suppression_prevue_presente_sur_la_page_reaffichee_par_une_erreur` seul |
+| P4 Q36 | ligne ajoutée au tableau de bord ; nom journalisé dans `page_formation` | tuées : `test_suppression_prevue_absente_du_tableau_de_bord` ; `hygiene_sortie` (41 erreurs) |
+| P3 | `<` sur `rappel_jours` ; `|safe` ; date UTC ; `rappel_jours` constant ; `atteinte` ignorée ; lien ajouté au bandeau | tuées : 7 tests dont `test_bandeau_j_moins_30_…` ; `test_bandeau_nom_piege_echappe` ; `test_bandeau_utilise_la_date_de_paris` ; `test_rappel_jours_vient_de_la_configuration[1, 180]` ; 3 tests « aujourd'hui » ; `test_bandeau_aucun_lien_ni_bouton_de_suppression` |
+| **P3** | **nom des formations rappelées journalisé par la route 7** (`warning('rappel %s', r.nom)`) | **survit** : 28 tests du fichier, et 1346 dans `tests/routes`, `tests/services`, `test_main.py`, `test_tache_purge.py` → **P3b** |
+| P1b | m14 (`secure_delete = 'fast'` après la précondition) | tuée par `TestOctets` sans la garde (3 tests) **et** par la garde seule (`test_le_code_de_app_respecte_la_garde`) |
+| P1b | garde revenue à la liste de refus ; `ON|FAST` admis ; `\b` retiré après `ON` | tuées : 17 témoins (`'off'`, `"off"`, `-1`, `00`, `none`, `'fast'`, f-chaîne, concaténation, `ONE`) ; 2 témoins `FAST` ; témoin `ONE` |
+| P1b | signature ramenée à 600 o | tuée : `test_secure_delete_fast_laisse_les_octets_d_une_signature_reelle` seul (FAST efface un enregistrement tenu dans sa page) |
+| P2b | n9 (boucle), n9b (`demarrer`) ; `(RuntimeError, KeyError)` ; `(RuntimeError, ValueError)` ; n3 | tuées : 2 et 2 tests ; `[ValueError]` ; `[ZoneInfoNotFoundError]` ; 2 tests |
+
+**Points du rapport à confirmer** :
+- P3, formations insérées en SQL direct (D4 refuse une `date_fin` antérieure au seuil) et fixture `formateur_au` (horloge puis session) : **acceptés** → seul moyen de tenir J−30, « aujourd'hui » et dépassée ; la création par l'interface est couverte par T10 (2).
+- P1b, contrôle FAST dans un test séparé de `[FAST]` : **accepté** → même base et même signature ; tué seul par la mutation 600 o.
+- H13b, copies en sous-puces au lieu d'une phrase : **accepté** → même texte, plus lisible ; les deux puces Q35/Q36 commencent par une majuscule dans une liste à points-virgules (forme seulement, non corrigé).
+- P4, mutation « calcul absent » peu nette (pages 200 plantées aussi) : remplacée ici par la mutation de gabarit ci-dessus, tuée par le test 409 seul.
+- Rendu visuel du bandeau et de l'alerte (plusieurs `<p>` à marge nulle dans un même cadre) : non vérifié en navigateur → T10 (2), capture lue.
+
+**Verdicts** :
+- **P3 : acceptée sous réserve de P3b** (tests seulement ; aucun défaut d'`app/` : la route ne journalise rien).
+- **H14 : acceptée** (aucune modification nécessaire). **H13b : acceptée.** **P1b : acceptée.** **P2b : acceptée.**
+- **P4 : acceptée** ; l'« ancien code » manquant est rejoué ci-dessus (12 échecs exacts).
+
+#### P3b — Noms de formation du bandeau dans les interdits des journaux (sonnet-developpeur) — relecture Opus (diff et mutation)
+Fichiers exclusifs : `tests/conftest.py` (une constante et son entrée dans `INTERDITS_DANS_LES_JOURNAUX`), `tests/routes/test_tableau_de_bord.py`. Rien dans `app/`.
+- Constante `FORMATION_RAPPEL_TEST = "Formation-Rappel-Test"` ajoutée à `INTERDITS_DANS_LES_JOURNAUX` (recherche par sous-chaîne : un préfixe suffit).
+- Dans `test_tableau_de_bord.py`, chaque nom de formation inséré par les tests du bandeau et de l'alerte (`Rappel-J30`, `Rappel-J31`, `Bissextile`, `Echue`, `En-retard`, `Minuit`, `A-Meme-Jour`, `B-Meme-Jour`, `Plus-Tot`, `Hors-Bandeau`, `Dans-Le-Bandeau`, `Hors-Du-Bandeau`, `Recente`, `Future`) devient `f"{FORMATION_RAPPEL_TEST}-<suffixe actuel>"` ; tri du test d'ordre inchangé (même préfixe, suffixes `A-…`, `B-…`) ; le nom piégé `<script>` reste tel quel.
+- Critère : `.venv/bin/python -m pytest -rs` vert, nombres exécutés et sautés cités.
+- Mutation (copie hors dépôt, témoin d'abord, départ 7d34650 + P3b) : `for r in rappels: logging.getLogger("emargement").warning("rappel %s", r.nom)` ajouté avant `return rendre(` dans la route 7 → tuée par `hygiene_sortie` sur au moins `test_bandeau_j_moins_30_present_avec_l_echeance` et `test_bandeau_echeance_atteinte_dit_aujourd_hui`.
+- La factorisation de `jouer` (R6a) n'est **pas** faite ici : elle toucherait `tests/test_tache_purge.py` et `tests/test_main.py`, hors de cette fiche ; elle reste pour la prochaine tâche qui touche ces fichiers.
+
+**Ordonnancement après R6b** : P3b (court, tests seuls) **puis** T10 dans l'arbre de travail ; ou P3b ∥ T10 seulement si T10 travaille dans un worktree séparé (listes disjointes : P3b `tests/conftest.py`, `tests/routes/test_tableau_de_bord.py` ; T10 `tests/e2e/…`, `docs/retours.md`), car P3b change `tests/conftest.py`, lu par la suite complète de T10. **T10 peut démarrer** ; « ancien code » de ses mutations (m1, m6, n1) : **7d34650** (dernier commit vérifié ; P3b ne change aucun fichier d'`app/`). Puis R6.
