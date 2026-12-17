@@ -32,13 +32,20 @@ from app.main import create_app  # noqa: E402
 from tests.conftest import (  # noqa: E402
     APPAREIL_IMAGE_TEST,
     CONTACT_DONNEES_TEST,
+    FORMATION_PURGEE_TEST,
+    FORMATION_RAPPEL_TEST,
     JOURNAUX_EXCLUS,
+    MARQUEUR_PURGE_OCTETS,
     MOTIF_JETON_43,
+    NOM_AUTRE_FORMATION_TEST,
     NOM_FICHIER_IMAGE_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
     NUMERO_DECLARATION_GROUPE_TEST,
+    NOM_PURGE_TEST,
     NUMERO_DECLARATION_TEST,
     ORGANISME_ENTETE_TEST,
+    PRENOM_AUTRE_FORMATION_TEST,
+    PRENOM_PURGE_TEST,
     enregistrements_du_test,
 )
 
@@ -64,6 +71,26 @@ DONNEES_PARAMETRES_E2E = (
     APPAREIL_IMAGE_TEST,
     VALEUR_PIEGEE_E2E,
     CONTACT_TELEPHONE_E2E,
+)
+# Données de la purge (T10, G21) : intitulés, candidats, marqueur d'octets, noms des formations du bandeau, et
+# valeurs que les parcours de purge écrivent à la main dans la base (suites d'octets des signatures, texte d'un
+# déclencheur qui fait échouer la purge). Donnée de candidat ou secret de test : jamais attendue dans un journal.
+SUITE_SIGNATURE_PURGEE_E2E = "SUITE-E2E-SIGNATURE-PURGEE-0123456789"
+SUITE_SIGNATURE_CONSERVEE_E2E = "SUITE-E2E-SIGNATURE-CONSERVEE-0123456789"
+DETAIL_ECHEC_PURGE_E2E = "detail-secret-echec-purge-e2e"
+FORMATION_CONSERVEE_E2E = "Formation-Conservee-Test"
+DONNEES_PURGE_E2E = (
+    FORMATION_PURGEE_TEST,
+    NOM_PURGE_TEST,
+    PRENOM_PURGE_TEST,
+    MARQUEUR_PURGE_OCTETS,
+    FORMATION_RAPPEL_TEST,
+    NOM_AUTRE_FORMATION_TEST,
+    PRENOM_AUTRE_FORMATION_TEST,
+    FORMATION_CONSERVEE_E2E,
+    SUITE_SIGNATURE_PURGEE_E2E,
+    SUITE_SIGNATURE_CONSERVEE_E2E,
+    DETAIL_ECHEC_PURGE_E2E,
 )
 
 
@@ -126,19 +153,22 @@ def hygiene_e2e(capsys, caplog):
 
 
 @contextmanager
-def _serveur(tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", url_publique=None, origines_supp=()):
+def _serveur(
+    tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", url_publique=None, origines_supp=(), cles=None
+):
     """Démarre uvicorn (fil dédié, `hote`, port libre) sur une base temporaire, secrets aléatoires.
 
     `preparer(application)` (facultatif) est appelé avant le démarrage : ajout d'une route de test.
     `url_publique` reçoit le port en paramètre (fonction) ; par défaut `http://localhost:<port>`.
+    `cles` (facultatif) : `(clé de session, mot de passe initial)` d'un lancement précédent, pour redémarrer le
+    même site (même base, sessions encore valables) ; par défaut, des secrets neufs.
     """
     sock = _port_libre(hote)
     port = sock.getsockname()[1]
     origine = f"http://localhost:{port}"
     publique = origine if url_publique is None else url_publique(port)
     supplementaires = ", ".join(f'"{o(port)}"' for o in origines_supp)
-    cle = secrets.token_urlsafe(48)
-    mdp = secrets.token_urlsafe(24)
+    cle, mdp = cles if cles is not None else (secrets.token_urlsafe(48), secrets.token_urlsafe(24))
     (tmp_path / "emargement.toml").write_text(
         f'[application]\nurl_publique = "{publique}"\norigines_supplementaires = [{supplementaires}]\n'
         f'[emargement]\ntolerance_qr_minutes = {tolerance}\n'
@@ -171,7 +201,7 @@ def _serveur(tmp_path, tolerance, interdits, preparer=None, hote="127.0.0.1", ur
         time.sleep(0.05)
     else:  # pragma: no cover
         pytest.fail("Le serveur de test n'a pas démarré.")
-    interdits.extend([cle, mdp, IDENTIFIANT, *NOMS_CANDIDATS_E2E, *DONNEES_PARAMETRES_E2E])
+    interdits.extend([cle, mdp, IDENTIFIANT, *NOMS_CANDIDATS_E2E, *DONNEES_PARAMETRES_E2E, *DONNEES_PURGE_E2E])
     try:
         yield Site(origine, IDENTIFIANT, mdp, (cle, mdp), tmp_path / "e2e.sqlite3", url_publique=publique)
     finally:
