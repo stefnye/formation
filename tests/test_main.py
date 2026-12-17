@@ -1,11 +1,15 @@
 """Application complète : liste des routes et de leur protection, pages d'erreur, démarrage."""
 
+import dataclasses
+from concurrent.futures import ThreadPoolExecutor
 import inspect
+import logging
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import ErreurConfiguration
+from app.config import Configuration, ErreurConfiguration
 from app.main import create_app
 from app.modeles import images_entete
 from app.services.images_entete import valider
@@ -17,7 +21,15 @@ from app.securite.dependances import (
     verifier_csrf,
 )
 from tests.conftest import (
+    CLE_DE_TEST,
     CONTACT_DONNEES_TEST,
+    FORMATION_PURGEE_TEST,
+    IDENTIFIANT_TEST,
+    MDP_INITIAL_TEST,
+    NOM_PURGE_TEST,
+    PRENOM_PURGE_TEST,
+    URL_HTTPS_TEST,
+    enregistrements_du_test,
     NOM_FORMATEUR_ENTETE_TEST,
     NUMERO_DECLARATION_TEST,
     ORGANISME_ENTETE_TEST,
@@ -499,3 +511,119 @@ def test_routes_43_a_45_cookie_expire_invalide_ou_demesure_puis_connexion_possib
     client.cookies.clear()
     assert outils.se_connecter(client).headers["location"] == "/formateur"
     assert client.get(f"{PREFIXE_IMAGES}/logo.png").status_code == 200
+
+
+# --- Purge automatique au démarrage et à l'arrêt (étape 6, P2 ; G7, G9, G17) ---------------------------
+
+
+def _formation_echue_avec_jeton(connexion):
+    """Formation échue le 2026-12-06 (date_fin 2021-12-05), avec un candidat, une demi-journée et son jeton QR."""
+    from app.modeles import candidats, demi_journees, formations
+
+    formation = formations.creer(connexion, FORMATION_PURGEE_TEST, date(2021, 12, 4), date(2021, 12, 5))
+    candidats.creer(connexion, formation.id, NOM_PURGE_TEST, PRENOM_PURGE_TEST)
+    seance = demi_journees.creer(connexion, formation.id, date(2021, 12, 5), "matin", "09:00")
+    jeton = connexion.execute(
+        "SELECT jeton FROM jetons_qr WHERE demi_journee_id = ?", (seance.demi_journee_id,)
+    ).fetchone()[0]
+    return formation.id, jeton
+
+
+@pytest.mark.parametrize("chemin_de_creation", ["configuration", "sans_configuration"])
+def test_formation_echue_supprimee_avant_la_premiere_requete(
+    chemin_de_creation, configuration, env_formateur, connexion, horloge_figee, outils, caplog, monkeypatch, tmp_path
+):
+    """Même code dans les deux chemins de `create_app` : la purge ne dépend pas de la branche « lancement réel »."""
+    formation_id, jeton = _formation_echue_avec_jeton(connexion)
+    voisine = connexion.execute(
+        "INSERT INTO formations (nom, date_debut, date_fin) VALUES ('Voisine', '2021-12-06', '2021-12-06')"
+    ).lastrowid  # date_fin == seuil : conservée
+    if chemin_de_creation == "configuration":
+        application = create_app(configuration, env=env_formateur)
+    else:
+        fichier = tmp_path / "emargement.toml"
+        fichier.write_text(
+            f'[application]\nurl_publique = "{configuration.url_publique}"\n[base]\nchemin = "{configuration.chemin_base}"\n',
+            encoding="utf-8",
+        )
+        for nom, valeur in (
+            ("EMARGEMENT_CLE_SECRETE", CLE_DE_TEST), ("EMARGEMENT_CONFIG", str(fichier)),
+            ("FORMATEUR_IDENTIFIANT", IDENTIFIANT_TEST), ("FORMATEUR_MOT_DE_PASSE_INITIAL", MDP_INITIAL_TEST),
+        ):
+            monkeypatch.setenv(nom, valeur)
+        # état global du journal (affichage, uvicorn) : non touché ici, il est testé dans test_journal_acces.py
+        monkeypatch.setattr("app.main.journal_acces.configurer_affichage", lambda: None)
+        monkeypatch.setattr("app.main.journal_acces.neutraliser_journal_uvicorn", lambda: None)
+        application = create_app()
+    with TestClient(application, base_url=URL_HTTPS_TEST) as client:
+        # avant toute requête : la ligne de journal est là et les données sont parties
+        assert [
+            r.getMessage() for r in enregistrements_du_test(caplog)
+            if r.name == "emargement.purge" and r.levelno == logging.INFO
+        ] == ["Purge automatique : 1 formation(s) supprimée(s)."]
+        assert [r[0] for r in connexion.execute("SELECT id FROM formations")] == [voisine]
+        assert connexion.execute("SELECT COUNT(*) FROM candidats").fetchone()[0] == 0
+        assert client.get(f"/e/{jeton}", follow_redirects=False).status_code == 404
+        assert outils.se_connecter(client).status_code == 303
+        reponse = client.get(f"/formateur/formations/{formation_id}", follow_redirects=False)
+        assert reponse.status_code in (303, 404)  # 303 tant que le mot de passe initial n'est pas changé
+        connexion.execute("UPDATE formateur SET doit_changer_mdp = 0")
+        assert outils.se_connecter(client).headers["location"] == "/formateur"
+        assert client.get(f"/formateur/formations/{formation_id}").status_code == 404
+        assert client.get(f"/formateur/formations/{voisine}").status_code == 200
+
+
+def test_configuration_sans_champ_de_purge_hors_rappel_jours():
+    champs = [champ.name for champ in dataclasses.fields(Configuration)]
+    assert champs  # un parcours vide passerait sans rien contrôler
+    assert [nom for nom in champs if "purge" in nom] == []
+    assert "rappel_jours" in champs  # le seul réglage voisin : l'affichage du bandeau, pas la purge
+
+
+def test_create_app_n_accepte_aucun_parametre_de_purge():
+    parametres = list(inspect.signature(create_app).parameters)
+    assert parametres == ["configuration", "env"]  # G9 : aucun drapeau, aucune option
+
+
+def test_tache_de_purge_terminee_des_la_sortie_du_lifespan_sans_avertissement(application, caplog, capsys):
+    """Le cycle de vie est joué sans `TestClient` : sa fermeture annulerait toute tâche restante et masquerait l'oubli."""
+    import asyncio
+    import gc
+
+    async def parcours():
+        async with application.router.lifespan_context(application):
+            tache = application.state.tache_purge
+            assert not tache.done()  # vivante pendant que l'application sert
+            assert application.state.purge.derniere_date is not None  # purge de démarrage faite avant de servir
+        return tache, tache.done(), tache.cancelled()  # état à la sortie du lifespan, avant tout nettoyage de la boucle
+
+    with ThreadPoolExecutor(max_workers=1) as fil:  # boucle neuve : un test navigateur laisse une boucle dans le fil principal
+        tache, terminee, annulee = fil.submit(asyncio.run, parcours()).result()
+    assert (terminee, annulee) == (True, True)
+    del tache
+    gc.collect()  # « Task was destroyed but it is pending » est émis à la destruction de la tâche
+    assert [r for r in enregistrements_du_test(caplog) if r.levelno >= logging.WARNING] == []
+    assert capsys.readouterr().err == ""
+
+
+def test_la_tache_quotidienne_tourne_dans_l_application(
+    configuration, env_formateur, connexion, horloge_figee, monkeypatch
+):
+    """Vraie boucle de l'application (réveil raccourci) : une formation devenue échue après le démarrage disparaît."""
+    import time
+    from datetime import datetime, timezone
+
+    from app import tache_purge
+    from app.modeles import formations
+
+    monkeypatch.setattr(tache_purge, "INTERVALLE_VERIFICATION_S", 0.01)
+    horloge_figee(datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc))
+    formations.creer(connexion, FORMATION_PURGEE_TEST, date(2021, 12, 15), date(2021, 12, 16))  # conservée le 16
+    with TestClient(create_app(configuration, env=env_formateur), base_url=URL_HTTPS_TEST):
+        time.sleep(0.2)  # plusieurs réveils le 16 : rien à purger
+        assert connexion.execute("SELECT COUNT(*) FROM formations").fetchone()[0] == 1
+        horloge_figee(datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc))
+        limite = time.monotonic() + 5
+        while time.monotonic() < limite and connexion.execute("SELECT COUNT(*) FROM formations").fetchone()[0]:
+            time.sleep(0.02)
+        assert connexion.execute("SELECT COUNT(*) FROM formations").fetchone()[0] == 0

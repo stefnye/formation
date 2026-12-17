@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -16,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import db
 from app.config import Configuration, charger_configuration
-from app import routes
+from app import routes, tache_purge
 from app.securite import compte_initial, journal_acces
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
@@ -60,10 +61,21 @@ def create_app(
             compte_initial.appliquer_au_demarrage(connexion, os.environ if env is None else env)
         finally:
             connexion.close()
-        yield
+        # Purge automatique (G7, G8, G17) : avant la première requête, puis chaque jour. Aucun réglage ne la
+        # désactive (G9) ; elle ne dépend d'aucune branche de `create_app`. Un échec n'empêche pas de servir.
+        await tache_purge.demarrer(configuration.chemin_base, app.state.purge)
+        tache = asyncio.create_task(tache_purge.boucle(configuration.chemin_base, app.state.purge))
+        app.state.tache_purge = tache
+        try:
+            yield
+        finally:
+            tache.cancel()  # arrêt propre : aucune purge pendant l'arrêt, aucune tâche laissée en attente
+            with suppress(asyncio.CancelledError):
+                await tache
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.configuration = configuration
+    app.state.purge = tache_purge.EtatPurge()
     app.state.templates = Jinja2Templates(directory=str(DOSSIER_APP / "templates"))  # autoescape actif
     for nom_filtre in ("date_courte", "date_avec_jour", "creneau", "date_heure"):
         app.state.templates.env.filters[nom_filtre] = getattr(affichage, nom_filtre)  # chaînes brutes : Jinja2 échappe
