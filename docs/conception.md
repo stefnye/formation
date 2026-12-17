@@ -2607,3 +2607,7 @@ Les essais 1 à 5, 7 et 8 de 14.9 sont repris tels quels. L'essai 4 vérifie aus
    Pour revenir à l'état d'avant l'essai à la place (facultatif), application arrêtée : `sqlite3 data/emargement.sqlite3 ".restore data/copie-avant-essai6.sqlite3"`, puis supprimer la copie de même.
 
 Répétition de ces étapes par opus-architecte sur une base d'essai hors dépôt (scratchpad `r6c/essai6/`, API de sauvegarde de SQLite, équivalente à `.backup` / `.restore`, l'outil `sqlite3` n'étant pas installé dans le conteneur) : compte `1`, `changes()` `1`, purge → 1 formation supprimée, `vidage_complet=True`, 0 occurrence du nom dans le fichier, voisine intacte ; restauration → formation d'essai revenue, `integrity_check` = `ok`.
+
+### 14.11 Validation de l'étape 6 (2026-12-17)
+
+Étape 6 (purge automatique) validée par le formateur le 2026-12-17, sur e33ceaf (suite complète : 2250 passés, 6 sautés ; `-m navigateur` : 60 passés, 6 sautés, variantes WebKit et Firefox non vérifiées). Règles L1 (`asyncio.run` hors du fil principal) et L2 (effet différé testé sans production concurrente) ajoutées à CLAUDE.md avec son accord. Points ouverts reportés à la revue de mise en ligne : délai court du point de contrôle de la purge, base légale au registre, HTTPS et hébergement, essai Safari de la page 413 et des liens du contact.
