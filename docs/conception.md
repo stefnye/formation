@@ -2519,7 +2519,7 @@ Revue de fin d'étape après P3b (f4ee92e) et T10 (7c8dbb6). Diff `7d34650..7c8d
 
 **Constats ouverts de `docs/retours.md`** : traités (voir ce fichier) — défaut d'affichage → H15, T10b ; TRUNCATE → accepté, ligne README (H15), point ouvert de mise en ligne ; m6 invisible → leçon L2 proposée ; méthode `cles=` → aucune leçon (cas de la règle existante « quelle implémentation fausse ferait encore passer ce test ? ») ; leçon asyncio (R6a) → L1 proposée.
 
-**Q38 (règle RGPD de la purge)** : acceptée par le formateur (« Oui aux recommandations », relevé en 14.6) mais **absente de CLAUDE.md** à 7c8dbb6. Elle touche la section « Conformité RGPD » : à écrire par la session principale avec le formateur, texte exact de Q38 (14.6) suivi de « (accord du formateur, 2026-12-17) ». opus-architecte ne l'écrit pas (consigne de R6 : CLAUDE.md non modifié).
+**Q38 (règle RGPD de la purge)** : acceptée par le formateur (« Oui aux recommandations », relevé en 14.6) et **présente dans CLAUDE.md depuis dc5016b** (section « Conformité RGPD / CNIL », dernière puce, texte de 14.6 suivi de « (accord du formateur, 2026-12-17) »), donc à 7c8dbb6. *Corrigé en R6c : la version initiale de ce paragraphe la disait absente, à tort (copie de CLAUDE.md lue antérieure à dc5016b) ; `git merge-base --is-ancestor dc5016b 7c8dbb6` vrai, `git show dc5016b -- CLAUDE.md` = cette seule ligne ajoutée.*
 
 **Leçons proposées pour CLAUDE.md (conventions de code, non écrites, accord du formateur requis)** :
 - **L1** : « Un test ne lance jamais `asyncio.run` dans le fil principal : il joue la coroutine dans un fil neuf qui a sa propre boucle, ou par `client.portal.call` s'il a un `TestClient` ouvert. → P2 : la fixture Playwright de session laisse une boucle active ; 9 tests verts seuls échouaient en suite complète. »
@@ -2547,7 +2547,7 @@ Fichier exclusif : `tests/e2e/test_purge_navigateur.py`. Ne modifie pas `app/`.
 3. Mutation sur copie hors dépôt (témoin d'abord, « ancien code » = **7c8dbb6**) : la règle `p + p` retirée → les deux paramétrages (`bureau`, `mobile360`) échouent ; déjà vérifié par opus-architecte (2 échecs sans la règle, 2 passés avec), à confirmer sur le commit de H15.
 - `git add tests/e2e/test_purge_navigateur.py` nommément.
 
-**Ordonnancement après R6** : H15 → T10b → R6c (diff des deux, opus-architecte) → validation de l'étape 6 par le formateur (liste ci-dessous). En parallèle, sans conflit de fichier : écriture de Q38 (et de L1, L2 si accordées) dans `CLAUDE.md` par la session principale.
+**Ordonnancement après R6** : H15 → T10b → R6c (diff des deux, opus-architecte) → validation de l'étape 6 par le formateur (liste ci-dessous). En parallèle, sans conflit de fichier : écriture de L1, L2 (si accordées) dans `CLAUDE.md` par la session principale (Q38 y est déjà, voir la correction ci-dessus).
 
 #### Ce que le formateur peut vérifier sur son Mac (étape 6)
 À faire après H15 et T10b. Données fictives uniquement. Lancer l'application comme d'habitude (README §7) et garder le Terminal visible.
@@ -2559,3 +2559,51 @@ Fichier exclusif : `tests/e2e/test_purge_navigateur.py`. Ne modifie pas `app/`.
 6. **Facultatif, pour voir partir des signatures** (manipulation directe de la base d'essai, sans modifier le code ni l'horloge ; à ne jamais faire sur des données réelles) : créer une formation d'aujourd'hui « Essai purge signatures », une demi-journée, un candidat nommé `ESSAIPURGE`, le faire signer (QR ou signature assistée) ; ouvrir la signature assistée sur un onglet. **Arrêter l'application** (Ctrl+C). Dans le Terminal, depuis le dossier de l'application : `grep -a -c ESSAIPURGE data/emargement.sqlite3` → 1 ou plus. Puis `sqlite3 data/emargement.sqlite3 "UPDATE formations SET date_debut = '2020-01-01', date_fin = '2020-01-02' WHERE nom = 'Essai purge signatures';"`. Relancer l'application → « Purge automatique : 1 formation(s) supprimée(s). » ; l'onglet de signature assistée, rechargé, revient à la page de connexion et la reconnexion fonctionne ; `grep -a -c ESSAIPURGE data/emargement.sqlite3*` → 0 pour chaque fichier (le nom n'existe plus nulle part dans la base, journal compris).
 7. **Ce qui n'est pas vérifiable simplement** : l'alerte « La suppression automatique des données anciennes n'a pas pu se faire… » (il faudrait provoquer une panne de la base) ; elle est vérifiée en navigateur réel par les tests (affichage, place, disparition). Le passage horaire sur plusieurs jours : vérifié par les tests à horloge simulée.
 8. **Hors application (registre et Mac, Q37)** : exclure `data/` de Time Machine, ne pas placer le dossier dans iCloud Drive, inscrire au registre des traitements la durée de 5 ans et sa justification, et la durée des copies (README §9).
+
+### 14.10 État R6c (opus-architecte, 2026-12-17, sur 78f1841)
+
+Relecture des diffs H15 (763f9f6) et T10b (78f1841), dernier commit vérifié 7c8dbb6. Arbre propre avant et après les lancements.
+
+**Diffs, texte exact des fiches** :
+- H15 : `git show 763f9f6 --stat` = `README.md` (1 ligne) et `app/static/css/style.css` (6 lignes), rien d'autre. Règle CSS identique à la fiche, placée juste après `.message-… p { margin: 0; }`, rien d'autre modifié. Puce README identique mot pour mot à la fiche, juste après celle du journal (§9). **Acceptée** → la règle ne touche que le deuxième paragraphe et les suivants d'un même cadre ; parmi les gabarits, seul le bandeau de rappel du tableau de bord a plusieurs `<p>` dans un cadre (`grep` des trois classes dans `app/templates`), les autres cadres sont inchangés à l'écran.
+- T10b : `git show 78f1841 --stat` = `tests/e2e/test_purge_navigateur.py` (1 ligne), l'assertion remplacée mot pour mot par celle de la fiche ; `len(textes) == 3` en amont garantit que la boucle n'est pas vide. **Acceptée**.
+
+**Captures lues** (`alerte_et_bandeau_1280.png`, `alerte_et_bandeau_360.png`, rapport T10b) : alerte rouge au-dessus du bandeau, trois paragraphes séparés par un espace net à 1280 et 360 px, rien de coupé, aucun défilement horizontal du cadre.
+
+**Mutation « règle retirée »** (copies `git archive` hors dépôt, scratchpad `r6c/` : `temoin` = 78f1841, `mut` = 78f1841 sans les 6 lignes CSS, `ancien` = 7c8dbb6 ; import d'`app` vérifié depuis la copie) :
+- témoin lancé et lu d'abord : `test_alerte_d_echec_et_bandeau_rendu_et_disparition` → **2 passés, 0 sauté** ;
+- mutation : **2 échecs** (`bureau`, `mobile360`), tous deux sur l'assertion `ps[i + 1]["haut"] - ps[i]["bas"] >= 4` ;
+- `app/` de la mutation identique octet pour octet à celui de 7c8dbb6 (`diff -r` vide) : la mutation est donc aussi l'essai « nouveau test sur ancien code » (2 échecs, conforme au rapport T10b) ; l'ancien test sur 7c8dbb6 → 2 passés (il ne voyait pas le défaut, d'où T10b).
+
+**Suites (dépôt, HEAD 78f1841)** : `.venv/bin/python -m pytest -rs` → **2250 passés, 6 sautés** ; `-m navigateur -rs` → **60 passés, 6 sautés**, 2190 désélectionnés. Les 6 sautés : `tests/e2e/test_parametres_images_navigateur.py` (lignes 140, 233, 368), « NON VÉRIFIÉ : webkit / firefox indisponible », non comptés verts (les mêmes qu'en R6). Conformes aux rapports.
+
+**Routes** : aucun fichier de `app/routes`, `app/main.py` ni `tests/test_main.py` touché sur `7c8dbb6..78f1841` ; `ROUTES_ATTENDUES` reste à 44 entrées, test vert dans la suite.
+
+**Menaces (14.4)** : H15 et T10b ne touchent aucune menace de 14.4 (mise en page et documentation) ; le tableau de R6 (14.9) reste valable, aucun test retiré.
+
+**Correction de R6** : la règle RGPD Q38 est dans CLAUDE.md depuis dc5016b ; paragraphe de 14.9 corrigé.
+
+**Points ouverts reportés, hors étape 6** : délai court du point de contrôle de la purge (revue de mise en ligne, 14.9) ; leçons L1 et L2 (14.9) en attente de l'accord du formateur, absentes de CLAUDE.md à 78f1841.
+
+**Verdict** : H15 et T10b **acceptées**. **Étape 6 prête pour la validation du formateur** ; aucun défaut de sécurité ni de RGPD ouvert.
+
+#### Essais du formateur sur son Mac (liste finale de l'étape 6)
+Les essais 1 à 5, 7 et 8 de 14.9 sont repris tels quels. L'essai 4 vérifie aussi H15 (un espace visible entre les messages du bandeau, sur ordinateur et sur téléphone). L'essai 6 est remplacé par la version ci-dessous.
+
+**Essai 6 (facultatif) : voir partir des signatures.** Base d'essai seulement, jamais avec des données réelles. Commandes à taper dans le Terminal, **depuis le dossier de l'application**, emplacement de base par défaut (`data/emargement.sqlite3`).
+1. Dans l'application : créer la formation « Essai purge signatures » datée d'aujourd'hui, une demi-journée commencée, un candidat de nom `ESSAIPURGE` ; le faire signer (QR ou signature assistée). Laisser ouvert un onglet de signature assistée.
+2. Arrêter l'application (Ctrl+C) et attendre le retour de l'invite du Terminal.
+3. Vérifier l'outil : `sqlite3 --version` → 3.37 ou plus (s'il est plus ancien, la commande suivante répond « malformed database schema » sans rien modifier : arrêter l'essai là).
+4. Copie de sécurité, par SQLite lui-même (elle reste dans `data/`, déjà exclu de Time Machine) :
+   `sqlite3 data/emargement.sqlite3 ".backup data/copie-avant-essai6.sqlite3"`
+5. Contrôles avant modification :
+   `sqlite3 data/emargement.sqlite3 "SELECT count(*) FROM formations WHERE nom = 'Essai purge signatures';"` → `1` (sinon arrêter l'essai) ;
+   `grep -a -c ESSAIPURGE data/emargement.sqlite3` → 1 ou plus.
+6. Rendre la formation ancienne :
+   `sqlite3 data/emargement.sqlite3 "UPDATE formations SET date_debut = '2020-01-01', date_fin = '2020-01-02' WHERE nom = 'Essai purge signatures'; SELECT changes();"` → `1`.
+7. Relancer l'application → « Purge automatique : 1 formation(s) supprimée(s). » dans le Terminal. Dans un deuxième onglet du Terminal (même dossier), l'application toujours ouverte : `grep -a -c ESSAIPURGE data/emargement.sqlite3*` → `0` pour chaque fichier listé.
+8. Recharger l'onglet de signature assistée → page de connexion ; se reconnecter → le tableau de bord s'affiche, sans la formation ; les autres formations sont intactes.
+9. Fin de l'essai : supprimer la copie, qui contient encore le candidat d'essai : `rm data/copie-avant-essai6.sqlite3`.
+   Pour revenir à l'état d'avant l'essai à la place (facultatif), application arrêtée : `sqlite3 data/emargement.sqlite3 ".restore data/copie-avant-essai6.sqlite3"`, puis supprimer la copie de même.
+
+Répétition de ces étapes par opus-architecte sur une base d'essai hors dépôt (scratchpad `r6c/essai6/`, API de sauvegarde de SQLite, équivalente à `.backup` / `.restore`, l'outil `sqlite3` n'étant pas installé dans le conteneur) : compte `1`, `changes()` `1`, purge → 1 formation supprimée, `vidage_complet=True`, 0 occurrence du nom dans le fichier, voisine intacte ; restauration → formation d'essai revenue, `integrity_check` = `ok`.
