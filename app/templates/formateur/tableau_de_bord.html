@@ -3,6 +3,15 @@
 {% block contenu %}
 <h1>Tableau de bord</h1>
 <p><a href="/formateur/formations/nouvelle">Nouvelle formation</a></p>
+{% if rappels %}
+<div class="message-avertissement" role="status">
+  {% for r in rappels %}
+  {% if r.atteinte %}<p>La formation {{ r.nom }} doit être supprimée automatiquement aujourd'hui. Exportez ses feuilles d'émargement si nécessaire.</p>
+  {% else %}<p>La formation {{ r.nom }} sera supprimée automatiquement le {{ r.echeance.isoformat() | date_courte }}. Exportez ses feuilles d'émargement si nécessaire.</p>
+  {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
 <h2>Formations</h2>
 {% if formations %}
 <div class="tableau" tabindex="0" aria-label="Liste des formations" role="region">

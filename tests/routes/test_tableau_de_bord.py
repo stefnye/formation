@@ -1,8 +1,14 @@
 """Tableau de bord du formateur : liste des formations (route 7, D7)."""
 
-from datetime import date
+import dataclasses
+from datetime import date, datetime, timezone
 
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
 from app.modeles import formations
+from tests.conftest import FORMATION_PURGEE_TEST, URL_HTTPS_TEST
 
 
 def test_tableau_de_bord_en_mode_normal(navigateur_normal, outils):
@@ -46,3 +52,161 @@ def test_liste_des_formations_ordre_d7_et_formats_d1(formateur, connexion):
     assert f'href="/formateur/formations/{recente.id}"' in html
     assert "<td>07/06/2027</td>" in html and "<td>08/06/2027</td>" in html
     assert "Aucune formation pour le moment." not in html
+
+
+# --- Bandeau de rappel de suppression automatique (étape 6, P3, Q13, G2, G19) -----------------------------
+# `hygiene_sortie` est active (conftest du dossier). Horloge figée au 2026-12-06 (midi à Paris : même jour qu'en UTC).
+# Les formations sont insérées directement : la saisie refuse (D4) une `date_fin` antérieure au seuil de purge.
+
+MARQUE = "message-avertissement"
+SUFFIXE = " Exportez ses feuilles d'émargement si nécessaire."
+
+
+def _inserer(connexion, nom: str, date_fin: str) -> None:
+    connexion.execute(
+        "INSERT INTO formations (nom, date_debut, date_fin) VALUES (?, ?, ?)", (nom, date_fin, date_fin)
+    )
+
+
+@pytest.fixture
+def formateur_au(horloge_figee, application, client_dans_l_etat):
+    """Fixe l'horloge PUIS ouvre la session (une session ouverte la veille serait expirée) ; renvoie le client."""
+
+    def ouvrir(instant: datetime):
+        horloge_figee(instant)
+        return client_dans_l_etat(application, "normal")[0]
+
+    return ouvrir
+
+
+def _phrase_a_venir(nom: str, jour: str) -> str:
+    return f"La formation {nom} sera supprimée automatiquement le {jour}." + SUFFIXE
+
+
+def test_bandeau_j_moins_30_present_avec_l_echeance(horloge_figee, formateur, connexion):
+    # échéance 2027-01-05 = aujourd'hui (2026-12-06) + 30 jours
+    _inserer(connexion, "Rappel-J30", "2022-01-04")
+    html = formateur.client.get("/formateur").text
+    assert f'<div class="{MARQUE}" role="status">' in html
+    assert f"<p>{_phrase_a_venir('Rappel-J30', '05/01/2027')}</p>" in html
+
+
+def test_bandeau_j_moins_31_absent(horloge_figee, formateur, connexion):
+    _inserer(connexion, "Rappel-J31", "2022-01-05")  # échéance 2027-01-06 = aujourd'hui + 31 jours
+    html = formateur.client.get("/formateur").text
+    assert MARQUE not in html and "sera supprimée automatiquement" not in html
+    assert "Rappel-J31" in html  # la formation reste listée
+
+
+def test_bandeau_date_de_g2_et_non_formule_naive(formateur_au, connexion):
+    client = formateur_au(datetime(2028, 2, 1, 11, 0, tzinfo=timezone.utc))
+    _inserer(connexion, "Bissextile", "2023-02-28")
+    html = client.get("/formateur").text
+    assert _phrase_a_venir("Bissextile", "01/03/2028") in html  # la formule naïve donnerait 29/02/2028
+    assert "29/02/2028" not in html
+
+
+def test_bandeau_echeance_atteinte_dit_aujourd_hui(formateur_au, connexion):
+    client = formateur_au(datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc))
+    _inserer(connexion, "Echue", "2021-12-06")  # échéance 2026-12-07 = aujourd'hui
+    html = client.get("/formateur").text
+    assert f"<p>La formation Echue doit être supprimée automatiquement aujourd'hui.{SUFFIXE}</p>" in html
+    assert "sera supprimée automatiquement" not in html
+
+
+def test_bandeau_echeance_depassee_dit_aujourd_hui(formateur_au, connexion):
+    client = formateur_au(datetime(2026, 12, 10, 11, 0, tzinfo=timezone.utc))
+    _inserer(connexion, "En-retard", "2021-12-06")  # échéance 2026-12-07, purge en attente ou en échec
+    html = client.get("/formateur").text
+    assert f"<p>La formation En-retard doit être supprimée automatiquement aujourd'hui.{SUFFIXE}</p>" in html
+    assert "07/12/2026" not in html
+
+
+def test_bandeau_utilise_la_date_de_paris(formateur_au, connexion):
+    # 23:30 UTC le 2026-12-06 = 00:30 à Paris le 2026-12-07 : la formation à échéance le 07/12 est « aujourd'hui »
+    client = formateur_au(datetime(2026, 12, 6, 23, 30, tzinfo=timezone.utc))
+    _inserer(connexion, "Minuit", "2021-12-06")
+    assert "doit être supprimée automatiquement aujourd'hui." in client.get("/formateur").text
+
+
+def test_bandeau_une_ligne_par_formation_ordre_echeance_puis_nom_au_dessus_de_la_liste(
+    horloge_figee, formateur, connexion
+):
+    _inserer(connexion, "B-Meme-Jour", "2022-01-04")  # 05/01/2027
+    _inserer(connexion, "A-Meme-Jour", "2022-01-04")  # 05/01/2027
+    _inserer(connexion, "Plus-Tot", "2022-01-01")  # 02/01/2027
+    _inserer(connexion, "Hors-Bandeau", "2030-01-01")
+    html = formateur.client.get("/formateur").text
+    phrases = [_phrase_a_venir(n, j) for n, j in (("Plus-Tot", "02/01/2027"), ("A-Meme-Jour", "05/01/2027"), ("B-Meme-Jour", "05/01/2027"))]
+    positions = [html.index(p) for p in phrases]
+    assert positions == sorted(positions)
+    assert html.count("<p>La formation ") == 3
+    assert html.count(f'class="{MARQUE}"') == 1
+    assert positions[-1] < html.index("<h2>Formations</h2>")
+    assert "Hors-Bandeau" not in html[: html.index("<h2>Formations</h2>")]
+    assert html.count("/formateur/formations/") >= 4  # liens de la liste inchangés
+
+
+def test_bandeau_aucun_lien_ni_bouton_de_suppression(horloge_figee, formateur, connexion):
+    _inserer(connexion, "Rappel-J30", "2022-01-04")
+    html = formateur.client.get("/formateur").text
+    bandeau = html[html.index(f'<div class="{MARQUE}"') : html.index("<h2>Formations</h2>")]
+    assert "<a " not in bandeau and "<form" not in bandeau and "<button" not in bandeau
+
+
+def test_bandeau_nom_piege_echappe(horloge_figee, formateur, connexion):
+    piege = "<script>alert(1)</script><b>x"
+    _inserer(connexion, piege, "2022-01-04")
+    html = formateur.client.get("/formateur").text
+    assert piege not in html and "<script" not in html
+    assert "La formation &lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;x sera supprimée" in html
+
+
+def test_aucune_formation_a_rappeler_aucun_bandeau(horloge_figee, formateur, connexion):
+    _inserer(connexion, "Recente", "2026-12-01")
+    _inserer(connexion, "Future", "2027-06-01")
+    html = formateur.client.get("/formateur").text
+    assert MARQUE not in html and "supprimée automatiquement" not in html
+    assert "Recente" in html and "Future" in html
+
+
+def test_aucune_formation_aucun_bandeau(horloge_figee, formateur):
+    html = formateur.client.get("/formateur").text
+    assert MARQUE not in html and "Aucune formation pour le moment." in html
+
+
+@pytest.mark.parametrize(
+    "rappel_jours, fin_dans_le_bandeau, fin_hors_bandeau",
+    [
+        (1, "2021-12-06", "2021-12-07"),  # échéances 07/12/2026 (+1 j) et 08/12/2026 (+2 j)
+        (180, "2022-06-03", "2022-06-04"),  # échéances 2027-06-04 (+180 j) et 2027-06-05 (+181 j)
+    ],
+)
+def test_rappel_jours_vient_de_la_configuration(
+    rappel_jours, fin_dans_le_bandeau, fin_hors_bandeau, configuration, env_formateur, connexion, outils, horloge_figee
+):
+    app = create_app(dataclasses.replace(configuration, rappel_jours=rappel_jours), env=env_formateur)
+    with TestClient(app, base_url=URL_HTTPS_TEST) as client:
+        connexion.execute("UPDATE formateur SET doit_changer_mdp = 0")
+        assert outils.se_connecter(client).headers["location"] == "/formateur"
+        _inserer(connexion, "Dans-Le-Bandeau", fin_dans_le_bandeau)
+        _inserer(connexion, "Hors-Du-Bandeau", fin_hors_bandeau)
+        html = client.get("/formateur").text
+    assert "La formation Dans-Le-Bandeau " in html
+    assert "La formation Hors-Du-Bandeau " not in html
+    assert "Hors-Du-Bandeau" in html  # listée, sans rappel
+
+
+def test_kiosque_reste_redirige_vers_le_kiosque_sans_bandeau(horloge_figee, application, client_dans_l_etat, connexion):
+    client, _ = client_dans_l_etat(application, "kiosque")
+    _inserer(connexion, FORMATION_PURGEE_TEST, "2022-01-04")
+    reponse = client.get("/formateur", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
+    assert MARQUE not in reponse.text and FORMATION_PURGEE_TEST not in reponse.text
+    assert FORMATION_PURGEE_TEST not in client.get("/formateur/kiosque").text
+
+
+def test_sans_session_aucun_bandeau(horloge_figee, navigateur, connexion):
+    _inserer(connexion, FORMATION_PURGEE_TEST, "2022-01-04")
+    reponse = navigateur.get("/formateur", follow_redirects=False)
+    assert reponse.status_code == 303 and FORMATION_PURGEE_TEST not in reponse.text
