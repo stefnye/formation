@@ -210,3 +210,76 @@ def test_sans_session_aucun_bandeau(horloge_figee, navigateur, connexion):
     _inserer(connexion, FORMATION_PURGEE_TEST, "2022-01-04")
     reponse = navigateur.get("/formateur", follow_redirects=False)
     assert reponse.status_code == 303 and FORMATION_PURGEE_TEST not in reponse.text
+
+
+# --- Alerte d'échec de la purge (étape 6, P4, Q35) ---------------------------------------------------------
+
+TEXTE_ALERTE = (
+    "La suppression automatique des données anciennes n'a pas pu se faire ; elle sera retentée dans l'heure. "
+    "Si ce message reste affiché plus d'un jour, prévenez la personne qui gère l'hébergement."
+)
+BALISE_ALERTE = f'<div class="message-erreur" role="alert"><p>{TEXTE_ALERTE}</p></div>'
+
+
+def test_alerte_absente_apres_un_demarrage_normal(formateur):
+    html = formateur.client.get("/formateur").text
+    assert TEXTE_ALERTE not in html and 'role="alert"' not in html
+
+
+def test_alerte_presente_avant_la_liste_et_avant_le_bandeau(horloge_figee, application, formateur, connexion):
+    _inserer(connexion, "Rappel-J30", "2022-01-04")  # un rappel existe
+    application.state.purge.en_echec = True
+    html = formateur.client.get("/formateur").text
+    assert html.count(TEXTE_ALERTE) == 1 and BALISE_ALERTE in html
+    assert html.count('role="alert"') == 1
+    assert html.index(BALISE_ALERTE) < html.index(MARQUE) < html.index("<h2>Formations</h2>")
+    assert html.index("Nouvelle formation") < html.index(BALISE_ALERTE)
+
+
+def test_alerte_presente_sans_aucune_formation_a_rappeler(application, formateur):
+    application.state.purge.en_echec = True
+    html = formateur.client.get("/formateur").text
+    assert BALISE_ALERTE in html and MARQUE not in html
+
+
+def test_vidage_incomplet_seul_n_affiche_aucune_alerte(application, formateur):
+    application.state.purge.vidage_incomplet = True
+    assert application.state.purge.en_echec is False
+    html = formateur.client.get("/formateur").text
+    assert TEXTE_ALERTE not in html and 'role="alert"' not in html
+
+
+def test_alerte_apres_echec_au_demarrage_puis_disparait_a_la_purge_suivante(
+    monkeypatch, application, client_dans_l_etat, configuration
+):
+    from app import tache_purge
+    from app.services import purge
+
+    reel = purge.executer
+    monkeypatch.setattr(purge, "executer", lambda chemin: None)  # échec avant l'entrée dans le TestClient
+    client, _ = client_dans_l_etat(application, "normal")
+    assert application.state.purge.en_echec is True
+    assert BALISE_ALERTE in client.get("/formateur").text
+
+    monkeypatch.setattr(purge, "executer", reel)
+    client.portal.call(tache_purge.demarrer, configuration.chemin_base, application.state.purge)
+    assert application.state.purge.en_echec is False
+    html = client.get("/formateur").text
+    assert TEXTE_ALERTE not in html and 'role="alert"' not in html
+
+
+def test_alerte_ne_cite_aucune_cause_technique(application, formateur):
+    application.state.purge.en_echec = True
+    application.state.purge.vidage_incomplet = True
+    html = formateur.client.get("/formateur").text
+    bloc = html[html.index('<div class="message-erreur"') : html.index("</div>", html.index('role="alert"'))]
+    assert bloc == BALISE_ALERTE[: -len("</div>")]
+
+
+def test_kiosque_reste_redirige_meme_si_la_purge_a_echoue(application, client_dans_l_etat):
+    client, _ = client_dans_l_etat(application, "kiosque")
+    application.state.purge.en_echec = True
+    reponse = client.get("/formateur", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
+    assert TEXTE_ALERTE not in reponse.text
+    assert TEXTE_ALERTE not in client.get("/formateur/kiosque").text

@@ -3,6 +3,9 @@
 {% block contenu %}
 <h1>Tableau de bord</h1>
 <p><a href="/formateur/formations/nouvelle">Nouvelle formation</a></p>
+{% if purge_en_echec %}
+<div class="message-erreur" role="alert"><p>La suppression automatique des données anciennes n'a pas pu se faire ; elle sera retentée dans l'heure. Si ce message reste affiché plus d'un jour, prévenez la personne qui gère l'hébergement.</p></div>
+{% endif %}
 {% if rappels %}
 <div class="message-avertissement" role="status">
   {% for r in rappels %}

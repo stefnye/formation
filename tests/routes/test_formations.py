@@ -1,7 +1,7 @@
 """Routes 8 à 13 et 21 : formations, demi-journées, ajout de candidats (D3 à D9, D12 à D14, D17)."""
 
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -443,3 +443,85 @@ def test_ajout_demi_journee_hors_bornes_message_unique(formateur, donnees, jour)
     reponse = ajouter(formateur, donnees.formation.id, date=jour)
     assert reponse.status_code == 409
     assert "La date doit être comprise entre le 11/01/2027 et le 12/01/2027 (dates de la formation)." in reponse.text
+
+
+# --- Date de suppression automatique (étape 6, P4, Q36, G2) --------------------------------------------------
+
+
+def _inserer_formation(connexion, nom: str, date_fin: str) -> int:
+    curseur = connexion.execute(
+        "INSERT INTO formations (nom, date_debut, date_fin) VALUES (?, ?, ?)", (nom, date_fin, date_fin)
+    )
+    return curseur.lastrowid
+
+
+def _page(formateur, formation_id: int) -> str:
+    return formateur.client.get(f"/formateur/formations/{formation_id}").text
+
+
+def test_suppression_prevue_date_de_g2_et_non_formule_naive(horloge_figee, formateur, connexion):
+    identifiant = _inserer_formation(connexion, FORMATION_JOURNAL_TEST, "2023-02-28")
+    html = _page(formateur, identifiant)
+    assert "<p>Suppression automatique prévue le 01/03/2028.</p>" in html
+    assert "29/02/2028" not in html and "aujourd'hui" not in html
+
+
+def test_suppression_prevue_date_ordinaire(horloge_figee, formateur, connexion):
+    identifiant = _inserer_formation(connexion, FORMATION_JOURNAL_TEST, "2026-12-17")
+    html = _page(formateur, identifiant)
+    assert "<p>Suppression automatique prévue le 18/12/2031.</p>" in html
+
+
+def test_suppression_prevue_place_juste_apres_les_dates(horloge_figee, formateur, connexion):
+    identifiant = _inserer_formation(connexion, FORMATION_JOURNAL_TEST, "2026-12-17")
+    html = _page(formateur, identifiant)
+    assert re.search(r"<p>Du 17/12/2026 au 17/12/2026</p>\s*<p>Suppression automatique prévue le ", html)
+
+
+def test_suppression_prevue_formation_echue_dit_aujourd_hui(horloge_figee, formateur, connexion):
+    # horloge figée au 2026-12-06 : seuil = 2021-12-06 ; date_fin = seuil - 1 jour, échue et pas encore purgée
+    identifiant = _inserer_formation(connexion, FORMATION_JOURNAL_TEST, "2021-12-05")
+    html = _page(formateur, identifiant)
+    assert "<p>Suppression automatique prévue aujourd'hui.</p>" in html
+    assert "prévue le" not in html
+
+
+@pytest.mark.parametrize(
+    "instant, attendu",
+    [
+        (datetime(2026, 12, 16, 23, 30, tzinfo=timezone.utc), "<p>Suppression automatique prévue aujourd'hui.</p>"),
+        (datetime(2026, 12, 16, 22, 30, tzinfo=timezone.utc), "<p>Suppression automatique prévue le 17/12/2026.</p>"),
+    ],
+)
+def test_suppression_prevue_suit_la_date_de_paris(instant, attendu, horloge_figee, application, client_dans_l_etat, connexion):
+    horloge_figee(instant)
+    client, _ = client_dans_l_etat(application, "normal")
+    identifiant = _inserer_formation(connexion, FORMATION_JOURNAL_TEST, "2021-12-16")  # échéance 2026-12-17
+    html = client.get(f"/formateur/formations/{identifiant}").text
+    assert attendu in html
+    assert ("prévue le" in html) == ("prévue le" in attendu)
+
+
+def test_suppression_prevue_suit_la_modification_de_date_fin(horloge_figee, formateur, donnees, connexion):
+    avant = _page(formateur, donnees.formation.id)
+    assert "prévue le 13/01/2032." in avant  # date_fin 2027-01-12
+    modifier(formateur, donnees.formation.id, nom="Formation-Journal-Test", date_debut="2027-01-11", date_fin="2027-01-20")
+    apres = _page(formateur, donnees.formation.id)
+    assert "prévue le 21/01/2032." in apres and "13/01/2032" not in apres
+
+
+def test_suppression_prevue_presente_sur_la_page_reaffichee_par_une_erreur(horloge_figee, formateur, donnees):
+    reponse = ajouter(formateur, donnees.formation.id, date="2030-01-01", creneau="matin", heure="09:00")
+    assert reponse.status_code == 409
+    assert "<p>Suppression automatique prévue le 13/01/2032.</p>" in reponse.text
+
+
+def test_suppression_prevue_absente_du_tableau_de_bord(horloge_figee, formateur, donnees):
+    assert "Suppression automatique prévue" not in formateur.client.get("/formateur").text
+
+
+def test_suppression_prevue_kiosque_reste_redirige(application, client_dans_l_etat, donnees):
+    client, _ = client_dans_l_etat(application, "kiosque")
+    reponse = client.get(f"/formateur/formations/{donnees.formation.id}", follow_redirects=False)
+    assert reponse.status_code == 303
+    assert "Suppression automatique" not in reponse.text

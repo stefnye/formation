@@ -7,6 +7,7 @@ Toutes les routes exigent la dépendance `formateur_requis` ; chaque POST passe 
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request
 from fastapi.responses import RedirectResponse
@@ -14,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from app import db, horloge
 from app.modeles import candidats, demi_journees, formations
 from app.routes import rendre
-from app.services import affichage, saisie
+from app.services import affichage, conservation, saisie
 from app.securite.dependances import Contexte, formateur_requis, verifier_csrf
 
 routeur = APIRouter()
@@ -63,12 +64,16 @@ def page_formation(
         {"demi_journee": d, "verrouillee": demi_journees.a_des_emargements(base, d.id)}
         for d in demi_journees.lister_par_formation(base, formation.id)
     ]
+    # Date de suppression automatique (Q36, G2) : `conservation.echeance`, comparée à la date de Paris.
+    suppression_prevue = conservation.echeance(date.fromisoformat(formation.date_fin))
     return rendre(
         request,
         "formateur/formation.html",
         {
             "csrf": contexte.csrf,
             "formation": formation,
+            "suppression_prevue": suppression_prevue,
+            "suppression_atteinte": suppression_prevue <= horloge.aujourd_hui(),
             "seances": seances,
             "candidats": lignes,
             "homonymes": homonymes,

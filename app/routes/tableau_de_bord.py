@@ -36,5 +36,11 @@ def tableau_de_bord(
     return rendre(
         request,
         "formateur/tableau_de_bord.html",
-        {"csrf": contexte.csrf, "formations": liste, "rappels": rappels},
+        {
+            "csrf": contexte.csrf,
+            "formations": liste,
+            "rappels": rappels,
+            # Alerte d'échec de la purge (Q35) : le seul champ lu est `en_echec`, jamais la cause.
+            "purge_en_echec": request.app.state.purge.en_echec,
+        },
     )

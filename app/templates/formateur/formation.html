@@ -3,6 +3,9 @@
 {% block contenu %}
 <h1>{{ formation.nom }}</h1>
 <p>Du {{ formation.date_debut | date_courte }} au {{ formation.date_fin | date_courte }}</p>
+{% if suppression_atteinte %}<p>Suppression automatique prévue aujourd'hui.</p>
+{% else %}<p>Suppression automatique prévue le {{ suppression_prevue.isoformat() | date_courte }}.</p>
+{% endif %}
 <p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/modifier">Modifier la formation</a>
 {% if seances %}<a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/feuilles.pdf">Télécharger toutes les feuilles (PDF)</a>{% endif %}</p>
 {% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
