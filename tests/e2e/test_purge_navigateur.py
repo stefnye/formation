@@ -500,7 +500,7 @@ def test_alerte_d_echec_et_bandeau_rendu_et_disparition(chromium, site_en_echec,
         # Les paragraphes du bandeau sont dans le cadre, dans l'ordre, sans se chevaucher.
         ps = b["ps"]
         assert all(b["haut"] <= p["haut"] and p["bas"] <= b["bas"] for p in ps)
-        assert all(ps[i]["bas"] <= ps[i + 1]["haut"] + 0.5 for i in range(len(ps) - 1))
+        assert all(ps[i + 1]["haut"] - ps[i]["bas"] >= 4 for i in range(len(ps) - 1))
         # Journal : l'échec par nom de classe, aucune cause ni donnée ; pas de ligne de succès.
         lignes = [r for r in enregistrements_du_test(caplog) if r.name == "emargement.purge"]
         assert [(r.levelname, r.getMessage()) for r in lignes] == [
