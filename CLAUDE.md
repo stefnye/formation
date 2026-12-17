@@ -53,6 +53,7 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 - Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats au moment de la collecte, sur la liste publique et sur la liste du kiosque (accord du formateur, 2026-12-14).
 - Le nom du formateur, l'organisme et le contact pour les données personnelles sont aussi affichés aux candidats sous la mention d'information ; le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement, non purgées avec les formations et supprimables depuis les paramètres (accord du formateur, 2026-12-15).
+- La purge est faite par l'application elle-même ; aucun réglage ne la désactive ni ne la retarde. Une formation est supprimée le premier jour où sa date de fin a plus de 5 ans (heure de Paris), avec ses demi-journées, QR, candidats, émargements et signatures, octets effacés du fichier ; les paramètres et images du responsable de traitement ne sont pas purgés. Les copies hors application (PDF exportés, sauvegardes, copie avant mise à jour) ont une durée bornée, indiquée au registre (accord du formateur, 2026-12-17).
 
 ## Stack technique proposée
 - Backend : Python 3 et FastAPI.
