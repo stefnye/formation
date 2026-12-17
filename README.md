@@ -410,7 +410,16 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 ## 9. Données personnelles (RGPD)
 
 - Données collectées : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR code ou assisté). Aucun autre champ.
-- Durée de conservation : 5 ans après la fin de la formation. La purge automatique sera ajoutée à l'étape 6 ; d'ici là, aucune donnée n'est supprimée automatiquement.
+- Durée de conservation : 5 ans après la fin de la formation. La purge est faite par l'application elle-même, sans action du formateur :
+  - elle a lieu au démarrage de l'application, puis chaque jour : l'application vérifie chaque heure, et la purge se fait au premier contrôle après minuit (heure de Paris) ;
+  - une formation est supprimée le premier jour où sa date de fin a plus de 5 ans. Exemple : une formation finie le 28 février 2023 est supprimée le 1er mars 2028 ;
+  - avec elle sont supprimées ses demi-journées, ses QR codes, ses candidats, ses émargements et leurs signatures, ainsi que les sessions de signature assistée rattachées à ses demi-journées ; les sessions expirées et les tentatives de connexion de plus de 24 h sont aussi supprimées ;
+  - les données supprimées sont effacées du fichier de la base, et non seulement retirées de l'écran. Si la base est occupée au moment de l'effacement, l'opération est reprise au contrôle suivant, et le journal l'indique ;
+  - les paramètres, le logo, le cachet et le compte du formateur ne sont pas supprimés (ils peuvent être supprimés depuis les paramètres) ;
+  - aucun réglage ne désactive ni ne retarde la purge ;
+  - la date de suppression suit l'heure du Mac : garder l'horloge synchronisée (section 7) ;
+  - le bandeau du tableau de bord prévient 30 jours avant la suppression d'une formation (valeur par défaut, réglable dans `emargement.toml`, section `[purge]`, clé `rappel_jours`) : « La formation {nom} sera supprimée automatiquement le {date}. Exportez ses feuilles d'émargement si nécessaire. » Une fois la date atteinte, le bandeau indique que la suppression doit se faire aujourd'hui ;
+  - journal dans le Terminal : après chaque purge, une ligne « Purge automatique : {n} formation(s) supprimée(s). », y compris « 0 ». Elle ne contient ni nom, ni identifiant, ni date. En cas d'échec, la ligne « Purge automatique en échec ({nom de l'erreur technique}) : nouvelle tentative dans l'heure. » est écrite ; si le vidage de la base est incomplet, la ligne « Vidage du journal de la base incomplet : nouvelle tentative dans l'heure. » est écrite. L'application continue de fonctionner dans les deux cas.
 - Mention d'information affichée aux candidats (texte exact, sur les listes publique et assistée) :
 
   > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
