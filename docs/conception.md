@@ -3348,3 +3348,7 @@ Ordre : LINT-2 commence quand le coordinateur le décide, en parallèle de la va
 - Critères : plus aucun constat dans `tests/e2e/` ; `--collect-only` identique avant et après ; `-m navigateur -rs` lancé, nombres de passés et sautés cités (un saut n'est pas vert). Commit par chemins explicites.
 
 Ensuite **LINT-3** (haiku-lint) : nouvelle analyse complète avec la configuration du dépôt ; attendu : 0 constat après LINT-2, LINT-2e et la vague 1 (ou LINT-2b).
+
+### 15.17 Réponses du formateur à Q53 à Q55 (2026-12-22)
+
+Réponse du formateur : « Oui pour tout ». Q53 : règles L5 et L6 ajoutées à CLAUDE.md. Q54 : lancement par `python -m app` (M3b). Q55 : pypdf mis à jour en 7.2.0 (M6c). Vague 1 accordée : M1c, M3c et M13 en parallèle (en parallèle de LINT-2 et LINT-2e, fichiers disjoints) ; M6c lancée seule ensuite, car elle met à jour le `.venv` commun.
