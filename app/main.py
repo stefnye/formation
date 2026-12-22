@@ -15,8 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import db, routes, tache_purge
-from app.config import Configuration, charger_configuration
+from app import db, lancement, routes, tache_purge
+from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.securite import compte_initial, journal_acces
 from app.securite.attente import SalleAttenteArgon2Middleware
 from app.securite.dependances import RedirectionRequise
@@ -51,6 +51,11 @@ def create_app(
         configuration = charger_configuration()
         journal_acces.configurer_affichage()  # lancement réel seulement : les tests n'attachent rien
         journal_acces.neutraliser_journal_uvicorn()  # même branche : jeton, requête et IP ne sortent jamais
+
+    # En ligne, les options de sécurité d'uvicorn (adresse du client, journal d'accès) ne doivent pas dépendre de la
+    # ligne de commande : seul le lanceur les garantit (15.15.5, décision 3). Refus avant toute écriture en base.
+    if configuration.en_ligne and not lancement.PAR_LE_LANCEUR:
+        raise ErreurConfiguration("« application.en_ligne » exige le lancement par « python -m app ».")
 
     db.preparer_base(configuration.chemin_base)
 
