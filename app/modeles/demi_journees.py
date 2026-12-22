@@ -59,7 +59,7 @@ def _verrouillee(connexion: sqlite3.Connection, demi_journee_id: int) -> bool:
     """Diagnostic d'un refus (jamais une condition préalable d'écriture)."""
     return bool(
         connexion.execute(
-            "SELECT " + _EMARGEMENT_EXISTE.format(table="demi_journees") + " FROM demi_journees WHERE id = ?",
+            "SELECT " + _EMARGEMENT_EXISTE.format(table="demi_journees") + " FROM demi_journees WHERE id = ?",  # noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)
             (demi_journee_id,),
         ).fetchone()[0]
     )
@@ -97,14 +97,14 @@ def creer(
 
 
 def lire(connexion: sqlite3.Connection, demi_journee_id: int) -> DemiJournee | None:
-    ligne = connexion.execute(f"SELECT {_COLONNES} FROM demi_journees WHERE id = ?", (demi_journee_id,)).fetchone()
+    ligne = connexion.execute(f"SELECT {_COLONNES} FROM demi_journees WHERE id = ?", (demi_journee_id,)).fetchone()  # noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)
     return None if ligne is None else depuis_ligne(ligne)
 
 
 def lister_par_formation(connexion: sqlite3.Connection, formation_id: int) -> list[DemiJournee]:
     """D7 : date croissante, matin avant après-midi, puis `id`."""
     lignes = connexion.execute(
-        f"SELECT {_COLONNES} FROM demi_journees WHERE formation_id = ? ORDER BY {_ORDRE}", (formation_id,)
+        f"SELECT {_COLONNES} FROM demi_journees WHERE formation_id = ? ORDER BY {_ORDRE}", (formation_id,)  # noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)
     ).fetchall()
     return [depuis_ligne(ligne) for ligne in lignes]
 
@@ -134,7 +134,7 @@ def modifier(connexion: sqlite3.Connection, demi_journee_id: int, jour: date, cr
     with db.transaction(connexion):
         try:
             curseur = connexion.execute(
-                "UPDATE demi_journees SET date = ?, creneau = ?, heure_debut = ? WHERE id = ? "
+                "UPDATE demi_journees SET date = ?, creneau = ?, heure_debut = ? WHERE id = ? "  # noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)
                 "AND NOT (date = ? AND creneau = ? AND heure_debut = ?) "
                 "AND NOT " + _EMARGEMENT_EXISTE.format(table="demi_journees") + " "
                 "AND EXISTS (SELECT 1 FROM formations f WHERE f.id = demi_journees.formation_id "
@@ -161,7 +161,7 @@ def supprimer(connexion: sqlite3.Connection, demi_journee_id: int) -> Resultat:
     """D8 : `DELETE` conditionnel ; les cascades ne peuvent jamais effacer une signature."""
     with db.transaction(connexion):
         curseur = connexion.execute(
-            "DELETE FROM demi_journees WHERE id = ? AND NOT " + _EMARGEMENT_EXISTE.format(table="demi_journees"),
+            "DELETE FROM demi_journees WHERE id = ? AND NOT " + _EMARGEMENT_EXISTE.format(table="demi_journees"),  # noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)
             (demi_journee_id,),
         )
         if curseur.rowcount == 1:

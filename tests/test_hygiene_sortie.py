@@ -9,8 +9,6 @@ import ast
 import logging
 from pathlib import Path
 
-import pytest
-
 pytest_plugins = ["pytester"]
 
 RACINE_TESTS = Path(__file__).resolve().parent

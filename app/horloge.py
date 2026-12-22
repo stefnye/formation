@@ -6,8 +6,8 @@ secondes Unix UTC. En test, `definir_source` remplace l'horloge système.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, timezone
-from typing import Callable
 from zoneinfo import ZoneInfo
 
 FUSEAU = ZoneInfo("Europe/Paris")  # constante métier, non configurable

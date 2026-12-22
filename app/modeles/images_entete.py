@@ -11,7 +11,7 @@ import sqlite3
 from app import db
 from app.services.images_entete import NATURES, ImageValidee
 
-__all__ = ["ImageValidee", "enregistrer", "supprimer", "presentes", "lire_png"]
+__all__ = ["ImageValidee", "enregistrer", "lire_png", "presentes", "supprimer"]
 
 
 def _nature(nature: str) -> str:

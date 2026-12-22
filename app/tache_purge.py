@@ -62,7 +62,7 @@ async def demarrer(chemin_base: Path | str, etat: EtatPurge) -> None:
     """Purge de démarrage, avant la première requête. Un échec n'empêche pas de servir (G10)."""
     try:
         await _purger(chemin_base, etat)
-    except Exception as erreur:  # jamais BaseException
+    except Exception as erreur:  # noqa: BLE001 - jamais BaseException ; seul le nom de classe est journalisé
         etat.en_echec = True
         purge._journaliser_echec(erreur)
 
@@ -77,6 +77,6 @@ async def boucle(
         await attendre(INTERVALLE_VERIFICATION_S)
         try:
             await _reveil(chemin_base, etat)
-        except Exception as erreur:  # la boucle ne meurt jamais tant que l'application tourne
+        except Exception as erreur:  # noqa: BLE001 - la boucle ne meurt jamais tant que l'application tourne ; seul le nom de classe est journalisé
             etat.en_echec = True
             purge._journaliser_echec(erreur)

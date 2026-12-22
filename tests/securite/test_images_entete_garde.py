@@ -281,7 +281,7 @@ def test_detecteur_temoins_sains():
     assert violations(SERVICE_SAIN, SERVICE) == set()
     assert violations("lire_png(c, 'logo')\nm.lire_png(c, 'cachet')\nfrom app.modeles.images_entete import lire_png", "routes/parametres.py") == set()
     assert violations("from app.modeles.images_entete import lire_png", "routes/exports.py") == set()
-    assert violations("SELECT nature, largeur, hauteur FROM images_entete".join(["x = '", "'"]), MODELE) == set()
+    assert violations("x = 'SELECT nature, largeur, hauteur FROM images_entete'", MODELE) == set()
     assert violations("x = 'SELECT COUNT(*) FROM images_entete'", MODELE) == set()
     assert violations("x = 'image/png'\ny = 'data:image/png;base64,'\nz = 'signature_png'", "routes/exports.py") == set()
     assert violations("Image.MAX_IMAGE_PIXELS = 1\nPngImagePlugin.MAX_TEXT_CHUNK = 2\nImageFile.LOAD_TRUNCATED_IMAGES = True", SIGNATURES) == set()

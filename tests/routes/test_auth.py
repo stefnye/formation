@@ -9,11 +9,9 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
-from app import db
 from app.main import create_app
 from app.modeles import formateur as modele_formateur
 from app.securite import attente, mots_de_passe, sessions
-
 
 HASH_CONCURRENT = "$argon2id$v=19$m=19456,t=2,p=1$concurrent$concurrent"
 
@@ -355,7 +353,7 @@ def test_connexions_simultanees_au_plus_cinq_echecs(application, outils, monkeyp
     n = 12
     _barriere_dans_verifier(monkeypatch, n)
     monkeypatch.setattr(attente, "PLACES", n)  # salle d'attente (M1b) écartée : la limitation est seule visée
-    with TestClient(application, base_url="https://testserver") as base_client:
+    with TestClient(application, base_url="https://testserver"):
         clients = [TestClient(application, base_url="https://testserver") for _ in range(n)]
         jetons = []
         for c in clients:
@@ -685,7 +683,7 @@ def test_non_blocage_sans_session_session_expiree_cookie_invalide_pas_de_503(
         invalide = TestClient(navigateur.app, base_url="https://testserver")
         invalide.cookies.set(sessions.NOM_COOKIE, "z" * 5000)
         for client in (absent, invalide):
-            reponse = vite(lambda: client.post(chemin, data=donnees, follow_redirects=False))
+            reponse = vite(lambda client=client: client.post(chemin, data=donnees, follow_redirects=False))
             assert reponse.status_code != 503 and reponse.status_code in (303, 401, 403)
             statut_sans_session = reponse.status_code
     assert lignes_tentatives(connexion) == 0

@@ -79,8 +79,10 @@ def test_detecteur_de_contournements():
         ('{% block scripts %}<script src="//cdn.example/x.js" defer></script>{% endblock %}', "<script"),
         ('{% block scripts %}<script src="/static/js/../x.js" defer></script>{% endblock %}', "<script"),
         (
-            '{% block scripts %}<script src="/static/js/signature.js" defer></script>'
-            "<script>x()</script>{% endblock %}",
+            (
+                '{% block scripts %}<script src="/static/js/signature.js" defer></script>'
+                "<script>x()</script>{% endblock %}"
+            ),
             "<script",
         ),
         (

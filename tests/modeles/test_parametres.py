@@ -1,5 +1,6 @@
 """Paramètres de l'en-tête (2.5, F12, F24) : valeurs par défaut, écriture, `repr`, SQL paramétré."""
 
+import dataclasses
 import sqlite3
 
 import pytest
@@ -113,7 +114,7 @@ def test_repr_de_l_identite_sans_nom_organisme_ni_contact(connexion):
 def test_identite_par_defaut_et_figee(connexion):
     identite = parametres.lire_identite(connexion)
     assert (identite.nom_formateur, identite.organisme, identite.contact_donnees) == ("", "", "")
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         identite.organisme = "x"  # dataclass figée
 
 

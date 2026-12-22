@@ -6,16 +6,15 @@
 
 import html
 import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
-from datetime import date, datetime, timezone
 
 import pytest
 
-from app.modeles import candidats, demi_journees, formations, jetons_qr
+from app.modeles import candidats, jetons_qr
 from app.services import emargement
 from tests.conftest import (
     AUTRE_NOM_CANDIDAT_TEST,
-    AUTRE_PRENOM_CANDIDAT_TEST,
     NOM_CANDIDAT_TEST,
     PNG_CANVAS_TEST,
     PNG_TEST,

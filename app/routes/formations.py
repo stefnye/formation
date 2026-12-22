@@ -15,8 +15,8 @@ from fastapi.responses import RedirectResponse
 from app import db, horloge
 from app.modeles import candidats, demi_journees, formations
 from app.routes import rendre
-from app.services import affichage, conservation, saisie
 from app.securite.dependances import Contexte, formateur_requis, verifier_csrf
+from app.services import affichage, conservation, saisie
 
 routeur = APIRouter()
 

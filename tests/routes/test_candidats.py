@@ -49,7 +49,7 @@ def test_modification_nominale(formateur, donnees, connexion):
 
 @pytest.mark.parametrize(
     "champs",
-    [{"nom": ""}, {"prenom": ""}, {"nom": "a" * 101}, {"prenom": "a" * 101}, {"nom": "x‮y"}, {"prenom": "x\x00"}],
+    [{"nom": ""}, {"prenom": ""}, {"nom": "a" * 101}, {"prenom": "a" * 101}, {"nom": "x\u202ey"}, {"prenom": "x\x00"}],
 )
 def test_modification_refusee_sans_ecriture(formateur, donnees, connexion, champs):
     avant = instantane(connexion)

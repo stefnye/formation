@@ -6,6 +6,7 @@ import struct
 import warnings
 import zlib
 from io import BytesIO
+from typing import ClassVar
 
 import pytest
 from PIL import Image, ImageFile
@@ -745,7 +746,7 @@ def test_aucune_tranche_ne_depasse_la_fin_des_octets_la_longueur_est_controlee_a
     (sans le contrôle, le refus vient quand même au tour suivant) ; seul l'espion sépare les deux protections."""
 
     class Espion(bytes):
-        tranches: list = []
+        tranches: ClassVar[list] = []
 
         def __getitem__(self, cle):
             if isinstance(cle, slice):

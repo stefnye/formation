@@ -1,7 +1,6 @@
 """Service d'émargement (M7, M8, E5 à E7) : fenêtre, doublons, concurrence réelle, courses par espion."""
 
 import dataclasses
-import logging
 import threading
 from datetime import date, datetime, timedelta, timezone
 

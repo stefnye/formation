@@ -4,7 +4,6 @@ import time
 from contextlib import contextmanager
 
 import pytest
-
 from argon2 import Type
 
 from app.securite import mots_de_passe as mdp

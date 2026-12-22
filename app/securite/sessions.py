@@ -92,7 +92,7 @@ def lire(connexion: sqlite3.Connection, configuration: Configuration, jeton: str
     ).fetchone()
     if ligne is None:
         return None
-    session = Session(**{cle: ligne[cle] for cle in ligne.keys()})
+    session = Session(**{cle: ligne[cle] for cle in ligne.keys()})  # noqa: SIM118 - sqlite3.Row : « in » porte sur les valeurs, keys() est requis
     maintenant = horloge.horodatage()
     inactivite_minutes = (
         configuration.inactivite_minutes

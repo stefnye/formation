@@ -6,6 +6,7 @@ Chaque test vise une protection précise : voir le tableau de mutations du rappo
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import sqlite3
 import threading
@@ -566,7 +567,7 @@ class TestExecuter:
 
 def test_resultat_figee_sans_donnee_personnelle():
     resultat = purge.ResultatPurge(1, 2, 3, True)
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         resultat.formations = 5  # type: ignore[misc]
     assert set(vars(resultat)) == {"formations", "sessions", "tentatives", "vidage_complet"}
 

@@ -12,7 +12,6 @@ from PIL import Image
 
 from app.modeles import images_entete, parametres
 from app.routes import parametres as routes_parametres
-from app.services import images_entete as service_images
 from app.services.images_entete import MESSAGES, TAILLE_MAX_IMAGE, valider
 from tests.conftest import (
     APPAREIL_IMAGE_TEST,
@@ -214,8 +213,8 @@ def test_numero_normalise_et_accepte(formateur, connexion, saisi, stocke):
         ("a" * 21, "Ce champ ne doit pas dépasser 20 caractères."),
         ("1234567890123456789 0", "Ce champ ne doit pas dépasser 20 caractères."),
         ("11\x0075", "Ce champ contient un caractère non autorisé."),
-        ("11‮75", "Ce champ contient un caractère non autorisé."),
-        ("11​75", "Ce champ contient un caractère non autorisé."),
+        ("11\u202e75", "Ce champ contient un caractère non autorisé."),
+        ("11\u200b75", "Ce champ contient un caractère non autorisé."),
     ],
     ids=["21-caracteres", "21-avec-espace", "nul", "inversion-bidirectionnelle", "largeur-nulle"],
 )
@@ -260,7 +259,7 @@ def test_contact_normalise_et_accepte(formateur, connexion, saisi, stocke):
     [
         ("b" * 201, "Ce champ ne doit pas dépasser 200 caractères."),
         ("b" * 100 + " " + "c" * 100, "Ce champ ne doit pas dépasser 200 caractères."),
-        ("x@exemple.invalid‮", "Ce champ contient un caractère non autorisé."),
+        ("x@exemple.invalid\u202e", "Ce champ contient un caractère non autorisé."),
         ("x\x00y", "Ce champ contient un caractère non autorisé."),
     ],
     ids=["201", "201-avec-espace", "inversion-bidirectionnelle", "nul"],
@@ -368,10 +367,14 @@ def test_page_champs_sections_et_phrases_f41(formateur):
     assert re.search(r'name="numero_declaration"[^>]*maxlength="20"', html)
     assert "Tel qu'il figure sur votre récépissé" in html
     for phrase in (
-        "Le nom du formateur, l'organisme et le contact pour les données personnelles s'affichent aussi aux "
-        "candidats, sous la mention d'information des listes d'émargement.",
-        "Adresse électronique ou postale à laquelle les candidats peuvent exercer leurs droits pendant les 5 ans "
-        "de conservation.",
+        (
+            "Le nom du formateur, l'organisme et le contact pour les données personnelles s'affichent aussi aux "
+            "candidats, sous la mention d'information des listes d'émargement."
+        ),
+        (
+            "Adresse électronique ou postale à laquelle les candidats peuvent exercer leurs droits pendant les 5 ans "
+            "de conservation."
+        ),
         "PNG ou JPEG, 400 Kio et 1 million de pixels au plus.",
         "Imprimer le cachet sur les feuilles",
     ):

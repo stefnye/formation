@@ -16,13 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import db
 from app.main import create_app
-from app.modeles import candidats, demi_journees, jetons_qr, parametres
+from app.modeles import candidats, jetons_qr, parametres
 from app.securite import csrf
 from app.services import emargement, signatures
 from tests.conftest import (
-    AUTRE_NOM_CANDIDAT_TEST,
     AUTRE_PRENOM_CANDIDAT_TEST,
     CHAMP_SIGNATURE_TEST,
     CONTACT_DONNEES_TEST,
@@ -31,7 +29,6 @@ from tests.conftest import (
     PNG_CANVAS_TEST,
     PRENOM_CANDIDAT_TEST,
     URL_PUBLIQUE_TEST,
-    champ_signature,
     enregistrements_du_test,
 )
 
@@ -521,7 +518,7 @@ def test_mention_d_information_sur_la_liste(p):
 
 
 def test_ordre_et_libelles_allonges_en_cas_d_homonymie(p, connexion):
-    jacques = candidats.creer(connexion, p.d.formation.id, NOM_HOMONYME, "Jacques")
+    candidats.creer(connexion, p.d.formation.id, NOM_HOMONYME, "Jacques")
     jean = candidats.creer(connexion, p.d.formation.id, NOM_HOMONYME, "Jean")
     texte = p.get(f"/e/{p.jeton}").text
     assert "DUPONT Ja." in texte and "DUPONT Je." in texte

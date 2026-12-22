@@ -8,8 +8,9 @@ Les candidats sont fournis comme objets exposant `id`, `nom` et `prenom`.
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Iterable
 from datetime import date, datetime
-from typing import Iterable, Protocol
+from typing import Protocol
 
 from app import horloge
 

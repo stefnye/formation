@@ -4,7 +4,6 @@ import re
 import secrets
 import xml.etree.ElementTree as ET
 
-import pytest
 import qrcode
 
 from app.services import qr
@@ -56,7 +55,7 @@ def test_svg_encode_exactement_l_url_avec_correction_m(monkeypatch):
 
 def test_svg_valide_et_inerte():
     contenu = qr.svg(qr.url_emargement(URL_PUBLIQUE_TEST, qr.nouveau_jeton()))
-    racine = ET.fromstring(contenu)
+    racine = ET.fromstring(contenu)  # noqa: S314 - SVG produit par l'application dans le test, jamais une donnée extérieure
     assert racine.tag.endswith("svg")
     texte = contenu.decode("utf-8").lower()
     assert "<script" not in texte and "href" not in texte

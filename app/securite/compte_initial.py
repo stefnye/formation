@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import Mapping
+from collections.abc import Mapping
 
 from app import db
 from app.config import ErreurConfiguration

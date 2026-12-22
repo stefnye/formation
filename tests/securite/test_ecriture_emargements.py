@@ -114,7 +114,7 @@ def appels_inserer(source: str) -> list[int]:
         if isinstance(n.func, ast.Name) and n.func.id in fonctions:
             lignes.append(n.lineno)
         elif isinstance(n.func, ast.Attribute) and n.func.attr == "inserer":
-            if isinstance(n.func.value, ast.Name) and n.func.value.id in modules:
+            if isinstance(n.func.value, ast.Name) and n.func.value.id in modules:  # noqa: SIM114 - branches distinctes du détecteur, gardées séparées
                 lignes.append(n.lineno)
             elif _chemin_pointe(n.func.value) in chemins:
                 lignes.append(n.lineno)

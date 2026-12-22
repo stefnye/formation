@@ -63,7 +63,7 @@ class TestTexte:
     def test_vide_ou_non_texte_refuse(self, valeur):
         refuse(saisie.texte, valeur, "nom", 100)
 
-    @pytest.mark.parametrize("valeur", ["a\x00b", "a\x7fb", "a‮b", "a​b", "ab", "a͸b"])
+    @pytest.mark.parametrize("valeur", ["a\x00b", "a\x7fb", "a\u202eb", "a\u200bb", "a\ue000b", "a\u0378b"])
     def test_caracteres_c_refuses(self, valeur):
         # contrôle, DEL, inversion bidirectionnelle, espace de largeur nulle, usage privé, non attribué
         refuse(saisie.texte, valeur, "nom", 100)

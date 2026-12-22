@@ -8,8 +8,8 @@ finit le 12/01/2027 : lendemain 00:00 Paris).
 import html
 import re
 import threading
-from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -19,17 +19,17 @@ from fastapi.testclient import TestClient
 from app.modeles import candidats, formations, parametres
 from app.securite import attente, mots_de_passe, sessions
 from tests.conftest import (
+    AUTRE_PRENOM_CANDIDAT_TEST,
     CHAMP_SIGNATURE_TEST,
+    CONTACT_DONNEES_TEST,
     IDENTIFIANT_TEST,
     MDP_FAUX_KIOSQUE_TEST,
     MDP_INITIAL_TEST,
     NOM_AUTRE_FORMATION_TEST,
-    PRENOM_AUTRE_FORMATION_TEST,
-    PRENOM_CANDIDAT_TEST,
-    AUTRE_PRENOM_CANDIDAT_TEST,
-    CONTACT_DONNEES_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
     ORGANISME_ENTETE_TEST,
+    PRENOM_AUTRE_FORMATION_TEST,
+    PRENOM_CANDIDAT_TEST,
     URL_HTTPS_TEST,
     URL_PUBLIQUE_TEST,
     champ_signature,
@@ -322,7 +322,7 @@ def test_identifiants_invalides_en_kiosque(k):
 def test_signature_enregistree_en_mode_assiste_a_l_instant_fige(k, connexion):
     kiosque = k.demarrer()
     page = kiosque.client.get(f"/formateur/kiosque/candidats/{k.d.premier.id}")
-    assert page.status_code == 200 and "<canvas" in page.text and f"Vous signez pour : <span" in page.text
+    assert page.status_code == 200 and "<canvas" in page.text and "Vous signez pour : <span" in page.text
     assert LIBELLE_PREMIER in page.text and "/static/js/signature.js" in page.text
     k.horloge(INSTANT + 2 * MINUTE)
     reponse = k.signer(kiosque, k.d.premier.id)
@@ -1081,7 +1081,7 @@ def test_sortie_non_bloquante_sous_charge_sans_session_ou_session_expiree(
     invalide.cookies.set(sessions.NOM_COOKIE, "z" * 5000)
     with places_prises(monkeypatch):
         for client in (absent, invalide):
-            reponse = vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST, client=client))
+            reponse = vite(lambda client=client: k.sortir(kiosque, MDP_INITIAL_TEST, client=client))
             assert reponse.status_code in (303, 401, 403), reponse.status_code
     k.horloge(INSTANT + 11 * MINUTE)  # inactivité du kiosque dépassée (10 minutes)
     with places_prises(monkeypatch):

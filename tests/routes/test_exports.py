@@ -19,12 +19,12 @@ from app.routes import exports
 from app.services import emargement, pdf, signatures
 from app.services import images_entete as service_images
 from tests.conftest import (
+    CONTACT_DONNEES_TEST,
     FORMATION_JOURNAL_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
     ORGANISME_ENTETE_TEST,
     URL_HTTPS_TEST,
-    CONTACT_DONNEES_TEST,
-    NUMERO_DECLARATION_GROUPE_TEST,
     champ_signature,
     enregistrements_du_test,
 )

@@ -78,7 +78,8 @@ def test_base_plus_recente_refusee(connexion):
 
 
 def test_fichier_base_droits_600(configuration):
-    import os, stat
+    import os
+    import stat
     db.preparer_base(configuration.chemin_base)
     assert stat.S_IMODE(os.stat(configuration.chemin_base).st_mode) == 0o600
 
@@ -531,7 +532,7 @@ def test_dossier_cree_en_700_quel_que_soit_l_umask(tmp_path, masque):
 def test_dossier_preexistant_non_modifie(tmp_path):
     dossier = tmp_path / "choisi"
     dossier.mkdir()
-    os.chmod(dossier, 0o755)
+    os.chmod(dossier, 0o755)  # noqa: S103 - droits choisis par le test (dossier existant non modifié)
     db.preparer_base(dossier / "x.sqlite3")
     assert _mode(dossier) == 0o755  # choix de l'utilisateur : on ne touche pas aux droits d'un dossier existant
 

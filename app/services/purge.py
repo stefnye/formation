@@ -84,7 +84,7 @@ def executer(chemin_base: Path | str) -> ResultatPurge | None:
             resultat = purger(connexion, horloge.aujourd_hui(), horloge.horodatage())
         finally:
             connexion.close()
-    except Exception as erreur:  # jamais BaseException : l'arrêt et l'annulation passent
+    except Exception as erreur:  # noqa: BLE001 - jamais BaseException : l'arrêt et l'annulation passent ; seul le nom de classe est journalisé
         _journaliser_echec(erreur)
         return None
     journal.info("Purge automatique : %d formation(s) supprimée(s).", resultat.formations)
@@ -101,7 +101,7 @@ def vider_journal(chemin_base: Path | str) -> bool | None:
             complet = _vidage_complet(connexion)
         finally:
             connexion.close()
-    except Exception as erreur:
+    except Exception as erreur:  # noqa: BLE001 - un échec de vidage n'interrompt pas l'application ; seul le nom de classe est journalisé
         _journaliser_echec(erreur)
         return None
     if not complet:

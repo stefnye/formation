@@ -1,7 +1,6 @@
 """Routes 14 à 20 : demi-journées, page et image QR, régénération (D5, D8, D9, D14, D17, D19, D20)."""
 
 import dataclasses
-import logging
 import re
 from datetime import date, datetime, timezone
 

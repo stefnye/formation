@@ -26,7 +26,7 @@ from app.modeles import candidats, demi_journees, emargements, formations, param
 from app.modeles import formateur as modele_formateur
 from app.routes import rendre
 from app.routes.auth import MESSAGE_OCCUPE
-from app.routes.demi_journees import IdDemiJournee, RAISON_PAS_COMMENCEE, page_detail, plage_assistee_de
+from app.routes.demi_journees import RAISON_PAS_COMMENCEE, IdDemiJournee, page_detail, plage_assistee_de
 from app.securite import limitation, mots_de_passe, sessions
 from app.securite.dependances import (
     Contexte,
