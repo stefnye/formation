@@ -1,3 +1,5 @@
+import logging
+import os
 import sqlite3
 from pathlib import Path
 
@@ -506,3 +508,102 @@ def test_instructions_decoupe_un_script_et_refuse_un_script_incomplet():
     assert db._instructions("-- c ; ici\nSELECT 1;\n\nSELECT 'a;b';\n-- fin\n") == ["-- c ; ici\nSELECT 1;\n", "\nSELECT 'a;b';\n"]
     with pytest.raises(db.ErreurBase):
         db._instructions("SELECT 1;\nSELECT 2")
+
+
+# --- M8 : droits du dossier et du fichier de la base, synchronous = FULL -------------------------------------
+
+def _mode(chemin) -> int:
+    return chemin.stat().st_mode & 0o777
+
+
+@pytest.mark.parametrize("masque", [0o022, 0o000, 0o077, 0o200])
+def test_dossier_cree_en_700_quel_que_soit_l_umask(tmp_path, masque):
+    chemin = tmp_path / "data" / "sous" / "x.sqlite3"
+    ancien = os.umask(masque)
+    try:
+        db.preparer_base(chemin)
+    finally:
+        os.umask(ancien)
+    assert _mode(chemin.parent) == 0o700
+    assert _mode(chemin) == 0o600
+
+
+def test_dossier_preexistant_non_modifie(tmp_path):
+    dossier = tmp_path / "choisi"
+    dossier.mkdir()
+    os.chmod(dossier, 0o755)
+    db.preparer_base(dossier / "x.sqlite3")
+    assert _mode(dossier) == 0o755  # choix de l'utilisateur : on ne touche pas aux droits d'un dossier existant
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o666, 0o640, 0o700])
+def test_fichier_preexistant_ramene_a_600_avec_avertissement_sans_chemin(tmp_path, caplog, mode):
+    chemin = tmp_path / "ancienne.sqlite3"
+    chemin.touch()
+    os.chmod(chemin, mode)
+    db.preparer_base(chemin)
+    assert _mode(chemin) == 0o600
+    avertissements = [r for r in caplog.get_records("call") if r.levelno == logging.WARNING]
+    assert len(avertissements) == 1
+    texte = avertissements[0].getMessage()
+    assert str(tmp_path) not in texte and "ancienne" not in texte and "sqlite3" not in texte
+
+
+def test_fichier_deja_en_600_ou_400_sans_avertissement(tmp_path, caplog):
+    chemin = tmp_path / "x.sqlite3"
+    db.preparer_base(chemin)
+    db.preparer_base(chemin)
+    assert _mode(chemin) == 0o600
+    assert not [r for r in caplog.get_records("call") if r.levelno == logging.WARNING]
+
+
+def test_fichiers_wal_et_shm_pas_plus_ouverts_que_600(tmp_path):
+    chemin = tmp_path / "x.sqlite3"
+    ancien = os.umask(0o000)
+    try:
+        db.preparer_base(chemin)
+        c = db.connecter(chemin)  # connexion ouverte : -wal et -shm existent
+        c.execute("INSERT INTO formations (nom, date_debut, date_fin) VALUES ('F', '2026-01-05', '2026-01-09')")
+        for suffixe in ("-wal", "-shm"):
+            fichier = Path(str(chemin) + suffixe)
+            assert fichier.exists()
+            assert _mode(fichier) & 0o077 == 0
+        c.close()
+    finally:
+        os.umask(ancien)
+
+
+def test_synchronous_full_sur_une_connexion_de_connecter(connexion):
+    assert connexion.execute("PRAGMA synchronous").fetchone()[0] == 2
+
+
+def _connexion_avec_defaut_normal(monkeypatch):
+    """Remplace `sqlite3.connect` : la connexion neuve a `synchronous = NORMAL` (défaut d'une autre compilation)
+    et chaque instruction exécutée est enregistrée (espion)."""
+    instructions: list[str] = []
+
+    class Espion(sqlite3.Connection):
+        def execute(self, sql, *a):
+            instructions.append(sql)
+            return super().execute(sql, *a)
+
+    reelle = sqlite3.connect
+
+    def fausse(*args, **kw):
+        c = reelle(*args, factory=Espion, **kw)
+        c.execute("PRAGMA synchronous = NORMAL")
+        instructions.clear()
+        return c
+
+    monkeypatch.setattr(db.sqlite3, "connect", fausse)
+    return instructions
+
+
+def test_connecter_fixe_synchronous_full_meme_si_le_defaut_est_normal(tmp_path, monkeypatch):
+    instructions = _connexion_avec_defaut_normal(monkeypatch)
+    c = db.connecter(tmp_path / "x.sqlite3")
+    try:
+        assert c.execute("PRAGMA synchronous").fetchone()[0] == 2  # tuerait la mutation « ligne retirée »
+        assert "PRAGMA synchronous = FULL" in instructions  # garde structurelle (la ligne figure bien dans connecter)
+    finally:
+        c.close()

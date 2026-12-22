@@ -5,6 +5,7 @@ Le SQL est toujours paramétré (`?`), jamais construit par concaténation.
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from fastapi import Request
 VERSION_SCHEMA = 2
 SQLITE_MINIMALE = (3, 37, 0)  # tables STRICT
 _FICHIER_SCHEMA = Path(__file__).with_name("schema.sql")
+journal = logging.getLogger("emargement.db")
 
 
 class ErreurBase(Exception):
@@ -40,6 +42,9 @@ def connecter(chemin: Path | str) -> sqlite3.Connection:
     connexion.execute("PRAGMA secure_delete = ON")
     connexion.execute("PRAGMA journal_mode = WAL")
     connexion.execute("PRAGMA busy_timeout = 5000")
+    # Explicite : la valeur par défaut dépend de la compilation de SQLite ; NORMAL en WAL peut perdre, après une
+    # coupure de la machine, des transactions déjà annoncées au candidat (§15.9.1).
+    connexion.execute("PRAGMA synchronous = FULL")
     return connexion
 
 
@@ -135,12 +140,25 @@ def initialiser_schema(connexion: sqlite3.Connection) -> None:
 
 
 def preparer_base(chemin: Path | str) -> None:
-    """Crée le dossier et le fichier (droits 600) si besoin, puis initialise le schéma."""
+    """Crée le dossier (700) et le fichier (600) si besoin, puis initialise le schéma.
+
+    Un dossier créé ici est en 700 quel que soit l'umask ; un dossier préexistant n'est pas modifié (choix de
+    l'utilisateur). Un fichier préexistant plus ouvert que 600 est ramené à 600 (avertissement sans chemin) ;
+    les fichiers `-wal` et `-shm` prennent les droits du fichier principal.
+    """
     chemin = Path(chemin)
-    chemin.parent.mkdir(parents=True, exist_ok=True)
+    if not chemin.parent.exists():
+        chemin.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if chemin.parent.stat().st_mode & 0o777 != 0o700:  # `mkdir(mode)` est filtré par l'umask : on l'impose
+            os.chmod(chemin.parent, 0o700)
     if not chemin.exists():
         descripteur = os.open(chemin, os.O_CREAT | os.O_WRONLY, 0o600)
         os.close(descripteur)
+    mode = chemin.stat().st_mode & 0o777
+    if mode != 0o600:  # l'umask a pu retirer un bit à la création (ex. 400) : lecture et écriture du propriétaire
+        os.chmod(chemin, 0o600)
+        if mode & 0o177:  # un bit de groupe, d'autres ou d'exécution : plus ouvert que 600
+            journal.warning("Droits du fichier de la base trop ouverts : ramenés à 600.")
     connexion = connecter(chemin)
     try:
         initialiser_schema(connexion)
