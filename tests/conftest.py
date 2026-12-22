@@ -28,6 +28,7 @@ def configuration(tmp_path) -> Configuration:
     fichier = tmp_path / "emargement.toml"
     fichier.write_text(
         f'[application]\nurl_publique = "{URL_PUBLIQUE_TEST}"\n'
+        'origines_supplementaires = ["https://testserver"]\n'  # hôte du client de test (M36)
         f'[base]\nchemin = "{tmp_path / "test.sqlite3"}"\n',
         encoding="utf-8",
     )
