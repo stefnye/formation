@@ -15,13 +15,16 @@ from dataclasses import dataclass, field
 from fastapi import Request
 
 from app import db, horloge
-from app.config import Configuration
+from app.config import Configuration, Reseau
 from app.securite.csrf import empreinte_hmac
 
 SEUIL_COMPTE = 5
 SEUIL_IP = 20
 FENETRE_SECONDES = 15 * 60
 CONSERVATION_SECONDES = 24 * 3600  # les échecs plus anciens sont supprimés
+
+TAILLE_MAX_X_FORWARDED_FOR = 1000  # caractères ; au-delà l'en-tête est ignoré
+CLE_IP_INCONNUE = "inconnue"
 
 PREFIXE_COMPTE = "compte:"
 PREFIXE_IP = "ip:"
@@ -33,21 +36,38 @@ class Cles:
     ip: str = field(repr=False)
 
 
+def _est_proxy(valeur: str, reseaux: tuple[Reseau, ...]) -> bool:
+    try:
+        adresse = ipaddress.ip_address(valeur)
+    except ValueError:
+        return False
+    if isinstance(adresse, ipaddress.IPv6Address) and adresse.ipv4_mapped is not None:
+        adresse = adresse.ipv4_mapped  # écoute double pile : le proxy IPv4 apparaît en ::ffff:a.b.c.d
+    return any(adresse in reseau for reseau in reseaux)
+
+
 def ip_client(request: Request, configuration: Configuration) -> str:
-    """Adresse du client. `X-Forwarded-For` n'est lu que derrière un proxy de confiance.
+    """Adresse du client (constats B3 et I5) : seule source de vérité de l'application.
 
-    On retient la dernière entrée (celle ajoutée par le proxy de confiance) : les entrées
-    précédentes sont fournies par le client et falsifiables.
+    `X-Forwarded-For` n'est lu que si la connexion vient d'une adresse de `application.adresses_proxy`.
+    On remonte alors l'en-tête depuis la droite et on retient la première adresse qui n'est pas un
+    proxy de confiance (les entrées plus à gauche sont fournies par le client, donc falsifiables) ;
+    chaîne entièrement de confiance : l'entrée la plus à gauche. En-tête absent ou démesuré : l'adresse
+    de la connexion. Même algorithme qu'uvicorn : résultat identique s'il a déjà réécrit `client`.
     """
-    if configuration.proxy_de_confiance:
-        transmis = request.headers.get("x-forwarded-for", "")
-        derniere = transmis.split(",")[-1].strip()
-        if derniere:
-            return derniere
-    return request.client.host if request.client else "inconnue"
-
-
-CLE_IP_INCONNUE = "inconnue"
+    connexion = request.client.host if request.client else CLE_IP_INCONNUE
+    reseaux = configuration.adresses_proxy
+    if not _est_proxy(connexion, reseaux):
+        return connexion
+    # Plusieurs en-têtes sont réunis dans l'ordre : le premier seul pourrait être celui du client.
+    transmis = ",".join(request.headers.getlist("x-forwarded-for"))
+    if not transmis or len(transmis) > TAILLE_MAX_X_FORWARDED_FOR:
+        return connexion
+    entrees = [entree.strip() for entree in transmis.split(",")]
+    for entree in reversed(entrees):
+        if not _est_proxy(entree, reseaux):
+            return entree
+    return entrees[0]
 
 
 def agreger_ip(ip: str) -> str:

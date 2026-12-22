@@ -1,12 +1,14 @@
 """Limitation des tentatives de connexion (menace M1, docs/conception.md 4.4)."""
 
 import dataclasses
+import ipaddress
 import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app import db
 from app.main import create_app
@@ -18,6 +20,28 @@ T0 = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 def requete(entetes=None, client=("203.0.113.9", 4000)):
     brut = [(k.lower().encode(), v.encode()) for k, v in (entetes or {}).items()]
     return Request({"type": "http", "headers": brut, "client": client, "method": "GET", "path": "/"})
+
+
+PROXY = "172.30.0.2"  # adresse du proxy de confiance dans les tests
+RESEAU_PROXY = "172.30.0.0/24"
+# Adresses de test qui ne doivent apparaître dans aucun journal (absentes de la liste commune, voir blocages M3).
+ADRESSES_DE_TEST = ("172.30.0.", "203.0.113.", "192.0.2.", "2001:db8")
+
+
+def derriere_proxy(configuration, *reseaux):
+    reseaux = reseaux or (RESEAU_PROXY,)
+    return dataclasses.replace(configuration, adresses_proxy=tuple(ipaddress.ip_network(r) for r in reseaux))
+
+
+def client_proxy(configuration, env, adresse=PROXY):
+    return TestClient(create_app(configuration, env=env), base_url="https://testserver", client=(adresse, 40000))
+
+
+def aucune_adresse_journalisee(caplog):
+    texte = "\n".join(f"{r.getMessage()} {r.exc_text or ''}" for r in caplog.get_records("call")
+                      if r.name.split(".")[0] not in ("httpx", "httpcore"))
+    for adresse in ADRESSES_DE_TEST:
+        assert adresse not in texte
 
 
 def nb(connexion, motif):
@@ -95,17 +119,90 @@ def test_echecs_de_plus_de_24_heures_supprimes(connexion, cles, horloge_figee):
     assert nb(connexion, "%") == 2  # seuls les deux échecs récents
 
 
-def test_ip_sans_proxy_ignore_x_forwarded_for(configuration):
-    r = requete({"X-Forwarded-For": "1.2.3.4"})
-    assert limitation.ip_client(r, configuration) == "203.0.113.9"
+def _ip(configuration, xff=None, client=PROXY):
+    entetes = {} if xff is None else {"X-Forwarded-For": xff}
+    return limitation.ip_client(requete(entetes, client=(client, 4000)), configuration)
 
 
-def test_ip_avec_proxy_de_confiance_derniere_entree(configuration):
-    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
-    r = requete({"X-Forwarded-For": "6.6.6.6, 1.2.3.4"})
-    assert limitation.ip_client(r, confiance) == "1.2.3.4"  # l'entrée du client (6.6.6.6) est falsifiable
-    assert limitation.ip_client(requete(), confiance) == "203.0.113.9"
-    assert limitation.ip_client(requete(client=None), configuration) == "inconnue"
+def test_ip_sans_proxy_declare_ignore_x_forwarded_for(configuration):
+    assert configuration.adresses_proxy == ()
+    for connexion in ("203.0.113.9", "127.0.0.1", PROXY):
+        assert _ip(configuration, "192.0.2.1", client=connexion) == connexion
+
+
+def test_ip_x_forwarded_for_ignore_depuis_une_adresse_hors_liste(configuration):
+    confiance = derriere_proxy(configuration)
+    for connexion in ("203.0.113.9", "127.0.0.1", "172.30.1.2", "::1", "testclient"):
+        assert _ip(confiance, "192.0.2.1", client=connexion) == connexion
+
+
+def test_ip_prise_depuis_une_adresse_listee_ou_un_reseau(configuration):
+    assert _ip(derriere_proxy(configuration, PROXY), "192.0.2.1") == "192.0.2.1"
+    assert _ip(derriere_proxy(configuration, PROXY), "192.0.2.1", client="172.30.0.3") == "172.30.0.3"
+    assert _ip(derriere_proxy(configuration), "192.0.2.1", client="172.30.0.200") == "192.0.2.1"
+    assert _ip(derriere_proxy(configuration, "2001:db8:ffff::/48"), "192.0.2.1", "2001:db8:ffff::7") == "192.0.2.1"
+    plusieurs = derriere_proxy(configuration, "10.0.0.1", RESEAU_PROXY)
+    assert _ip(plusieurs, "192.0.2.1") == "192.0.2.1"
+    assert _ip(derriere_proxy(configuration), "192.0.2.1", client="::ffff:172.30.0.2") == "192.0.2.1"
+
+
+def test_ip_premiere_en_partant_de_la_droite_hors_des_proxys(configuration):
+    """Mutations « première entrée » et « dernière entrée sans contrôle de confiance »."""
+    confiance = derriere_proxy(configuration)
+    assert _ip(confiance, "6.6.6.6, 203.0.113.9") == "203.0.113.9"
+    assert _ip(confiance, "6.6.6.6, 203.0.113.9, 172.30.0.9") == "203.0.113.9"
+    assert _ip(confiance, "6.6.6.6,203.0.113.9 ,172.30.0.9,  172.30.0.2") == "203.0.113.9"
+    assert _ip(confiance, "6.6.6.6, illisible") == "illisible"  # jamais l'entrée de gauche, falsifiable
+    assert limitation.agreger_ip(_ip(confiance, "6.6.6.6, illisible")) == "inconnue"
+
+
+def test_ip_chaine_entierement_de_confiance_entree_la_plus_a_gauche(configuration):
+    assert _ip(derriere_proxy(configuration), "172.30.0.7, 172.30.0.9") == "172.30.0.7"
+
+
+def test_ip_plusieurs_en_tetes_reunis_dans_l_ordre(configuration):
+    """Mutation « premier en-tête seulement » : le client choisirait son adresse."""
+    brut = [(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"203.0.113.9")]
+    r = Request({"type": "http", "headers": brut, "client": (PROXY, 4000), "method": "GET", "path": "/"})
+    assert limitation.ip_client(r, derriere_proxy(configuration)) == "203.0.113.9"
+
+
+def test_ip_en_tete_absent_vide_ou_demesure_adresse_de_la_connexion(configuration):
+    confiance = derriere_proxy(configuration)
+    assert limitation.TAILLE_MAX_X_FORWARDED_FOR == 1000
+    assert _ip(confiance) == PROXY
+    assert _ip(confiance, "") == PROXY
+    juste = "a" * (1000 - len(", 192.0.2.1")) + ", 192.0.2.1"
+    assert len(juste) == 1000
+    assert _ip(confiance, juste) == "192.0.2.1"
+    assert _ip(confiance, "a" + juste) == PROXY
+
+
+def test_ip_sans_connexion_connue(configuration):
+    for conf in (configuration, derriere_proxy(configuration)):
+        r = requete({"X-Forwarded-For": "192.0.2.1"}, client=None)
+        assert limitation.ip_client(r, conf) == "inconnue"
+
+
+@pytest.mark.parametrize("connexion", [PROXY, "203.0.113.50"])
+@pytest.mark.parametrize(
+    "xff", ["6.6.6.6, 203.0.113.9", "6.6.6.6, 203.0.113.9, 172.30.0.9", "172.30.0.7, 172.30.0.9", "2001:db8::5"]
+)
+def test_ip_identique_qu_uvicorn_ait_deja_reecrit_ou_non(configuration, connexion, xff):
+    """Uvicorn avec la même liste de proxys : le résultat ne change pas."""
+    confiance = derriere_proxy(configuration)
+    attendu = _ip(confiance, xff, client=connexion)
+    vu = {}
+
+    async def application(scope, receive, send):
+        vu["ip"] = limitation.ip_client(Request(scope), confiance)
+
+    portee = {"type": "http", "headers": [(b"x-forwarded-for", xff.encode())], "client": (connexion, 4000),
+              "method": "GET", "path": "/", "scheme": "http"}
+    coroutine = ProxyHeadersMiddleware(application, trusted_hosts=RESEAU_PROXY)(portee, None, None)
+    with pytest.raises(StopIteration):  # aucune attente réelle : pas de boucle d'événements
+        coroutine.send(None)
+    assert vu["ip"] == attendu
 
 
 # --- HTTP ---
@@ -181,10 +278,11 @@ def test_vingt_echecs_meme_ip_bloquent_l_ip(navigateur, outils, horloge_figee):
     assert outils.se_connecter(navigateur).status_code == 303
 
 
-def test_x_forwarded_for_pris_en_compte_derriere_un_proxy_de_confiance(configuration, env_formateur, outils, horloge_figee):
+def test_x_forwarded_for_pris_en_compte_derriere_un_proxy_de_confiance(
+    configuration, env_formateur, outils, horloge_figee, caplog
+):
     horloge_figee(T0)
-    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
-    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+    with client_proxy(derriere_proxy(configuration), env_formateur) as client:
         for i in range(20):
             reponse = outils.se_connecter(
                 client, identifiant=f"inconnu-{i}", mot_de_passe="x" * 14, **{"X-Forwarded-For": f"10.0.0.{i}"}
@@ -192,6 +290,26 @@ def test_x_forwarded_for_pris_en_compte_derriere_un_proxy_de_confiance(configura
             assert reponse.status_code == 401
         # chaque échec venait d'une adresse différente : aucune n'est bloquée
         assert outils.se_connecter(client, **{"X-Forwarded-For": "10.9.9.9"}).status_code == 303
+    aucune_adresse_journalisee(caplog)
+
+
+def test_x_forwarded_for_d_une_connexion_hors_liste_ne_contourne_pas_le_seuil(
+    configuration, env_formateur, outils, horloge_figee, caplog
+):
+    """I5 : accès direct au port avec un en-tête forgé."""
+    horloge_figee(T0)
+    with client_proxy(derriere_proxy(configuration), env_formateur, adresse="203.0.113.66") as client:
+        _echecs_depuis(client, outils, [f"192.0.2.{i + 1}" for i in range(20)])
+        assert outils.se_connecter(client, **{"X-Forwarded-For": "192.0.2.200"}).status_code == 429
+    aucune_adresse_journalisee(caplog)
+
+
+@pytest.mark.parametrize("xff", ["", "n'importe quoi", "6.6.6.6, " + "x" * 2000, ",,,", "999.999.999.999"])
+def test_le_formateur_se_connecte_quel_que_soit_l_en_tete(configuration, env_formateur, outils, xff, caplog):
+    """Non-blocage : en-tête illisible ou démesuré, aucune erreur."""
+    with client_proxy(derriere_proxy(configuration), env_formateur) as client:
+        assert outils.se_connecter(client, **{"X-Forwarded-For": xff}).status_code == 303
+    aucune_adresse_journalisee(caplog)
 
 
 # --- sécurité n°7 ---
@@ -324,8 +442,7 @@ def _echecs_depuis(client, outils, adresses):
 def test_vingt_echecs_depuis_un_meme_64_bloquent_les_adresses_du_64(configuration, env_formateur, outils, horloge_figee):
     """Constat B2 : une adresse IPv6 par requête ne contourne plus le seuil de 20."""
     horloge_figee(T0)
-    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
-    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+    with client_proxy(derriere_proxy(configuration), env_formateur) as client:
         _echecs_depuis(client, outils, [f"2001:db8:0:1::{i + 1:x}" for i in range(20)])
         reponse = outils.se_connecter(client, **{"X-Forwarded-For": "2001:db8:0:1:ffff::9"})  # bons identifiants
         assert reponse.status_code == 429
@@ -336,16 +453,14 @@ def test_vingt_echecs_depuis_un_meme_64_bloquent_les_adresses_du_64(configuratio
 def test_vingt_echecs_depuis_vingt_64_differents_ne_bloquent_personne(configuration, env_formateur, outils, horloge_figee):
     """Témoin : le regroupement ne dépasse pas le /64 (mutation « /48 » ou « /32 »)."""
     horloge_figee(T0)
-    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
-    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+    with client_proxy(derriere_proxy(configuration), env_formateur) as client:
         _echecs_depuis(client, outils, [f"2001:db8:0:{i + 1:x}::1" for i in range(20)])
         assert outils.se_connecter(client, **{"X-Forwarded-For": "2001:db8:0:ff::1"}).status_code == 303
 
 
 def test_ipv4_mappee_et_ipv4_partagent_le_compteur_en_route(configuration, env_formateur, outils, horloge_figee):
     horloge_figee(T0)
-    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
-    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+    with client_proxy(derriere_proxy(configuration), env_formateur) as client:
         _echecs_depuis(client, outils, ["192.0.2.7", "::ffff:192.0.2.7"] * 10)
         assert outils.se_connecter(client, **{"X-Forwarded-For": "192.0.2.7"}).status_code == 429
         assert outils.se_connecter(client, **{"X-Forwarded-For": "192.0.2.8"}).status_code == 303

@@ -9,6 +9,7 @@ Règles (docs/conception.md 4.7) :
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -25,6 +26,9 @@ TAILLE_MIN_CLE = 32  # octets
 FRAGMENTS_SECRETS = ("cle", "secret", "mot_de_passe", "token")
 
 
+Reseau = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
 class ErreurConfiguration(Exception):
     """Configuration invalide : l'application refuse de démarrer."""
 
@@ -34,7 +38,8 @@ class Configuration:
     cle_secrete: bytes = field(repr=False)
     url_publique: str
     origines_supplementaires: tuple[str, ...] = ()
-    proxy_de_confiance: bool = False
+    en_ligne: bool = False
+    adresses_proxy: tuple[Reseau, ...] = ()
     hsts: bool = False
     chemin_base: Path = Path("data/emargement.sqlite3")
     tolerance_qr_minutes: int = 0
@@ -54,7 +59,8 @@ _SCHEMA: dict[str, dict[str, tuple[type, Any, int | None, int | None]]] = {
     "application": {
         "url_publique": (str, _OBLIGATOIRE, None, None),
         "origines_supplementaires": (list, [], None, None),
-        "proxy_de_confiance": (bool, False, None, None),
+        "en_ligne": (bool, False, None, None),
+        "adresses_proxy": (list, [], None, None),
         "hsts": (bool, False, None, None),
     },
     "base": {
@@ -116,6 +122,67 @@ def normaliser_origine(valeur: object, nom_cle: str) -> str:
     return f"{morceaux.scheme}://{hote}" + (f":{port}" if port is not None else "")
 
 
+def _lire_adresses_proxy(valeurs: list[Any]) -> tuple[Reseau, ...]:
+    """Adresses ou réseaux CIDR des proxys inverses de confiance (une adresse seule vaut un /32 ou /128).
+
+    Refusés : autre chose qu'une chaîne, bits d'hôte après le préfixe, zone IPv6, et le préfixe 0
+    (« tout le monde est un proxy » rendrait `X-Forwarded-For` librement falsifiable).
+    """
+    message = (
+        "« application.adresses_proxy » doit contenir des adresses IP ou des réseaux précis "
+        "(exemple : 172.30.0.0/24), jamais « tout Internet » (préfixe /0)."
+    )
+    reseaux: list[Reseau] = []
+    for valeur in valeurs:
+        if not isinstance(valeur, str) or "%" in valeur:
+            raise ErreurConfiguration(message)
+        try:
+            reseau = ipaddress.ip_network(valeur)
+        except ValueError:
+            raise ErreurConfiguration(message) from None
+        if reseau.prefixlen == 0:
+            raise ErreurConfiguration(message)
+        reseaux.append(reseau)
+    return tuple(reseaux)
+
+
+def _hote_local_ou_prive(origine: str) -> bool:
+    """Vrai pour `localhost`, `*.localhost` et toute adresse IP qui n'est pas publique."""
+    hote = (urlsplit(origine).hostname or "").rstrip(".")
+    if hote == "localhost" or hote.endswith(".localhost"):
+        return True
+    try:
+        adresse = ipaddress.ip_address(hote)
+    except ValueError:
+        return False  # un nom de domaine
+    return not adresse.is_global
+
+
+def _verifier_en_ligne(
+    url_publique: str, supplementaires: tuple[str, ...], hsts: bool, adresses_proxy: tuple[Reseau, ...]
+) -> None:
+    """`en_ligne = true` (Q46) : refuse toute configuration de test. Les messages nomment la clé seule."""
+    prefixe = "« application.en_ligne » exige"
+    if not url_publique.startswith("https://"):
+        raise ErreurConfiguration(f"{prefixe} que « application.url_publique » soit en https.")
+    if not hsts:
+        raise ErreurConfiguration(f"{prefixe} « application.hsts = true ».")
+    if not all(origine.startswith("https://") for origine in supplementaires):
+        raise ErreurConfiguration(f"{prefixe} que « application.origines_supplementaires » soient toutes en https.")
+    if _hote_local_ou_prive(url_publique):
+        raise ErreurConfiguration(
+            f"{prefixe} que « application.url_publique » soit une adresse publique (ni localhost ni réseau privé)."
+        )
+    if any(_hote_local_ou_prive(origine) for origine in supplementaires):
+        raise ErreurConfiguration(
+            f"{prefixe} que « application.origines_supplementaires » ne contienne ni localhost ni adresse privée."
+        )
+    if not adresses_proxy:
+        raise ErreurConfiguration(
+            f"{prefixe} « application.adresses_proxy » non vide (adresse ou réseau du proxy inverse)."
+        )
+
+
 def _lire_section(
     donnees: Mapping[str, Any], section: str
 ) -> dict[str, Any]:
@@ -123,6 +190,12 @@ def _lire_section(
     if not isinstance(brut, dict):
         raise ErreurConfiguration(f"« {section} » doit être une section du fichier de configuration.")
     schema = _SCHEMA[section]
+    if section == "application" and "proxy_de_confiance" in brut:
+        # Ancienne clé (fichier copié d'un ancien modèle) : le refus dit quoi faire.
+        raise ErreurConfiguration(
+            "« application.proxy_de_confiance » n'existe plus : supprimer cette ligne. Derrière un proxy "
+            "inverse, indiquer son adresse dans « application.adresses_proxy »."
+        )
     for cle in brut:
         if cle not in schema:
             raise ErreurConfiguration(f"Clé inconnue « {section}.{cle} » dans le fichier de configuration.")
@@ -193,6 +266,9 @@ def charger_configuration(env: Mapping[str, str] | None = None) -> Configuration
         normaliser_origine(valeur, "application.origines_supplementaires")
         for valeur in application["origines_supplementaires"]
     )
+    adresses_proxy = _lire_adresses_proxy(application["adresses_proxy"])
+    if application["en_ligne"]:
+        _verifier_en_ligne(url_publique, supplementaires, application["hsts"], adresses_proxy)
     if application["hsts"] and not url_publique.startswith("https://"):
         raise ErreurConfiguration("« application.hsts » exige que « application.url_publique » soit en https.")
     if not base["chemin"].strip():
@@ -206,7 +282,8 @@ def charger_configuration(env: Mapping[str, str] | None = None) -> Configuration
         cle_secrete=cle_octets,
         url_publique=url_publique,
         origines_supplementaires=supplementaires,
-        proxy_de_confiance=application["proxy_de_confiance"],
+        en_ligne=application["en_ligne"],
+        adresses_proxy=adresses_proxy,
         hsts=application["hsts"],
         chemin_base=Path(base["chemin"]),
         tolerance_qr_minutes=emargement["tolerance_qr_minutes"],

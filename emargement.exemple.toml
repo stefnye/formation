@@ -11,8 +11,16 @@
 # Autres origines acceptées pour les formulaires (ex. le formateur sur http://localhost:8000).
 origines_supplementaires = []
 
-# Lire l'en-tête X-Forwarded-For (à n'activer que derrière un proxy inverse de confiance).
-proxy_de_confiance = false
+# Mise en ligne sur Internet : refuse de démarrer avec une configuration de test. Avec true, il faut
+# url_publique et les autres origines en https (ni localhost ni adresse privée), hsts = true et
+# adresses_proxy non vide.
+en_ligne = false
+
+# Adresses ou réseaux des proxys inverses de confiance. L'en-tête X-Forwarded-For (adresse du
+# visiteur) n'est lu que si la connexion vient d'une de ces adresses. Vide en usage local.
+# Exemple derrière un proxy (réseau Docker à adapter) :
+# adresses_proxy = ["172.30.0.0/24"]
+adresses_proxy = []
 
 # Activer HSTS (exige une url_publique en https ; à activer une fois HTTPS en place).
 hsts = false
