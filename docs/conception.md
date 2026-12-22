@@ -3250,3 +3250,101 @@ Aucune tâche corrective pour M6b et M3 en dehors de M3b, M3c et M6c.
 | 6 | **M11** | opus-architecte avec le formateur | `docs/conception.md` | — | critères C1 à C7, dont `X-Forwarded-For` falsifié à travers Caddy (décision 3) |
 
 Pourquoi cet ordre : la vague 1 a des fichiers deux à deux disjoints ; M3b suit M13 (`app/main.py`) ; M9 suit M3c (`tests/conftest.py`) et M1c (la mesure du flot doit être tenue avant d'ajouter le calcul de l'appareil reconnu) ; M12 dépend du lanceur et de `/sante`. Mise en ligne seulement après M11 sans bloquant ouvert ; **B2 reste ouvert jusqu'à M1c mesurée**.
+
+### 15.16 Configuration du lint (LINT-1, opus-architecte, 2026-12-22, sur 03ea4c3)
+
+Accord du formateur (2026-12-22) : opus-architecte valide la configuration, puis sonnet-developpeur corrige (LINT-2), sonnet-testeur corrige `tests/e2e/` (LINT-2e), puis haiku-lint refait l'analyse (LINT-3). Entrée : rapport de haiku-lint sur 1d8fcc7 (320 constats sans configuration, ruff 0.17.8 hors dépôt). Analyse rejouée par Opus sur 03ea4c3 (même résultat : 320 constats, app 103, tests 217) ; `--show-settings` confirme que l'ensemble par défaut de 0.17.8 compte environ 400 règles (dont PYI, UP, F, RUF, PLE, B, SIM, PLW, FURB, BLE001, mais seulement trois règles S : S102, S110, S112).
+
+#### 15.16.1 Configuration retenue : `ruff.toml` à la racine
+
+Fichier d'outil seul : ruff reste hors dépôt et hors `.venv`, aucune dépendance ajoutée (`tests/test_dependances.py` inchangé). Chaque choix est commenté dans le fichier ; en résumé :
+
+| Choix | Pourquoi |
+|---|---|
+| Ensemble par défaut de 0.17.8 + `extend-select = ["S", "E4", "E731"]` | S (bandit) en entier : c'est la famille de sécurité, presque absente par défaut ; E402 et E731 : les `noqa` du dépôt les visent déjà (sinon 50 RUF100 trompeurs) |
+| `ignore = ["UP017"]` (seule règle ignorée partout) | style pur, `timezone.utc` reste valide en 3.11 ; 66 réécritures dans plus de 35 fichiers, dont ceux de la vague 1, pour aucun gain |
+| `unfixable = ["SIM118"]` | vérifié : sur un `sqlite3.Row`, `"id" in ligne` porte sur les **valeurs** (`False`) et `"id" in ligne.keys()` sur les clés (`True`) ; l'autofix de `app/securite/sessions.py:95` serait faux |
+| `extend-immutable-calls = fastapi.Depends, Form, File` | les 79 B008 (76 `Depends`, 2 `Form`, 1 `File`, dont 2 dans `tests/securite/test_dependances.py`) sont la forme documentée de FastAPI ; tout autre appel en valeur par défaut reste signalé |
+| `target-version = "py311"`, `line-length = 120` | `requires-python = ">=3.11"` ; largeur réelle du code (E501 inactive : la valeur ne règle que I001 ; 21 I001 à 88, 14 à 120) |
+| `known-first-party = ["app", "tests"]` | tri des imports conforme à la structure du dépôt |
+| `tests/**` : S101, S311, S608, S104, S105-S107, RUF059, SIM102, SIM117, FURB167 | `assert` de pytest ; aléa graine des données ; SQL de comptage sur noms de tables fixes du test (le SQL de l'application reste sous S608 **et** sous la garde M6) ; `0.0.0.0` donnée refusée ; secrets factices ; style des scénarios |
+
+Refusé dans la proposition de haiku-lint : **ignorer PLE2502 et PLE2515 dans `tests/**`**. Vérifié ligne par ligne : les caractères (U+202E, U+200B, U+E000, U+0378) sont tous dans des chaînes de données refusées ; mais un caractère bidirectionnel littéral peut masquer du code (« Trojan Source ») dans n'importe quel fichier relu. Ils sont réécrits en séquences `\u202e`, `\u200b`, `\ue000`, `\u0378` : même valeur, règles actives partout. Refusé aussi : **ignorer BLE001 dans `tests/e2e/**`** (`noqa` par ligne, comme dans `app/` et `tests/securite/test_attente.py`).
+
+Vérifications des points douteux : B008 relus par échantillonnage (`routes/auth.py`, `routes/parametres.py` 125-126 et 173, `securite/dependances.py`) : tous des marqueurs FastAPI. B023 (`test_auth.py:688`, `test_kiosque.py:1084`, `test_attente.py:109`) : lambdas appelées dans l'itération (`vite`, `dans_un_fil` suivi de `assert not fil.is_alive()`), donc sans effet aujourd'hui ; corrigées par liaison (`lambda client=client: ...`) parce que celle de `test_attente.py` tourne dans un fil et deviendrait fausse si l'attente changeait. F811 (`tests/e2e/test_cloture_etape4_navigateur.py:93,141,196`) : fixtures importées d'un autre module de test puis demandées en paramètre ; faux positif, `noqa: F811` documenté (F811 reste active : elle détecte un test masqué par un homonyme). F401 `from app import db` (`tests/routes/test_auth.py:12`, `tests/routes/test_public.py:19`) : aucun usage de `db` dans ces fichiers et aucun effet de bord (`app.main` importe déjà `app.db`) : import mort. `champ_signature` (`test_public.py:34`) est une fonction de `tests/conftest.py`, pas une fixture : import mort. ISC004 (`test_parametres.py:371,373`, `test_gabarits_formulaires.py:82`) : concaténations voulues (phrases longues), aucune virgule manquante ; parenthésées pour rendre l'intention visible. S608 de `app/modeles/demi_journees.py` (62, 100, 107, 137, 164) : fragments constants du module (`_COLONNES`, `_ORDRE`, `_EMARGEMENT_EXISTE`), acceptés par la garde M6 qui résout les constantes ; `noqa` documenté par ligne (essai hors dépôt : la directive sur la ligne signalée suffit).
+
+#### 15.16.2 Décisions BLE001 (`app/`) et S110
+
+- **BLE001, `app/services/purge.py:87,104`, `app/tache_purge.py:65,80` : `noqa` documenté.** Vérifié : les quatre captures appellent `purge._journaliser_echec`, qui ne journalise que `type(erreur).__name__`, sans `exc_info` ni texte d'exception (un texte SQLite peut citer une valeur) : aucune donnée personnelle. La capture large est voulue (G10 : un échec de purge ne doit jamais empêcher de servir ; la boucle ne meurt pas) et s'arrête à `Exception` (l'arrêt et l'annulation passent). Forme : `# noqa: BLE001 - <raison existante> ; seul le nom de classe est journalisé`, comme `images_entete.py` et `pdf.py`.
+- **S110, `tests/securite/test_attente.py:194` : `noqa` documenté, ajouté à celui de BLE001 de la même ligne** (`# noqa: BLE001, S110 - la déconnexion peut remonter sous forme d'exception`). Le test vise l'état de la salle d'attente après une déconnexion du client, pas l'exception elle-même ; journaliser dans un test serait contraire à `hygiene_sortie`. Fichier de M1c : la correction est faite par M1c (15.16.4), qui peut aussi restreindre le type d'exception s'il l'identifie.
+- Autres règles S gardées actives dans les tests, `noqa` par ligne : S103 (`tests/test_db.py:534`, droits choisis par le test), S314 (`tests/services/test_qr.py:59`, SVG produit par l'application dans le test), S310 (`tests/e2e/test_hygiene_e2e.py:112`, URL du serveur de test local).
+
+#### 15.16.3 Test de cohérence de `ruff.toml` : aucun
+
+Pas de test dans le dépôt : ruff n'est pas installé dans `.venv` (choix du formateur, haiku-lint), un test serait toujours sauté (jamais compté vert) ou exigerait une dépendance. La règle « un fichier modèle est accepté par le code qui le lit » vise les fichiers lus par l'application ; `ruff.toml` n'est lu que par ruff, et sa validité est prouvée à chaque analyse : haiku-lint vérifie par `--show-settings` que `Settings path` est `ruff.toml` du dépôt et le cite dans son rapport. Toute modification de `ruff.toml` est relue par opus-architecte (une règle de sécurité ignorée se verrait dans le diff).
+
+#### 15.16.4 Constats restants avec cette configuration (sur 03ea4c3)
+
+**120 constats** (contre 320) : `app/` **23**, `tests/` **97** (dont `tests/e2e/` 46). Liste complète : `scratchpad/lint1/lint1_restants.txt`. Répartition :
+
+| Lot | Agent | Constats | Quand |
+|---|---|---|---|
+| Vague 1 de R7b (15.15.8), fichiers de M1c, M3c, M13 | sonnet-developpeur, dans ces tâches | 12 | dans M1c, M3c, M13 (critère ajouté) |
+| **LINT-2** | sonnet-developpeur | 17 (`app/`) + 45 (`tests/` hors e2e et hors vague 1) = 62 | en parallèle de la vague 1 (fichiers disjoints), avant M9 |
+| **LINT-2e** | sonnet-testeur | 46 (`tests/e2e/`) | en parallèle de LINT-2 et de la vague 1 (fichiers disjoints) |
+
+Constats laissés aux tâches de la vague 1 (critère ajouté à chacune : `ruff check` sans constat sur ses fichiers, mêmes consignes que LINT-2) :
+- **M1c** : `app/securite/attente.py:27` UP012 ; `tests/securite/test_attente.py:10` F401 `time`, `:109` B023 (`lambda chemin=chemin: ...`), `:194` S110 (15.16.2).
+- **M3c** : `app/securite/entetes.py:51` PIE810 (`startswith` avec un tuple), `:65` UP012 ; `tests/securite/test_entetes.py:1` I001 ; `tests/conftest.py:3` I001.
+- **M13** : `app/main.py:3` I001 ; `app/securite/hotes.py:14` F401 `Message`, `:20` UP012 ; `tests/test_main.py:3` I001 (`tests/securite/test_hotes.py` : aucun).
+- **M6c** : aucun constat dans ses fichiers.
+Si l'une de ces tâches est déjà en cours quand la consigne arrive, ses constats passent dans **LINT-2b** (sonnet-developpeur, mêmes consignes), après la fin de toute la vague 1.
+
+#### 15.16.5 Fiche LINT-2 (sonnet-developpeur)
+
+Fichiers (et seulement eux ; tout autre fichier : arrêt et `docs/blocages.md` avant) et constats exacts :
+
+`app/` (17) :
+- `app/config.py:17`, `app/horloge.py:10`, `app/services/affichage.py:12`, `app/securite/compte_initial.py:12` : UP035 (import depuis `collections.abc`).
+- `app/routes/formations.py:7`, `app/routes/kiosque.py:16` : I001.
+- `app/modeles/images_entete.py:14` : RUF022 (tri de `__all__`).
+- `app/modeles/demi_journees.py:62,100,107,137,164` : S608 → `# noqa: S608 - fragments constants du module, garde M6 (tests/securite/test_sql_parametre.py)` ; aucune réécriture des requêtes.
+- `app/securite/sessions.py:95` : SIM118 → `# noqa: SIM118 - sqlite3.Row : « in » porte sur les valeurs, keys() est requis` ; **ne jamais appliquer la suggestion**.
+- `app/services/purge.py:87,104`, `app/tache_purge.py:65,80` : BLE001 → `noqa` documenté (15.16.2), raison existante conservée.
+
+`tests/` hors e2e (45) :
+- I001 : `tests/routes/test_auth.py:3`, `tests/routes/test_emargements.py:7`, `tests/routes/test_exports.py:7`, `tests/routes/test_kiosque.py:8`, `tests/securite/test_mots_de_passe.py:1`, `tests/test_db.py:81` (avec E401 de la même ligne : `import os` et `import stat` séparés).
+- F401 : `tests/routes/test_auth.py:12` (`app.db`), `tests/routes/test_demi_journees.py:4`, `tests/routes/test_emargements.py:10,14 (×2),18`, `tests/routes/test_parametres.py:15`, `tests/routes/test_public.py:19,21,25,34`, `tests/services/test_emargement.py:4`, `tests/services/test_qr.py:7`, `tests/test_hygiene_sortie.py:12`.
+- F841 : `tests/routes/test_auth.py:358` (`with TestClient(...):` sans `as`, le contexte reste ouvert), `tests/routes/test_public.py:524` (appel gardé, affectation retirée).
+- F541 : `tests/routes/test_kiosque.py:325`.
+- B023 : `tests/routes/test_auth.py:688`, `tests/routes/test_kiosque.py:1084` → liaison par argument par défaut (`lambda client=client: ...`).
+- B017 : `tests/modeles/test_parametres.py:116`, `tests/services/test_purge.py:569` → `pytest.raises(dataclasses.FrozenInstanceError)` (vérifié : `@dataclass(frozen=True)` dans `app/modeles/parametres.py` et `app/services/purge.py`).
+- PLE2502, PLE2515 → séquences d'échappement, même valeur : `tests/routes/test_candidats.py:52` (`\u202e`), `tests/routes/test_formations.py:55` (`\u202e`), `:56` (`\u200b`), `:350` (`\u202e`), `tests/routes/test_parametres.py:217` (`\u202e`), `:218` (`\u200b`), `:263` (`\u202e`), `tests/services/test_saisie.py:66` (`\u202e`, `\u200b`, et aussi `\ue000`, `\u0378`, non signalés mais invisibles).
+- ISC004 : `tests/routes/test_parametres.py:371,373`, `tests/securite/test_gabarits_formulaires.py:82` → concaténation entre parenthèses, texte inchangé.
+- SIM114 : `tests/securite/test_ecriture_emargements.py:117` → `# noqa: SIM114 - branches distinctes du détecteur, gardées séparées` (garde : une branche, un témoin).
+- FLY002 : `tests/securite/test_images_entete_garde.py:284` → chaîne littérale `"x = 'SELECT nature, largeur, hauteur FROM images_entete'"` (valeur identique, vérifiée avant de remplacer).
+- RUF012 : `tests/services/test_images_entete.py:748` → `tranches: ClassVar[list] = []` (attribut de classe voulu de l'espion).
+- S314 : `tests/services/test_qr.py:59` → `# noqa: S314 - SVG produit par l'application dans le test, jamais une donnée extérieure`.
+- S103 : `tests/test_db.py:534` → `# noqa: S103 - droits choisis par le test (dossier existant non modifié)`.
+
+Consignes :
+- **Aucune correction automatique non relue** : `ruff check --fix` permis seulement avec `--select I001,UP035,F541,E401,RUF022` et la liste des fichiers ci-dessus, jamais `--unsafe-fixes`, diff relu en entier avant commit ; tout le reste à la main (F401 compris, après lecture de chaque import). SIM118 : jamais. `ruff format` : jamais.
+- Aucun changement de comportement : ni requête, ni message, ni valeur de test. Preuve : `python3 -m pytest --collect-only -q` sur les fichiers de tests modifiés, **identique** avant et après (mêmes identifiants, paramètres d'échappement compris).
+- Critères : `ruff check --no-cache --output-format concise app tests` (configuration du dépôt) ne montre plus aucun des 62 constats ; restent seulement ceux de 15.16.4 (vague 1) et de `tests/e2e/` ; suite complète `-rs` verte avec les nombres de passés et sautés cités ; pas de `-m navigateur` requis (ni en-tête, ni cookie, ni formulaire touchés) ; `hygiene_sortie` inchangée.
+- Tests lancés seulement quand M6c ne met pas `.venv` à jour (15.15.8).
+- Commit par chemins explicites (règle L3), message « LINT-2 : corrections du lint (app, tests) ».
+- Relecture Opus : diff de `app/securite/compte_initial.py`, `app/securite/sessions.py`, `app/routes/kiosque.py`, des `noqa` de sécurité et des fichiers de gardes (`test_ecriture_emargements.py`, `test_images_entete_garde.py`, `test_hygiene_sortie.py`).
+
+Ordre : LINT-2 commence quand le coordinateur le décide, en parallèle de la vague 1 (aucun fichier commun) ; il **doit être terminé avant M9** (`app/routes/kiosque.py`, `tests/routes/test_auth.py`, `tests/routes/test_kiosque.py` sont des fichiers probables de M9) et avant M3b (aucun fichier commun, mais même relecture R7c).
+
+#### 15.16.6 Fiche LINT-2e (sonnet-testeur, `tests/e2e/` seulement)
+
+- RUF100 (34) : retirer **uniquement** le code `E402` signalé (ruff ne signale plus E402 après `pytest.importorskip`), garder les autres codes de la directive (`F401` des fixtures importées) : `conftest.py:28,30,31,32` ; `test_cloture_etape4_navigateur.py:17,19,20,25` ; `test_connexion_navigateur.py:15` ; `test_emargement_navigateur.py:22,23,25,26,27` ; `test_gestion_formations_navigateur.py:19,21,22` ; `test_kiosque_navigateur.py:16,18,19,20` ; `test_parametres_images_navigateur.py:25,26,28,36,42,43,50,56` ; `test_purge_navigateur.py:32,34,44,53,54`.
+- I001 : `conftest.py:28`, `test_export_pdf_navigateur.py:22` (relire : rien avant `pytest.importorskip` ne doit être déplacé).
+- BLE001 : `conftest.py:280,316`, `test_parametres_images_navigateur.py:71` → `# noqa: BLE001 - navigateur absent ou non lançable : test sauté, jamais compté vert`.
+- F811 : `test_cloture_etape4_navigateur.py:93,141,196` → `# noqa: F811 - fixture importée, demandée en paramètre`.
+- S310 : `test_hygiene_e2e.py:112` → `# noqa: S310 - URL du serveur de test local (http)`.
+- UP037 : `test_export_pdf_navigateur.py:85` (le module a `from __future__ import annotations`) ; RUF015 : `test_connexion_navigateur.py:35` ; RUF007 : `test_emargement_navigateur.py:137` (`itertools.pairwise`).
+- Critères : plus aucun constat dans `tests/e2e/` ; `--collect-only` identique avant et après ; `-m navigateur -rs` lancé, nombres de passés et sautés cités (un saut n'est pas vert). Commit par chemins explicites.
+
+Ensuite **LINT-3** (haiku-lint) : nouvelle analyse complète avec la configuration du dépôt ; attendu : 0 constat après LINT-2, LINT-2e et la vague 1 (ou LINT-2b).

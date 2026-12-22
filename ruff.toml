@@ -1,0 +1,47 @@
+# Configuration de ruff (lint), validée par opus-architecte (LINT-1, docs/conception.md §15.16).
+# ruff n'est pas une dépendance du projet : il est installé hors du dépôt, version figée 0.17.8
+# (voir .claude/agents/haiku-lint.md). Une autre version de ruff change l'ensemble des règles par
+# défaut : elle se décide par opus-architecte, avec une nouvelle analyse complète.
+# Règle de base : les règles de sécurité (S, PLE2502, PLE2515, BLE001) ne sont jamais ignorées
+# globalement ; une exception se justifie ligne par ligne (`# noqa: <règle> - <raison>`).
+
+# Même minimum que `requires-python` de pyproject.toml.
+target-version = "py311"
+# Largeur réelle du code du dépôt ; E501 n'est pas activée : la valeur ne sert qu'au tri des imports (I001).
+line-length = 120
+
+[lint]
+# Ensemble par défaut de ruff 0.17.8, complété par :
+# - S (bandit) en entier : contrôles de sécurité (SQL construit, exec, désérialisation, liaison, etc.) ;
+# - E4 (E401, E402) et E731 : les commentaires `noqa: E402` et `noqa: E731` du dépôt visent ces règles ;
+#   sans elles, RUF100 les signale comme inutiles alors qu'ils documentent un choix.
+extend-select = ["S", "E4", "E731"]
+# UP017 (`timezone.utc` -> `datetime.UTC`) : style pur, `timezone.utc` reste valide en 3.11 ; la réécriture
+# toucherait plus de 35 fichiers, dont ceux des tâches en cours, sans aucun gain de correction ni de sécurité.
+ignore = ["UP017"]
+# SIM118 : `cle in ligne.keys()` sur un `sqlite3.Row` n'est pas équivalent à `cle in ligne` (l'appartenance
+# porte sur les valeurs) ; la correction automatique serait fausse (app/securite/sessions.py).
+unfixable = ["SIM118"]
+
+[lint.flake8-bugbear]
+# B008 : `Depends`, `Form` et `File` en valeur par défaut sont la forme documentée de FastAPI (marqueurs
+# lus par FastAPI, jamais appelés comme valeur partagée) ; tout autre appel en valeur par défaut reste signalé.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Form", "fastapi.File"]
+
+[lint.isort]
+known-first-party = ["app", "tests"]
+
+[lint.per-file-ignores]
+# Dans les tests seulement :
+# - S101 : `assert` est le mécanisme de pytest ;
+# - S311 : `random.Random(graine)` fabrique des données de test reproductibles, jamais un secret ;
+# - S608 : SQL des tests construit sur des noms de tables fixes du test (comptages, instantanés) ; le SQL de
+#   l'application reste sous S608 et sous la garde M6 (tests/securite/test_sql_parametre.py) ;
+# - S104 : "0.0.0.0" est une donnée d'entrée refusée ou une adresse de serveur de test local ;
+# - S105, S106, S107 : mots de passe et secrets factices des tests (listés dans INTERDITS_DANS_LES_JOURNAUX) ;
+# - RUF059 : éléments dépaquetés inutilisés, gardés pour lire la forme du résultat ;
+# - SIM102, SIM117 : `if` et `with` imbriqués gardés quand chaque niveau porte une étape lisible du scénario ;
+# - FURB167 : `re.S`, `re.I` abrégés dans les motifs d'assertion.
+# Les caractères invisibles des données de test (PLE2502, PLE2515) sont écrits en séquences `\uXXXX`,
+# jamais ignorés ; BLE001, S110 et les autres règles S restent actives dans les tests (noqa ligne par ligne).
+"tests/**" = ["S101", "S311", "S608", "S104", "S105", "S106", "S107", "RUF059", "SIM102", "SIM117", "FURB167"]
