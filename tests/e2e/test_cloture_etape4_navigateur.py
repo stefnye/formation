@@ -18,11 +18,9 @@ from playwright.sync_api import expect  # noqa: E402
 
 from tests.e2e.conftest import connecter_en_mode_normal  # noqa: E402
 from tests.e2e.test_emargement_navigateur import (  # noqa: E402,F401  (fixtures importées : `telephone`)
-    GRAND_TRACE,
     heure_de_seance,
     preparer_seance_ouverte,
     telephone,
-    tracer_au_doigt,
 )
 from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402,F401  (fixtures : `formateur`, `suivi`)
     Suivi,
@@ -86,43 +84,37 @@ def verifier_mention(page, largeur_max=None):
     assert geometrie["fs"] >= 12, geometrie  # lisible
 
 
-# --- 1. page « Accès refusé » sur téléphone ---------------------------------------------------------
+# --- 1. page « Adresse non reconnue » (hôte refusé) sur téléphone ------------------------------------
 
 
 @pytest.mark.parametrize("site_reseau_local", ["divergent"], indirect=True)
 @pytest.mark.parametrize("viewport", [None, {"width": 360, "height": 640}], ids=["pixel7", "360x640"])
-def test_page_acces_refuse_sur_telephone_feuille_de_style_appliquee_sans_defilement_horizontal(
+def test_page_hote_refuse_sur_telephone_autonome_lisible_sans_defilement_horizontal(
     site_reseau_local, chromium_reseau, telephone, hygiene_e2e, viewport
 ):
-    """`url_publique` différente de l'adresse ouverte : le POST est refusé par le middleware (403)."""
+    """`url_publique` différente de l'adresse ouverte : refus dès le GET (T11, conception 15.12.6, point 1).
+
+    La page est autonome (aucune ressource : la feuille de style serait demandée à l'hôte refusé), lisible sur
+    téléphone grâce à la balise viewport, et ne montre ni nom de candidat ni zone de signature.
+    """
     site = site_reseau_local
     url_affichee = preparer_seance_ouverte(chromium_reseau, site, hygiene_e2e)
-    contexte, page, _ = telephone(viewport)
+    url_telephone = site.origine_reseau + url_affichee[len(site.origine):]
+    hygiene_e2e.append(site.origine_reseau.split("//", 1)[1].rsplit(":", 1)[0])  # l'hôte refusé n'est jamais journalisé
+    contexte, page, observateur = telephone(viewport)
     suivi_page = Observateur(page)
-    page.goto(site.origine_reseau + url_affichee[len(site.origine):])
-    page.get_by_role("link", name="DUPONT M.").click()
-    tracer_au_doigt(contexte, page, GRAND_TRACE)
-    with page.expect_response(lambda r: r.request.method == "POST") as info:
-        page.get_by_role("button", name="Valider ma signature").tap()
-    assert info.value.status == 403
-    expect(page.get_by_role("heading", name="Erreur 403")).to_be_visible()
-    expect(page.get_by_text("Si le problème persiste, prévenez le formateur.")).to_be_visible()
 
-    # La feuille de style est chargée (200 ou 304 : revalidation légitime) et appliquée : la désactiver change l'apparence.
-    feuilles = [r for r in suivi_page.reponses if r[1].endswith("/static/css/style.css")]
-    assert feuilles and all(statut in (200, 304) for _, _, statut in feuilles), feuilles
-    assert page.evaluate("document.styleSheets.length") >= 1
-    avec = page.evaluate(
-        "() => { const s = getComputedStyle(document.body), h = getComputedStyle(document.querySelector('h1'));"
-        " return [s.fontFamily, s.backgroundColor, s.color, h.fontSize, h.color].join('|'); }"
-    )
-    page.evaluate("[...document.styleSheets].forEach(s => { s.disabled = true; })")
-    sans = page.evaluate(
-        "() => { const s = getComputedStyle(document.body), h = getComputedStyle(document.querySelector('h1'));"
-        " return [s.fontFamily, s.backgroundColor, s.color, h.fontSize, h.color].join('|'); }"
-    )
-    assert avec != sans, "la feuille de style n'a aucun effet sur la page 403"
-    page.evaluate("[...document.styleSheets].forEach(s => { s.disabled = false; })")
+    reponse = page.goto(url_telephone)
+    assert reponse.status == 400
+    assert reponse.headers["cache-control"] == "no-store"
+    expect(page.get_by_role("heading", name="Adresse non reconnue")).to_be_visible()
+    expect(page.get_by_text("prévenez le formateur")).to_be_visible()
+    assert page.evaluate("document.documentElement.lang") == "fr"
+
+    # Aucune requête autre que le document : en particulier aucune vers /static/ (aucune ressource dans la page).
+    assert [r.url for r in observateur.requetes] == [url_telephone]
+    assert [r for r in suivi_page.reponses if "/static/" in r[1]] == []
+    assert page.locator("link, script, img, style, a[href], [src]").count() == 0
 
     # Balise viewport : la page n'est pas rendue en 980 px zoomée ; texte lisible, aucun défilement horizontal.
     largeur = viewport["width"] if viewport else page.evaluate("window.innerWidth")
@@ -130,6 +122,12 @@ def test_page_acces_refuse_sur_telephone_feuille_de_style_appliquee_sans_defilem
     assert page.evaluate("document.documentElement.scrollWidth") <= largeur
     assert page.evaluate("document.body.scrollWidth") <= largeur
     assert page.evaluate("parseFloat(getComputedStyle(document.querySelector('p')).fontSize)") >= 14
+
+    # Rien d'autre : ni nom de candidat, ni zone de signature, ni cookie, ni erreur.
+    contenu = page.content()
+    for nom in ("DUPONT", "MARTIN", "Marie", "Paul"):
+        assert nom not in contenu
+    assert page.locator("canvas").count() == 0
     assert suivi_page.erreurs_csp() == []
     assert suivi_page.erreurs_page == []
     assert contexte.cookies() == []

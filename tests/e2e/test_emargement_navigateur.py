@@ -10,6 +10,7 @@ Si l'adresse n'est pas joignable, la fixture `site_reseau_local` saute le test :
 
 from __future__ import annotations
 
+import html
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -275,12 +276,13 @@ def test_page_de_signature_a_360_x_640(site_reseau_local, chromium_reseau, telep
 
 
 @pytest.mark.parametrize("site_reseau_local", ["divergent"], indirect=True)
-def test_contre_epreuve_url_publique_differente_le_post_du_telephone_est_refuse(
+def test_contre_epreuve_url_publique_differente_le_telephone_est_refuse_des_le_get(
     site_reseau_local, chromium_reseau, telephone, hygiene_e2e
 ):
-    """`url_publique` = localhost alors que le téléphone utilise `http://<A>:<port>` : le POST est refusé (403).
+    """`url_publique` = localhost alors que le téléphone utilise `http://<A>:<port>` : refus dès le GET (400).
 
-    Prouve que le contrôle `Origin` accepte le téléphone du nominal *parce que* `url_publique` correspond.
+    Contre-épreuve du nominal : le téléphone n'est accepté que parce que l'hôte et l'origine de l'adresse ouverte
+    correspondent à la configuration (T11, conception 15.12.6, point 2). Page française, aucun nom de candidat.
     """
     site = site_reseau_local
     assert site.url_publique == site.origine and site.origine_reseau != site.origine
@@ -289,19 +291,125 @@ def test_contre_epreuve_url_publique_differente_le_post_du_telephone_est_refuse(
     url_affichee = preparer_seance_ouverte(chromium_reseau, site, hygiene_e2e)
     assert url_affichee.startswith(site.origine + "/e/")
     url_telephone = site.origine_reseau + url_affichee[len(site.origine):]
+    hygiene_e2e.append(site.origine_reseau.split("//", 1)[1].rsplit(":", 1)[0])  # l'hôte refusé n'est jamais journalisé
 
     contexte, page, observateur = telephone()
-    page.goto(url_telephone)  # un GET n'est pas soumis au contrôle Origin : la liste s'affiche
-    assert page.evaluate("window.isSecureContext") is False
+    reponse = page.goto(url_telephone)
     assert page.evaluate("location.origin") == site.origine_reseau
+    assert reponse.status == 400
+    expect(page.get_by_role("heading", name="Adresse non reconnue")).to_be_visible()
+    expect(page.get_by_text("prévenez le formateur")).to_be_visible()
+    assert page.evaluate("document.documentElement.lang") == "fr"
+    contenu = page.content()
+    for nom in ("DUPONT", "MARTIN", "Marie", "Paul"):
+        assert nom not in contenu
+    assert page.locator("a.libelle-public").count() == 0 and page.locator("canvas").count() == 0
+    assert observateur.posts() == []
+    assert emargements_en_base(site) == []
+    assert contexte.cookies() == []
+
+
+# --- 3. POST inter-site sur le site nominal ------------------------------------------------------------
+
+ORIGINE_TIERCE = "http://tiers.test"
+
+
+def _page_tierce(action: str, csrf: str, signature: str) -> str:
+    """Page d'un site tiers : un formulaire qui poste vers l'application, avec un jeton CSRF et une signature valides."""
+    return (
+        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Site tiers</title>"
+        f'<form id="piege" method="post" action="{html.escape(action)}">'
+        f'<input type="hidden" name="csrf" value="{html.escape(csrf)}">'
+        f'<input type="hidden" name="signature" value="{html.escape(signature)}">'
+        '<button type="submit" id="envoyer">Gagnez un cadeau</button></form></html>'
+    )
+
+
+def test_post_inter_site_refuse_par_origin_puis_temoin_positif_depuis_la_page_legitime(
+    site_reseau_local, chromium_reseau, telephone, hygiene_e2e
+):
+    """Un formulaire servi par un site tiers poste vers la signature : refusé par le contrôle `Origin` (403).
+
+    Le jeton CSRF de cette route est signé et sans cookie : un tiers peut l'obtenir, `Origin` est la seule garde.
+    Témoin positif : la même charge utile (même jeton CSRF, même signature) postée depuis la page légitime est
+    acceptée, donc seul `Origin` refusait (T11, conception 15.12.2 et 15.12.6, point 3).
+    """
+    from app.securite.entetes import _page_erreur
+
+    site = site_reseau_local
+    hygiene_e2e.append("tiers.test")
+    url_qr = preparer_seance_ouverte(chromium_reseau, site, hygiene_e2e)
+    contexte, page, observateur = telephone()
+    page.goto(url_qr)
     page.get_by_role("link", name="DUPONT M.").click()
     tracer_au_doigt(contexte, page, GRAND_TRACE)
-    with page.expect_response(lambda r: r.request.method == "POST") as info:
-        page.get_by_role("button", name="Valider ma signature").tap()
-    assert info.value.status == 403
-    assert info.value.request.all_headers()["origin"] == site.origine_reseau
-    expect(page.get_by_role("heading", name="Erreur 403")).to_be_visible()  # la navigation vers la page d'erreur est finie
-    expect(page.get_by_text("prévenez le formateur")).to_be_visible()
+    expect(page.get_by_role("button", name="Valider ma signature")).to_be_enabled()
+    action = page.locator("#formulaire-signature").get_attribute("action")
+    cible = site.origine_reseau + action
+    csrf = page.locator("input[name=csrf]").input_value()
+    signature = page.evaluate("document.getElementById('zone-signature').toDataURL('image/png')")
+    assert csrf and signature.startswith("data:image/png;base64,")
+    page_signature = page.url
+
+    # Le site tiers (autre origine, sans réseau : la page est servie par l'interception) poste le formulaire.
+    page_tierce = contexte.new_page()
+    erreurs = Observateur(page_tierce)
+    contexte.route(ORIGINE_TIERCE + "/**", lambda route: route.fulfill(
+        status=200, content_type="text/html; charset=utf-8", body=_page_tierce(cible, csrf, signature)
+    ))
+    page_tierce.goto(ORIGINE_TIERCE + "/")
+    assert page_tierce.evaluate("location.origin") == ORIGINE_TIERCE
+    with page_tierce.expect_response(lambda r: r.request.method == "POST") as info:
+        page_tierce.locator("#envoyer").click()
+    reponse = info.value
+    assert reponse.request.all_headers()["origin"] == ORIGINE_TIERCE
+    assert reponse.status == 403
+    # Corps = page du middleware (constante), pas la page 403 de la route.
+    assert reponse.body() == _page_erreur(403, action)
+    assert reponse.headers["content-type"].startswith("text/html")
+    expect(page_tierce.get_by_role("heading", name="Erreur 403")).to_be_visible()
+    expect(page_tierce.get_by_text("prévenez le formateur")).to_be_visible()
+    assert page_tierce.url == cible
     assert emargements_en_base(site) == []
-    assert "Votre émargement est enregistré" not in page.content()
-    assert contexte.cookies() == []
+    assert erreurs.erreurs_page == []
+
+    page_tierce.wait_for_load_state("load")  # la feuille de style est chargée et appliquée
+    # Cette page est servie par l'hôte légitime : feuille de style 200 ou 304 et appliquée, viewport, pas de défilement.
+    feuilles = [r for r in erreurs.reponses if r[1].endswith("/static/css/style.css")]
+    assert feuilles and all(statut in (200, 304) for _, _, statut in feuilles), feuilles
+    avec = page_tierce.evaluate(_STYLE_PAGE)
+    page_tierce.evaluate("[...document.styleSheets].forEach(s => { s.disabled = true; })")
+    assert avec != page_tierce.evaluate(_STYLE_PAGE), "la feuille de style n'a aucun effet sur la page 403"
+    page_tierce.evaluate("[...document.styleSheets].forEach(s => { s.disabled = false; })")
+    largeur = page_tierce.evaluate("window.innerWidth")
+    assert page_tierce.evaluate("document.documentElement.clientWidth") == largeur
+    assert page_tierce.evaluate("document.documentElement.scrollWidth") <= largeur
+    assert page_tierce.evaluate("parseFloat(getComputedStyle(document.querySelector('p')).fontSize)") >= 14
+    assert [m for m in erreurs.erreurs_console if "Content Security Policy" in m or "Refused" in m] == []
+    page_tierce.close()
+
+    # Témoin positif : même jeton CSRF, même signature, même cible, mais postés depuis la page légitime.
+    page.evaluate(
+        """([action, csrf, signature]) => {
+            const f = document.createElement('form');
+            f.method = 'post'; f.action = action; f.id = 'temoin';
+            for (const [nom, valeur] of [['csrf', csrf], ['signature', signature]]) {
+                const i = document.createElement('input');
+                i.type = 'hidden'; i.name = nom; i.value = valeur; f.appendChild(i);
+            }
+            document.body.appendChild(f);
+            f.submit();
+        }""",
+        [cible, csrf, signature],
+    )
+    expect(page.get_by_text("Votre émargement est enregistré.")).to_be_visible()
+    (post_legitime,) = [r for r in observateur.posts() if r.url == cible]
+    assert post_legitime.all_headers()["origin"] == site.origine_reseau
+    assert page.url == f"{url_qr}/confirmation" and page_signature.startswith(url_qr)
+    assert [(n, m) for n, m, _ in emargements_en_base(site)] == [("DUPONT", "qr")]
+
+
+_STYLE_PAGE = (
+    "() => { const s = getComputedStyle(document.body), h = getComputedStyle(document.querySelector('h1'));"
+    " return [s.fontFamily, s.backgroundColor, s.color, h.fontSize, h.color].join('|'); }"
+)

@@ -135,6 +135,13 @@ INTERDITS_DANS_LES_JOURNAUX = (
     PRENOM_PURGE_TEST,
     FORMATION_RAPPEL_TEST,
     MARQUEUR_PURGE_OCTETS,
+    # Hôtes étrangers et marqueurs de requête de tests/securite/test_hotes.py et de T11 : jamais journalisés.
+    "evil.example",
+    "autre.example",
+    "troisieme.example",
+    "quatrieme.example",
+    "marqueur-entete-hote-test",
+    "tiers.test",
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
