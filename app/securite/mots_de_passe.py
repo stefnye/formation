@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import secrets
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -24,8 +26,27 @@ _HASHER = PasswordHasher(
 # 64 Mio par vérification : au plus 2 en parallèle.
 _SEMAPHORE = threading.BoundedSemaphore(2)
 
+# Attente maximale d'une place (M1, constat B2) : au-delà, `Occupe` et aucun calcul. Sans ce délai, un
+# flot de connexions occuperait tous les fils du pool (partagé avec l'émargement des candidats).
+DELAI_ATTENTE_S = 2.0
+
 # Hash factice pré-calculé (mot de passe aléatoire jeté) : temps identique pour un identifiant inconnu.
 _HASH_FACTICE = _HASHER.hash(secrets.token_urlsafe(32))
+
+
+class Occupe(Exception):
+    """Aucune place de calcul argon2 libre dans le délai : rien n'a été calculé ni vérifié."""
+
+
+@contextmanager
+def _place() -> Iterator[None]:
+    """Prend une place du sémaphore, sans attente prolongée ; lève `Occupe` si le délai est dépassé."""
+    if not _SEMAPHORE.acquire(timeout=DELAI_ATTENTE_S):
+        raise Occupe
+    try:
+        yield
+    finally:
+        _SEMAPHORE.release()
 
 
 class ErreurMotDePasse(ValueError):
@@ -33,15 +54,18 @@ class ErreurMotDePasse(ValueError):
 
 
 def hacher(mot_de_passe: str) -> str:
-    """Empreinte argon2id (sel aléatoire à chaque appel)."""
-    with _SEMAPHORE:
+    """Empreinte argon2id (sel aléatoire à chaque appel). Lève `Occupe` si aucune place n'est libre."""
+    with _place():
         return _HASHER.hash(mot_de_passe)
 
 
 def verifier(empreinte: str, mot_de_passe: str) -> bool:
-    """Vrai si le mot de passe correspond ; faux pour toute erreur de vérification ou empreinte invalide."""
+    """Vrai si le mot de passe correspond ; faux pour toute erreur de vérification ou empreinte invalide.
+
+    Lève `Occupe` (sans calcul) si aucune place n'est libre : ce n'est ni un succès ni un échec.
+    """
     try:
-        with _SEMAPHORE:
+        with _place():
             return _HASHER.verify(empreinte, mot_de_passe)
     except (VerificationError, InvalidHashError, UnicodeError):
         return False

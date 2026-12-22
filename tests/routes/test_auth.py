@@ -2,6 +2,8 @@
 
 import re
 import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from argon2 import PasswordHasher
@@ -501,3 +503,194 @@ def test_pas_de_rehachage_sans_necessite(navigateur, outils, monkeypatch):
     monkeypatch.setattr(modele_formateur, "remplacer_mot_de_passe_si_inchange", lambda *a, **k: appels.append(a))
     assert outils.se_connecter(navigateur).status_code == 303
     assert appels == []
+
+
+# --- M1 : service occupé (constat B2) : 503 sans calcul, tentative non comptée ---
+def lignes_tentatives(connexion, prefixe: str = "") -> int:
+    return connexion.execute("SELECT COUNT(*) FROM tentatives_connexion WHERE cle LIKE ?", (prefixe + "%",)).fetchone()[0]
+
+
+@contextmanager
+def places_prises(monkeypatch):
+    """Tient les deux places de calcul argon2, sans attente (délai ramené à 0)."""
+    monkeypatch.setattr(mots_de_passe, "DELAI_ATTENTE_S", 0.0)
+    pris = 0
+    try:
+        for _ in range(2):
+            assert mots_de_passe._SEMAPHORE.acquire(blocking=False)
+            pris += 1
+        yield
+    finally:
+        for _ in range(pris):
+            mots_de_passe._SEMAPHORE.release()
+
+
+@pytest.fixture
+def espion_calcul(monkeypatch):
+    appels = []
+    classe = type(mots_de_passe._HASHER)
+    verify, hash_ = classe.verify, classe.hash
+    monkeypatch.setattr(classe, "verify", lambda self, *a, **k: appels.append("verify") or verify(self, *a, **k))
+    monkeypatch.setattr(classe, "hash", lambda self, *a, **k: appels.append("hash") or hash_(self, *a, **k))
+    return appels
+
+
+def vite(fonction):
+    """Réponse d'un appel exécuté dans un fil ; échoue (sans bloquer le test) si l'appel attend une place."""
+    sortie, fil = sans_attendre(fonction)
+    assert sortie, "l'appel a attendu une place de calcul au lieu de répondre"
+    return sortie[0]
+
+
+def sans_attendre(fonction):
+    """Exécute `fonction` dans un fil ; renvoie (réponse, fil). Un fil encore actif = appel bloqué."""
+    sortie = []
+    fil = threading.Thread(target=lambda: sortie.append(fonction()), daemon=True)
+    fil.start()
+    fil.join(5)
+    return sortie, fil
+
+
+@pytest.mark.parametrize("identifiant", ["formateur-test", "personne-ne-porte-ce-nom"])
+def test_connexion_service_occupe_503_sans_calcul_ni_tentative(
+    navigateur, outils, connexion, monkeypatch, espion_calcul, identifiant
+):
+    """Mutations : acquisition bloquante (fil bloqué) ; calcul malgré le refus ; réservation non annulée."""
+    page = navigateur.get("/connexion")
+    donnees = {"identifiant": identifiant, "mot_de_passe": "mot-de-passe-initial-test", "csrf": outils.jeton_csrf(page.text)}
+    espion_calcul.clear()
+    with places_prises(monkeypatch):
+        sortie, fil = sans_attendre(lambda: navigateur.post("/connexion", data=donnees, follow_redirects=False))
+    fil.join(5)  # places rendues : un appel bloqué se termine ici, mais le test échoue ensuite
+    assert sortie and not fil.is_alive(), "la connexion a attendu une place au lieu de répondre 503"
+    reponse = sortie[0]
+    assert reponse.status_code == 503
+    assert "Service momentanément occupé" in reponse.text and 'name="identifiant"' in reponse.text  # chemin de retour
+    assert reponse.headers["retry-after"] == "5"
+    assert espion_calcul == []  # aucun calcul argon2
+    assert lignes_tentatives(connexion) == 0  # réservation annulée
+    assert cookies_de_session(reponse) == [] and sessions.NOM_COOKIE not in navigateur.cookies
+
+
+def test_connexion_503_ne_compte_pas_et_le_formateur_se_reconnecte_ensuite(navigateur, outils, connexion, monkeypatch):
+    """Six 503 (> seuil du compte, 5) ne bloquent pas ; mutation « réservation non annulée » -> 429."""
+    with places_prises(monkeypatch):
+        for _ in range(6):
+            assert vite(lambda: outils.se_connecter(navigateur)).status_code == 503
+        assert lignes_tentatives(connexion) == 0
+    reponse = outils.se_connecter(navigateur)  # charge passée
+    assert reponse.status_code == 303 and sessions.NOM_COOKIE in navigateur.cookies
+
+
+def test_connexion_503_n_epargne_pas_les_echecs_deja_comptes(navigateur, outils, connexion, monkeypatch):
+    """Seule la réservation du 503 est retirée : les deux échecs réels précédents restent comptés."""
+    for _ in range(2):
+        assert outils.se_connecter(navigateur, mot_de_passe="un-mauvais-mot-de-passe").status_code == 401
+    with places_prises(monkeypatch):
+        assert vite(lambda: outils.se_connecter(navigateur)).status_code == 503
+    assert lignes_tentatives(connexion, "compte:") == 2 and lignes_tentatives(connexion, "ip:") == 2
+
+
+def test_connexion_non_bloquee_hors_saturation_pages_et_entrees_hors_bornes(navigateur, outils, connexion, monkeypatch):
+    """Non-blocage : la page de connexion reste servie ; une entrée hors bornes reste un 401 (aucun calcul requis)."""
+    with places_prises(monkeypatch):
+        assert vite(lambda: navigateur.get("/connexion")).status_code == 200
+        assert vite(lambda: outils.se_connecter(navigateur, mot_de_passe="")).status_code == 401
+    assert lignes_tentatives(connexion, "compte:") == 1  # compté comme un échec, comme avant M1
+
+
+def test_rehachage_reporte_si_le_service_est_occupe(navigateur, outils, connexion, monkeypatch):
+    """La connexion réussit ; sans place de calcul, le rehachage attend la connexion suivante."""
+    faible = PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1).hash("mot-de-passe-initial-test")
+    connexion.execute("UPDATE formateur SET mot_de_passe_hash = ?", (faible,))
+
+    def occupe(_):
+        raise mots_de_passe.Occupe
+
+    monkeypatch.setattr(mots_de_passe, "hacher", occupe)
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert compte(connexion).mot_de_passe_hash == faible
+    monkeypatch.undo()
+    navigateur.post("/deconnexion", data={"csrf": outils.jeton_csrf(navigateur.get("/formateur/mot-de-passe").text)})
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert compte(connexion).mot_de_passe_hash != faible
+
+
+def test_changement_mdp_service_occupe_503_rien_modifie(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test, monkeypatch, espion_calcul
+):
+    c = navigateur_a_changer
+    jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    avant = compte(connexion)
+    cookie = c.cookies.get(sessions.NOM_COOKIE)
+    espion_calcul.clear()
+    with places_prises(monkeypatch):
+        sortie, fil = sans_attendre(
+            lambda: c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test))
+        )
+    fil.join(5)
+    assert sortie and not fil.is_alive()
+    reponse = sortie[0]
+    assert reponse.status_code == 503 and "Service momentanément occupé" in reponse.text
+    assert 'name="nouveau_mot_de_passe"' in reponse.text and reponse.headers["retry-after"] == "5"
+    assert espion_calcul == [] and lignes_tentatives(connexion) == 0
+    assert compte(connexion).mot_de_passe_hash == avant.mot_de_passe_hash and compte(connexion).doit_changer_mdp
+    assert c.cookies.get(sessions.NOM_COOKIE) == cookie and connexion.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+    # la charge est passée : le même formulaire aboutit
+    assert "Mot de passe modifié." in c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test)).text
+
+
+def test_changement_mdp_six_503_ne_bloquent_pas(navigateur_a_changer, outils, connexion, mots_de_passe_test, monkeypatch):
+    c = navigateur_a_changer
+    jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    with places_prises(monkeypatch):
+        for _ in range(6):
+            reponse = vite(lambda: c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test)))
+            assert reponse.status_code == 503
+    assert lignes_tentatives(connexion) == 0
+    assert "Mot de passe modifié." in c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test)).text
+
+
+def test_changement_mdp_occupe_au_hachage_503_ancien_mot_de_passe_conserve(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test, monkeypatch
+):
+    """L'ancien mot de passe était correct (réservation annulée) ; le nouveau ne peut pas être haché : rien n'est écrit."""
+    c = navigateur_a_changer
+    jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    avant = compte(connexion)
+
+    def occupe(_):
+        raise mots_de_passe.Occupe
+
+    monkeypatch.setattr(mots_de_passe, "hacher", occupe)
+    reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton, mots_de_passe_test))
+    assert reponse.status_code == 503 and "Service momentanément occupé" in reponse.text
+    assert compte(connexion).mot_de_passe_hash == avant.mot_de_passe_hash
+    assert lignes_tentatives(connexion) == 0 and connexion.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+
+
+def test_non_blocage_sans_session_session_expiree_cookie_invalide_pas_de_503(
+    navigateur_normal, navigateur, outils, connexion, monkeypatch, horloge_figee
+):
+    """Sous charge, les accès sans session valide gardent leur refus habituel (jamais 503) et ne touchent pas la limitation."""
+    chemin = "/formateur/mot-de-passe"
+    donnees = {"csrf": "x", "mot_de_passe_actuel": "a" * 14, "nouveau_mot_de_passe": "b" * 14, "confirmation": "b" * 14}
+    cookie_valide = navigateur_normal.cookies.get(sessions.NOM_COOKIE)
+    with places_prises(monkeypatch):
+        # cookie absent
+        absent = TestClient(navigateur.app, base_url="https://testserver")
+        # cookie invalide et démesuré
+        invalide = TestClient(navigateur.app, base_url="https://testserver")
+        invalide.cookies.set(sessions.NOM_COOKIE, "z" * 5000)
+        for client in (absent, invalide):
+            reponse = vite(lambda: client.post(chemin, data=donnees, follow_redirects=False))
+            assert reponse.status_code != 503 and reponse.status_code in (303, 401, 403)
+            statut_sans_session = reponse.status_code
+    assert lignes_tentatives(connexion) == 0
+    # session expirée : le temps passe au-delà de la durée de vie du cookie valide
+    horloge_figee(datetime.now(timezone.utc) + timedelta(days=2))
+    with places_prises(monkeypatch):
+        navigateur_normal.cookies.set(sessions.NOM_COOKIE, cookie_valide)
+        reponse = vite(lambda: navigateur_normal.post(chemin, data=donnees, follow_redirects=False))
+        assert reponse.status_code == statut_sans_session  # même refus qu'un client sans cookie
+    assert lignes_tentatives(connexion) == 0

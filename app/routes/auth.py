@@ -32,6 +32,10 @@ routeur = APIRouter()
 
 MESSAGE_ECHEC_CONNEXION = "Identifiant ou mot de passe incorrect."
 IDENTIFIANT_MAX = 64
+MESSAGE_OCCUPE = (
+    "Service momentanément occupé : rien n'a été vérifié et cette tentative n'est pas comptée. "
+    "Réessayez dans quelques secondes avec le même formulaire."
+)
 
 
 class _MotDePasseDejaModifie(Exception):
@@ -39,6 +43,13 @@ class _MotDePasseDejaModifie(Exception):
 
 
 # --- Connexion ---------------------------------------------------------------------------------
+
+
+def _avec_delai(reponse, status_code: int):
+    """Sur un 503, indique au client quand réessayer."""
+    if status_code == 503:
+        reponse.raw_headers.append((b"retry-after", b"5"))
+    return reponse
 
 
 def _page_connexion(request: Request, erreur: str | None = None, status_code: int = 200):
@@ -53,6 +64,7 @@ def _page_connexion(request: Request, erreur: str | None = None, status_code: in
         {"erreur": erreur, "csrf": csrf.champ_connexion(configuration.cle_secrete, cookie)},
         status_code=status_code,
     )
+    _avec_delai(reponse, status_code)
     reponse.set_cookie(
         csrf.NOM_COOKIE_CONNEXION,
         cookie,
@@ -105,15 +117,21 @@ def connexion(
 
     # 3. Vérification. Un seul calcul argon2 dans tous les cas (hash factice si l'identifiant est
     #    inconnu) : même durée, même message. Les entrées hors bornes sont des échecs sans calcul.
+    #    Plus de place de calcul libre (flot de connexions, B2) : 503 sans calcul, tentative non comptée.
     compte = modele_formateur.lire(base)
     reussite = False
-    if 0 < len(identifiant) <= IDENTIFIANT_MAX and 0 < len(mot_de_passe) <= mots_de_passe.LONGUEUR_MAX:
-        identifiant_connu = compte is not None and csrf.egaux(identifiant, compte.identifiant)
-        empreinte = compte.mot_de_passe_hash if identifiant_connu else None
-        if empreinte is not None:
-            reussite = mots_de_passe.verifier(empreinte, mot_de_passe)
-        else:
-            mots_de_passe.verifier_factice(mot_de_passe)
+    try:
+        if 0 < len(identifiant) <= IDENTIFIANT_MAX and 0 < len(mot_de_passe) <= mots_de_passe.LONGUEUR_MAX:
+            identifiant_connu = compte is not None and csrf.egaux(identifiant, compte.identifiant)
+            empreinte = compte.mot_de_passe_hash if identifiant_connu else None
+            if empreinte is not None:
+                reussite = mots_de_passe.verifier(empreinte, mot_de_passe)
+            else:
+                mots_de_passe.verifier_factice(mot_de_passe)
+    except mots_de_passe.Occupe:
+        limitation.abandonner_reservation(base, reservation)
+        journal.warning("Connexion refusée : service occupé")
+        return _page_connexion(request, MESSAGE_OCCUPE, status_code=503)
 
     if not reussite:  # l'échec est déjà enregistré par la réservation
         journal.info("Échec de connexion")
@@ -121,9 +139,12 @@ def connexion(
 
     # 4. Succès : rehachage éventuel, nouvelle session (le cookie présent avant la connexion
     #    n'est jamais réutilisé et sa session est supprimée), compteur « compte » remis à zéro.
-    nouvelle_empreinte = (
-        mots_de_passe.hacher(mot_de_passe) if mots_de_passe.a_rehacher(compte.mot_de_passe_hash) else None
-    )
+    nouvelle_empreinte = None
+    if mots_de_passe.a_rehacher(compte.mot_de_passe_hash):
+        try:
+            nouvelle_empreinte = mots_de_passe.hacher(mot_de_passe)
+        except mots_de_passe.Occupe:
+            journal.info("Rehachage reporté : service occupé")  # la connexion réussit, le rehachage aura lieu plus tard
     try:
         with db.transaction(base):
             # Relecture dans la transaction (BEGIN IMMEDIATE) : si le hash n'est plus celui qui a été
@@ -169,7 +190,7 @@ def _page_mot_de_passe(
     request: Request, jeton_csrf: str, etat: Etat, erreur: str | None = None, succes: str | None = None,
     status_code: int = 200,
 ):
-    return rendre(
+    return _avec_delai(rendre(
         request,
         "formateur/mot_de_passe.html",
         {
@@ -179,7 +200,7 @@ def _page_mot_de_passe(
             "obligatoire": etat is Etat.MOT_DE_PASSE_A_CHANGER,
         },
         status_code=status_code,
-    )
+    ), status_code)
 
 
 @routeur.get("/formateur/mot-de-passe")
@@ -211,7 +232,15 @@ def changer_mot_de_passe(
     def refuser(message: str, status_code: int = 400):
         return _page_mot_de_passe(request, contexte.csrf, contexte.etat, erreur=message, status_code=status_code)
 
-    if len(actuel) > mots_de_passe.LONGUEUR_MAX or not mots_de_passe.verifier(compte.mot_de_passe_hash, actuel):
+    try:
+        actuel_correct = len(actuel) <= mots_de_passe.LONGUEUR_MAX and mots_de_passe.verifier(
+            compte.mot_de_passe_hash, actuel
+        )
+    except mots_de_passe.Occupe:  # aucune vérification n'a eu lieu : tentative non comptée
+        limitation.abandonner_reservation(base, reservation)
+        journal.warning("Changement de mot de passe refusé : service occupé")
+        return refuser(MESSAGE_OCCUPE, status_code=503)
+    if not actuel_correct:
         # échec déjà enregistré par la réservation (compte comme un échec de connexion)
         journal.info("Échec de vérification du mot de passe actuel")
         return refuser("Mot de passe actuel incorrect.")
@@ -226,7 +255,11 @@ def changer_mot_de_passe(
     if nouveau == actuel:
         return refuser("Le nouveau mot de passe doit être différent du mot de passe actuel.")
 
-    empreinte = mots_de_passe.hacher(nouveau)
+    try:
+        empreinte = mots_de_passe.hacher(nouveau)
+    except mots_de_passe.Occupe:  # rien n'est écrit ; l'ancien mot de passe reste en vigueur
+        journal.warning("Changement de mot de passe refusé : service occupé")
+        return refuser(MESSAGE_OCCUPE, status_code=503)
     try:
         with db.transaction(base):
             # Mise à jour conditionnelle : si le mot de passe a changé entre la lecture et l'écriture

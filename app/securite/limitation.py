@@ -8,6 +8,7 @@ requête refusée pour blocage n'est pas enregistrée (le blocage ne se prolonge
 
 from __future__ import annotations
 
+import ipaddress
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -46,8 +47,30 @@ def ip_client(request: Request, configuration: Configuration) -> str:
     return request.client.host if request.client else "inconnue"
 
 
+CLE_IP_INCONNUE = "inconnue"
+
+
+def agreger_ip(ip: str) -> str:
+    """Valeur retenue pour la limitation par adresse (M1, constats B2 et I1).
+
+    IPv4 entière ; IPv4 mappée en IPv6 (`::ffff:a.b.c.d`) ramenée à l'IPv4 ; IPv6 regroupée au /64
+    (un abonné reçoit au moins un /64 : une adresse par requête ne contourne pas le seuil) ;
+    adresse illisible : une clé « inconnue » unique.
+    """
+    try:
+        adresse = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return CLE_IP_INCONNUE
+    if isinstance(adresse, ipaddress.IPv6Address):
+        if adresse.ipv4_mapped is not None:
+            return str(adresse.ipv4_mapped)
+        return str(ipaddress.IPv6Address((int(adresse) >> 64) << 64)) + "/64"
+    return str(adresse)
+
+
 def construire_cles(configuration: Configuration, identifiant: str, ip: str) -> Cles:
     cle = configuration.cle_secrete
+    ip = agreger_ip(ip)
     return Cles(
         compte=PREFIXE_COMPTE + empreinte_hmac(cle, "compte|" + identifiant.strip().lower()),
         ip=PREFIXE_IP + empreinte_hmac(cle, "ip|" + ip),
@@ -125,3 +148,12 @@ def annuler_reservation(connexion: sqlite3.Connection, reservation: Reservation)
     connexion.execute(
         "DELETE FROM tentatives_connexion WHERE id IN (?, ?)", (reservation.compte_id, reservation.ip_id)
     )
+
+
+def abandonner_reservation(connexion: sqlite3.Connection, reservation: Reservation) -> None:
+    """Aucune vérification n'a eu lieu (service occupé, 503) : supprime les deux lignes, atomiquement.
+
+    Le 503 ne compte donc ni comme un échec ni comme une tentative. Transaction `BEGIN IMMEDIATE` propre.
+    """
+    with db.transaction(connexion):
+        annuler_reservation(connexion, reservation)

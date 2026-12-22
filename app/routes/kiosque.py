@@ -25,6 +25,7 @@ from app import db, horloge
 from app.modeles import candidats, demi_journees, emargements, formations, parametres
 from app.modeles import formateur as modele_formateur
 from app.routes import rendre
+from app.routes.auth import MESSAGE_OCCUPE
 from app.routes.demi_journees import IdDemiJournee, RAISON_PAS_COMMENCEE, page_detail, plage_assistee_de
 from app.securite import limitation, mots_de_passe, sessions
 from app.securite.dependances import (
@@ -236,7 +237,10 @@ def confirmation(request: Request, contexte: Contexte = Depends(kiosque_requis))
 
 
 def _page_sortie(request: Request, contexte: Contexte, erreur: str | None = None, status_code: int = 200):
-    return rendre(request, "kiosque/sortie.html", {"csrf": contexte.csrf, "erreur": erreur}, status_code=status_code)
+    reponse = rendre(request, "kiosque/sortie.html", {"csrf": contexte.csrf, "erreur": erreur}, status_code=status_code)
+    if status_code == 503:
+        reponse.raw_headers.append((b"retry-after", b"5"))
+    return reponse
 
 
 @routeur.get("/formateur/kiosque/sortie")
@@ -265,7 +269,15 @@ def sortir(
         return _page_sortie(request, contexte, MESSAGE_BLOQUE, status_code=429)  # reste en kiosque
 
     hash_verifie = compte.mot_de_passe_hash
-    if not (0 < len(mot_de_passe) <= mots_de_passe.LONGUEUR_MAX and mots_de_passe.verifier(hash_verifie, mot_de_passe)):
+    try:
+        correct = 0 < len(mot_de_passe) <= mots_de_passe.LONGUEUR_MAX and mots_de_passe.verifier(
+            hash_verifie, mot_de_passe
+        )
+    except mots_de_passe.Occupe:  # aucune vérification : tentative non comptée, la session reste en kiosque
+        limitation.abandonner_reservation(base, reservation)
+        journal.warning("Sortie du mode assisté refusée : service occupé")
+        return _page_sortie(request, contexte, MESSAGE_OCCUPE, status_code=503)
+    if not correct:
         journal.info("Échec de sortie du mode assisté")  # l'échec est déjà enregistré par la réservation
         return _page_sortie(request, contexte, MESSAGE_MDP_FAUX, status_code=401)
 

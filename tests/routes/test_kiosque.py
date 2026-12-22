@@ -8,6 +8,7 @@ finit le 12/01/2027 : lendemain 00:00 Paris).
 import html
 import re
 import threading
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -997,3 +998,93 @@ def test_format_detection_et_aucun_nouveau_lien_sur_la_liste_du_kiosque(k, conne
     assert BALISE_FORMAT_DETECTION in sans.text and BALISE_FORMAT_DETECTION in avec.text
     assert avec.text.count("<a") == sans.text.count("<a") == 3  # deux candidats et « Sortie formateur »
     assert "mailto:" not in avec.text and "tel:" not in avec.text
+
+
+# --- M1 : service occupé (constat B2) : 503 à la sortie, sans calcul ni tentative comptée ---
+@contextmanager
+def places_prises(monkeypatch):
+    """Tient les deux places de calcul argon2, sans attente (délai ramené à 0)."""
+    monkeypatch.setattr(mots_de_passe, "DELAI_ATTENTE_S", 0.0)
+    pris = 0
+    try:
+        for _ in range(2):
+            assert mots_de_passe._SEMAPHORE.acquire(blocking=False)
+            pris += 1
+        yield
+    finally:
+        for _ in range(pris):
+            mots_de_passe._SEMAPHORE.release()
+
+
+def vite(fonction):
+    """Réponse d'un appel exécuté dans un fil ; échoue (sans bloquer le test) si l'appel attend une place."""
+    sortie = []
+    fil = threading.Thread(target=lambda: sortie.append(fonction()), daemon=True)
+    fil.start()
+    fil.join(5)
+    assert sortie, "l'appel a attendu une place de calcul au lieu de répondre"
+    return sortie[0]
+
+
+def test_sortie_service_occupe_503_sans_calcul_session_conservee(k, connexion, monkeypatch):
+    """Mutations : acquisition bloquante (fil bloqué), calcul malgré le refus, réservation non annulée."""
+    kiosque = k.demarrer()
+    appels = []
+    classe = type(mots_de_passe._HASHER)
+    vraie = classe.verify
+    monkeypatch.setattr(classe, "verify", lambda self, *a, **kw: appels.append(1) or vraie(self, *a, **kw))
+    avant = sessions_en_base(connexion)
+    sortie = []
+    with places_prises(monkeypatch):
+        fil = threading.Thread(target=lambda: sortie.append(k.sortir(kiosque, MDP_INITIAL_TEST)), daemon=True)
+        fil.start()
+        fil.join(5)
+    fil.join(5)
+    assert sortie and not fil.is_alive(), "la sortie a attendu une place au lieu de répondre 503"
+    reponse = sortie[0]
+    assert reponse.status_code == 503 and "Service momentanément occupé" in reponse.text
+    assert 'name="mot_de_passe"' in reponse.text and reponse.headers["retry-after"] == "5"  # chemin de retour
+    assert 'autocomplete="new-password"' in reponse.text
+    assert appels == []
+    assert lignes_tentatives(connexion, "compte:") == 0 and lignes_tentatives(connexion, "ip:") == 0
+    assert sessions_en_base(connexion) == avant  # toujours en kiosque, aucune nouvelle session
+    assert "set-cookie" not in reponse.headers
+
+
+def test_sortie_six_503_ne_bloquent_pas_puis_la_sortie_aboutit(k, connexion, monkeypatch):
+    """Mutation « réservation non annulée » : la 6ᵉ tentative suivante serait refusée en 429."""
+    kiosque = k.demarrer()
+    with places_prises(monkeypatch):
+        for _ in range(6):
+            assert vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST)).status_code == 503
+        assert lignes_tentatives(connexion, "compte:") == 0
+    reponse = k.sortir(kiosque, MDP_INITIAL_TEST)  # charge passée
+    assert reponse.status_code == 303 and reponse.headers["location"] == f"/formateur/demi-journees/{k.d.matin.id}"
+    assert sessions_en_base(connexion)[0]["kiosque_demi_journee_id"] is None
+
+
+def test_sortie_503_laisse_les_echecs_reels_comptes(k, connexion, monkeypatch):
+    kiosque = k.demarrer()
+    assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
+    with places_prises(monkeypatch):
+        assert vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST)).status_code == 503
+    assert lignes_tentatives(connexion, "compte:") == 1 and lignes_tentatives(connexion, "ip:") == 1
+
+
+def test_sortie_non_bloquante_sous_charge_sans_session_ou_session_expiree(
+    k, application, client_dans_l_etat, connexion, monkeypatch
+):
+    """Cookie absent, cookie invalide, session kiosque expirée : refus habituel, jamais 503, rien de compté."""
+    kiosque = k.demarrer()
+    absent = TestClient(application, base_url=URL_HTTPS_TEST)
+    invalide = TestClient(application, base_url=URL_HTTPS_TEST)
+    invalide.cookies.set(sessions.NOM_COOKIE, "z" * 5000)
+    with places_prises(monkeypatch):
+        for client in (absent, invalide):
+            reponse = vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST, client=client))
+            assert reponse.status_code in (303, 401, 403), reponse.status_code
+    k.horloge(INSTANT + 11 * MINUTE)  # inactivité du kiosque dépassée (10 minutes)
+    with places_prises(monkeypatch):
+        reponse = vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST))
+        assert reponse.status_code in (303, 401, 403)
+    assert lignes_tentatives(connexion, "compte:") == 0

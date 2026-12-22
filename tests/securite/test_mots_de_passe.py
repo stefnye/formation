@@ -1,6 +1,7 @@
 import base64
 import threading
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -129,3 +130,116 @@ def test_semaphore_limite_a_deux_verifications_concurrentes(monkeypatch):
     for f in fils:
         f.join()
     assert etat["max"] == 2
+
+
+# --- M1 : acquisition non bloquante (constat B2) ---
+@contextmanager
+def places_prises(monkeypatch, delai=0.0):
+    """Tient les deux places de calcul argon2 ; délai d'attente ramené à `delai`."""
+    monkeypatch.setattr(mdp, "DELAI_ATTENTE_S", delai)
+    pris = 0
+    try:
+        for _ in range(2):
+            assert mdp._SEMAPHORE.acquire(blocking=False)
+            pris += 1
+        yield
+    finally:
+        for _ in range(pris):
+            mdp._SEMAPHORE.release()
+
+
+@pytest.fixture
+def espion_calcul(monkeypatch):
+    """Compte les appels réels à argon2 (hachage et vérification)."""
+    appels = []
+    hasher = type(mdp._HASHER)
+    verify, hash_ = hasher.verify, hasher.hash
+
+    def espion_verify(self, *a, **k):
+        appels.append("verify")
+        return verify(self, *a, **k)
+
+    def espion_hash(self, *a, **k):
+        appels.append("hash")
+        return hash_(self, *a, **k)
+
+    monkeypatch.setattr(hasher, "verify", espion_verify)
+    monkeypatch.setattr(hasher, "hash", espion_hash)
+    return appels
+
+
+def _dans_un_fil(fonction, *args):
+    """Exécute `fonction` dans un fil ; renvoie (résultat, exception, fil_encore_actif après 5 s)."""
+    sortie = {}
+
+    def cible():
+        try:
+            sortie["valeur"] = fonction(*args)
+        except BaseException as erreur:  # noqa: BLE001 - relayée au test
+            sortie["erreur"] = erreur
+
+    fil = threading.Thread(target=cible, daemon=True)
+    fil.start()
+    fil.join(5)
+    return sortie, fil
+
+
+def test_occupe_sans_calcul_ni_attente(monkeypatch, espion_calcul):
+    """Mutation « acquisition bloquante » : le fil reste bloqué ; « calcul malgré le refus » : espion non vide."""
+    h = mdp.hacher(MOT)
+    espion_calcul.clear()
+    with places_prises(monkeypatch):
+        sortie_v, fil_v = _dans_un_fil(mdp.verifier, h, MOT)
+        sortie_h, fil_h = _dans_un_fil(mdp.hacher, MOT)
+        sortie_f, fil_f = _dans_un_fil(mdp.verifier_factice, MOT)
+    for fil in (fil_v, fil_h, fil_f):  # les places sont rendues : un fil bloqué se termine ici
+        fil.join(5)
+    for sortie in (sortie_v, sortie_h, sortie_f):
+        assert isinstance(sortie.get("erreur"), mdp.Occupe), sortie
+    assert espion_calcul == []
+
+
+def test_occupe_rendu_sans_attendre_la_liberation(monkeypatch):
+    """Le refus intervient pendant que les places sont encore tenues (pas après leur libération)."""
+    with places_prises(monkeypatch):
+        sortie, fil = _dans_un_fil(mdp.verifier, "x", MOT)
+        assert not fil.is_alive()
+        assert isinstance(sortie.get("erreur"), mdp.Occupe)
+
+
+def test_une_place_liberee_pendant_le_delai_est_utilisee(monkeypatch):
+    """Mutation « refus immédiat sans attendre » : une charge brève ne doit pas produire de 503."""
+    h = mdp.hacher(MOT)
+    with places_prises(monkeypatch, delai=5.0):
+        minuteur = threading.Timer(0.3, mdp._SEMAPHORE.release)
+        minuteur.start()
+        try:
+            assert mdp.verifier(h, MOT) is True
+        finally:
+            minuteur.join()
+            assert mdp._SEMAPHORE.acquire(blocking=False)  # rééquilibre pour la sortie du contexte
+
+
+def test_le_delai_est_borne(monkeypatch):
+    with places_prises(monkeypatch, delai=0.3):
+        debut = time.monotonic()
+        sortie, fil = _dans_un_fil(mdp.verifier, "x", MOT)
+        duree = time.monotonic() - debut
+    fil.join(5)
+    assert isinstance(sortie.get("erreur"), mdp.Occupe)
+    assert 0.25 <= duree < 3
+
+
+def test_les_places_sont_rendues_apres_refus_et_apres_erreur(monkeypatch):
+    """Non-blocage : ni un refus, ni une empreinte invalide ne gardent une place ; tout repart ensuite."""
+    with places_prises(monkeypatch):
+        sortie, fil = _dans_un_fil(mdp.verifier, "x", MOT)
+    fil.join(5)
+    assert isinstance(sortie.get("erreur"), mdp.Occupe)
+    for _ in range(5):
+        assert mdp.verifier("en-clair", MOT) is False  # empreinte invalide : exception interne, place rendue
+    assert mdp._SEMAPHORE.acquire(blocking=False) and mdp._SEMAPHORE.acquire(blocking=False)
+    mdp._SEMAPHORE.release()
+    mdp._SEMAPHORE.release()
+    h = mdp.hacher(MOT)
+    assert mdp.verifier(h, MOT) is True

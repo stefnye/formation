@@ -264,3 +264,99 @@ def test_annuler_reservation_supprime_les_deux_lignes(connexion, cles, horloge_f
     reservation = limitation.reserver_tentative(connexion, cles)
     limitation.annuler_reservation(connexion, reservation)
     assert nb(connexion, "compte:%") == 1 and nb(connexion, "ip:%") == 1
+
+
+# --- M1 : clé « IP » agrégée (constats B2 et I1) ---
+def _cle_ip(configuration, ip):
+    return limitation.construire_cles(configuration, "Marie", ip).ip
+
+
+def test_ipv6_du_meme_64_partagent_la_cle(configuration):
+    """Mutation « adresse complète » : les deux clés différeraient."""
+    assert _cle_ip(configuration, "2001:db8::1") == _cle_ip(configuration, "2001:db8::ffff")
+    assert _cle_ip(configuration, "2001:db8:0:1::1") == _cle_ip(configuration, "2001:db8:0:1:ffff:ffff:ffff:ffff")
+    assert _cle_ip(configuration, "2001:0DB8:0000:0001::A") == _cle_ip(configuration, "2001:db8:0:1::a")  # écritures
+
+
+def test_ipv6_de_64_differents_ont_des_cles_differentes(configuration):
+    """Mutation « /32 ou /48 » (regroupement trop large : un abonné bloquerait les autres)."""
+    assert _cle_ip(configuration, "2001:db8:0:1::1") != _cle_ip(configuration, "2001:db8::1")
+    assert _cle_ip(configuration, "2001:db8:0:1::1") != _cle_ip(configuration, "2001:db8:0:2::1")
+    assert _cle_ip(configuration, "2001:db8:0:0:8000::1") == _cle_ip(configuration, "2001:db8::1")  # bit 65 : même /64
+    assert _cle_ip(configuration, "2001:db8:0:8000::1") != _cle_ip(configuration, "2001:db8::1")  # dernier bit du /64
+
+
+def test_ipv4_reste_entiere(configuration):
+    """Mutation « /24 » ou « /64 appliqué à l'IPv4 »."""
+    assert _cle_ip(configuration, "192.0.2.1") != _cle_ip(configuration, "192.0.2.2")
+    assert _cle_ip(configuration, "192.0.2.1") == _cle_ip(configuration, "192.0.2.1")
+    assert _cle_ip(configuration, "192.0.2.1") != _cle_ip(configuration, "192.0.3.1")
+
+
+def test_ipv4_mappee_en_ipv6_vaut_l_ipv4(configuration):
+    """Mutation « mappée traitée comme IPv6 » : les /64 d'une IPv4 mappée seraient tous la même clé."""
+    assert _cle_ip(configuration, "::ffff:192.0.2.1") == _cle_ip(configuration, "192.0.2.1")
+    assert _cle_ip(configuration, "::ffff:c000:201") == _cle_ip(configuration, "192.0.2.1")
+    assert _cle_ip(configuration, "::ffff:192.0.2.1") != _cle_ip(configuration, "::ffff:192.0.2.2")
+
+
+def test_adresse_illisible_ou_absente_une_cle_unique(configuration):
+    inconnue = _cle_ip(configuration, "inconnue")
+    for illisible in ("", "pas-une-adresse", "999.1.1.1", "2001:db8::zz", "1.2.3"):
+        assert _cle_ip(configuration, illisible) == inconnue, illisible
+    assert inconnue != _cle_ip(configuration, "192.0.2.1")
+    assert limitation.ip_client(requete(client=None), configuration) == "inconnue"
+
+
+def test_agreger_ip_ne_leve_jamais(configuration):
+    for valeur in ("fe80::1%eth0", " 192.0.2.1 ", "::", "::1", "0.0.0.0", "x" * 500, "\x00"):
+        assert isinstance(limitation.agreger_ip(valeur), str)
+
+
+def _echecs_depuis(client, outils, adresses):
+    for i, adresse in enumerate(adresses):
+        reponse = outils.se_connecter(
+            client, identifiant=f"inconnu-{i}", mot_de_passe="x" * 14, **{"X-Forwarded-For": adresse}
+        )
+        assert reponse.status_code == 401
+
+
+def test_vingt_echecs_depuis_un_meme_64_bloquent_les_adresses_du_64(configuration, env_formateur, outils, horloge_figee):
+    """Constat B2 : une adresse IPv6 par requête ne contourne plus le seuil de 20."""
+    horloge_figee(T0)
+    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
+    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+        _echecs_depuis(client, outils, [f"2001:db8:0:1::{i + 1:x}" for i in range(20)])
+        reponse = outils.se_connecter(client, **{"X-Forwarded-For": "2001:db8:0:1:ffff::9"})  # bons identifiants
+        assert reponse.status_code == 429
+        # un autre /64 n'est pas touché
+        assert outils.se_connecter(client, **{"X-Forwarded-For": "2001:db8:0:2::1"}).status_code == 303
+
+
+def test_vingt_echecs_depuis_vingt_64_differents_ne_bloquent_personne(configuration, env_formateur, outils, horloge_figee):
+    """Témoin : le regroupement ne dépasse pas le /64 (mutation « /48 » ou « /32 »)."""
+    horloge_figee(T0)
+    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
+    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+        _echecs_depuis(client, outils, [f"2001:db8:0:{i + 1:x}::1" for i in range(20)])
+        assert outils.se_connecter(client, **{"X-Forwarded-For": "2001:db8:0:ff::1"}).status_code == 303
+
+
+def test_ipv4_mappee_et_ipv4_partagent_le_compteur_en_route(configuration, env_formateur, outils, horloge_figee):
+    horloge_figee(T0)
+    confiance = dataclasses.replace(configuration, proxy_de_confiance=True)
+    with TestClient(create_app(confiance, env=env_formateur), base_url="https://testserver") as client:
+        _echecs_depuis(client, outils, ["192.0.2.7", "::ffff:192.0.2.7"] * 10)
+        assert outils.se_connecter(client, **{"X-Forwarded-For": "192.0.2.7"}).status_code == 429
+        assert outils.se_connecter(client, **{"X-Forwarded-For": "192.0.2.8"}).status_code == 303
+
+
+def test_abandonner_reservation_supprime_les_deux_lignes_en_transaction(connexion, cles, horloge_figee):
+    horloge_figee(T0)
+    autre = limitation.reserver_tentative(connexion, cles)
+    reservation = limitation.reserver_tentative(connexion, cles)
+    assert nb(connexion, "%") == 4
+    limitation.abandonner_reservation(connexion, reservation)
+    assert nb(connexion, "%") == 2  # seule la réservation abandonnée est retirée
+    assert not connexion.in_transaction
+    assert autre is not None
