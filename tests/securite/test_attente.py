@@ -1,4 +1,7 @@
-"""Salle d'attente des routes argon2 (M1b, M15 ; docs/conception.md 15.13.6, tests a, b, c, d, e)."""
+"""Salle d'attente des routes argon2 (M1b, M15 ; docs/conception.md 15.13.6, tests a, b, c, d, e).
+
+Lecture du corps avant la prise de place (M1c ; 15.15.6, tests a à h) : section « M1c » en fin de fichier.
+"""
 
 from __future__ import annotations
 
@@ -15,8 +18,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.securite import attente, mots_de_passe, sessions
-from app.securite.attente import CHEMINS_ARGON2, PAGES, SalleAttenteArgon2Middleware
+from app.securite import attente, compte_initial, mots_de_passe, sessions
+from app.securite.attente import (
+    CHEMINS_ARGON2,
+    PAGES,
+    PAGES_DELAI,
+    PAGES_TROP_GROS,
+    SalleAttenteArgon2Middleware,
+)
 from app.securite.entetes import CSP
 from tests.conftest import IDENTIFIANT_TEST, MDP_INITIAL_TEST, URL_HTTPS_TEST, URL_PUBLIQUE_TEST
 
@@ -106,7 +115,7 @@ def test_places_occupees_503_immediat_sans_calcul_et_emargement_servi(
     try:
         for chemin in CHEMINS:  # les trois routes partagent les quatre places
             sortie, fil = dans_un_fil(
-                lambda: navigateur.post(chemin, data={"csrf": jeton}, follow_redirects=False), 0.5
+                lambda chemin=chemin: navigateur.post(chemin, data={"csrf": jeton}, follow_redirects=False), 0.5
             )
             assert not fil.is_alive(), f"{chemin} : pas de réponse en 0,5 s"
             reponse = sortie["valeur"]
@@ -167,42 +176,40 @@ def test_compteur_rendu_apres_des_exceptions_de_la_route(application, navigateur
     assert outils.se_connecter(client).status_code == 303
 
 
-def test_compteur_rendu_apres_la_deconnexion_du_client(application, navigateur):
-    """Le client part avant d'avoir envoyé son corps : la place est rendue."""
-    entetes = [
-        (b"host", b"testserver"),
-        (b"content-type", b"application/x-www-form-urlencoded"),
-        (b"content-length", b"100"),
-    ]
-    portee = {
+def portee_complete(chemin="/connexion", requete=b"", hote=b"testserver", en_plus=()):
+    entetes = [(b"host", hote), (b"content-type", b"application/x-www-form-urlencoded"), *en_plus]
+    return {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "https",
-        "path": "/connexion", "raw_path": b"/connexion", "root_path": "", "query_string": b"", "headers": entetes,
+        "path": chemin, "raw_path": chemin.encode(), "root_path": "", "query_string": requete, "headers": entetes,
         "client": ("testclient", 50000), "server": ("testserver", 443),
     }
+
+
+def test_compteur_rendu_apres_la_deconnexion_du_client(application, navigateur):
+    """Le client part avant d'avoir envoyé son corps : aucune place n'a été prise, aucune réponse envoyée."""
     pendant = []
+    envoyes = []
 
     async def receive():
         pendant.append(salle_de(application).en_cours)
         return {"type": "http.disconnect"}
 
     async def send(message):
-        pass
+        envoyes.append(message)
 
     for _ in range(5):
-        try:
-            navigateur.portal.call(application, dict(portee), receive, send)
-        except Exception:  # noqa: BLE001 - la déconnexion peut remonter sous forme d'exception
-            pass
-    assert pendant and set(pendant) == {1}  # la requête était bien comptée pendant la lecture
+        navigateur.portal.call(application, portee_complete(en_plus=[(b"content-length", b"100")]), receive, send)
+    assert pendant and set(pendant) == {0}  # la requête n'est pas comptée pendant la lecture
+    assert envoyes == []
     assert salle_de(application).en_cours == 0
 
 
 # --- Middleware seul (sans les protections voisines) ------------------------------------------------
 
 
-def jouer(coroutine_factory):
+def jouer(coroutine_factory, delai=10):
     """Joue une coroutine dans un fil neuf qui a sa propre boucle (jamais `asyncio.run` dans le fil principal)."""
-    sortie, fil = dans_un_fil(lambda: asyncio.run(coroutine_factory()), 10)
+    sortie, fil = dans_un_fil(lambda: asyncio.run(coroutine_factory()), delai)
     assert not fil.is_alive()
     if "erreur" in sortie:
         raise sortie["erreur"]
@@ -361,9 +368,11 @@ FONCTIONS_ARGON2 = (mots_de_passe.verifier, mots_de_passe.verifier_factice, mots
 
 
 def appelle_argon2(fonction, vues=None) -> bool:
-    """Vrai si la fonction (ou une fonction de son module qu'elle cite) référence un calcul argon2."""
+    """Vrai si la fonction (ou une fonction de son module ou d'un module `app.*` qu'elle cite) référence un
+    calcul argon2."""
     vues = set() if vues is None else vues
     vues.add(fonction)
+    fonction = inspect.unwrap(fonction)
     arbre = ast.parse(textwrap.dedent(inspect.getsource(fonction)))
     globales = fonction.__globals__
     for noeud in ast.walk(arbre):
@@ -379,7 +388,7 @@ def appelle_argon2(fonction, vues=None) -> bool:
         if (
             isinstance(cible, types.FunctionType)
             and cible not in vues
-            and cible.__module__ == fonction.__module__
+            and (cible.__module__ == fonction.__module__ or cible.__module__.startswith("app."))
             and appelle_argon2(cible, vues)
         ):
             return True
@@ -418,6 +427,10 @@ def _indirecte():
     return _aide()
 
 
+def _autre_module():
+    return compte_initial.appliquer_au_demarrage
+
+
 def _saine():
     return mots_de_passe.a_rehacher("x")
 
@@ -429,7 +442,207 @@ def test_detecteur_de_routes_argon2_temoins(outils):
     assert appelle_argon2(_attribut)  # branche attribut de module
     assert appelle_argon2(_alias)  # branche nom importé
     assert appelle_argon2(_indirecte)  # branche fonction du même module
+    assert appelle_argon2(_autre_module)  # branche fonction d'un autre module `app.*`
     assert not appelle_argon2(_saine)
     fautive = FastAPI()
     fautive.add_api_route("/formateur/autre", _attribut, methods=["POST"])
     assert set(chemins_argon2(fautive, outils)) == {"/formateur/autre"} != set(CHEMINS_ARGON2)
+
+
+# --- M1c : corps lu en entier, borné, avant la prise de place ------------------------------------
+
+
+def corps_jamais():
+    """`receive` d'un client qui a envoyé ses en-têtes et n'envoie jamais le corps."""
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    return receive
+
+
+def corps_en_morceaux(*morceaux, fin=True):
+    """`receive` qui rend les morceaux un à un (dernier : `more_body` faux si `fin`), puis la déconnexion."""
+    restants = [
+        {"type": "http.request", "body": morceau, "more_body": not fin or i < len(morceaux) - 1}
+        for i, morceau in enumerate(morceaux)
+    ]
+
+    async def receive():
+        return restants.pop(0) if restants else {"type": "http.disconnect"}
+
+    return receive
+
+
+async def servir(salle, receive, chemin="/connexion"):
+    """(messages envoyés, durée) d'une requête POST."""
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    debut = time.monotonic()
+    await salle(portee(chemin=chemin), receive, send)
+    return messages, time.monotonic() - debut
+
+
+def salle_temoin():
+    """Salle devant une application qui note le premier message reçu et le compteur."""
+    appels = []
+
+    async def interieure(scope, receive, send):
+        appels.append((scope["path"], salle.en_cours, await receive()))
+
+    salle = SalleAttenteArgon2Middleware(interieure)
+    return salle, appels
+
+
+def test_corps_jamais_envoye_aucune_place_tenue_puis_408(monkeypatch):
+    monkeypatch.setattr(attente, "DELAI_CORPS_S", 0.2)
+    salle, appels = salle_temoin()
+
+    async def scenario():
+        muettes = [asyncio.create_task(servir(salle, corps_jamais())) for _ in range(attente.PLACES)]
+        await asyncio.sleep(0.05)
+        assert salle.en_cours == 0 and not any(t.done() for t in muettes)
+        for chemin in CHEMINS:
+            messages, _ = await servir(salle, corps_en_morceaux(b"a=1"), chemin)
+            assert messages == []  # pas de 503 : l'application témoin ne répond rien
+        return await asyncio.gather(*muettes)
+
+    resultats = jouer(scenario)
+    assert [chemin for chemin, _, _ in appels] == CHEMINS
+    for messages, duree in resultats:
+        assert messages[0]["status"] == 408 and messages[1]["body"] == PAGES_DELAI["/connexion"]
+        assert 0.2 <= duree < 1
+    assert salle.en_cours == 0
+
+
+def test_corps_goutte_a_goutte_delai_total_et_non_par_morceau(monkeypatch):
+    monkeypatch.setattr(attente, "DELAI_CORPS_S", 0.3)
+    salle, appels = salle_temoin()
+
+    async def receive():
+        await asyncio.sleep(0.05)
+        return {"type": "http.request", "body": b"a", "more_body": True}
+
+    messages, duree = jouer(lambda: servir(salle, receive), 5)
+    assert messages[0]["status"] == 408 and 0.3 <= duree < 0.6
+    assert appels == [] and salle.en_cours == 0
+
+
+def test_valeurs_reelles_de_la_lecture():
+    assert attente.DELAI_CORPS_S == 10.0
+    assert attente.TAILLE_MAX_CORPS == 65536
+
+
+def test_delai_reel_sans_remplacement():
+    salle, appels = salle_temoin()
+    messages, duree = jouer(lambda: servir(salle, corps_jamais()), 15)
+    assert messages[0]["status"] == 408 and 9.5 <= duree < 11
+    assert appels == []
+
+
+def test_corps_a_la_taille_maximale_transmis():
+    salle, appels = salle_temoin()
+    morceaux = (b"a" * 40000, b"b" * (65536 - 40000 - 1), b"c")
+    messages, _ = jouer(lambda: servir(salle, corps_en_morceaux(*morceaux)))
+    assert messages == [] and appels[0][2]["body"] == b"".join(morceaux)
+
+
+@pytest.mark.parametrize("morceaux", [(b"a" * 65537,), (b"a" * 40000, b"b" * (65536 - 40000), b"c")])
+def test_un_octet_de_trop_413_sans_appeler_l_application(morceaux):
+    salle, appels = salle_temoin()
+    messages, _ = jouer(lambda: servir(salle, corps_en_morceaux(*morceaux)))
+    assert messages[0]["status"] == 413 and messages[1]["body"] == PAGES_TROP_GROS["/connexion"]
+    assert appels == [] and salle.en_cours == 0
+
+
+def test_trop_gros_refuse_sans_attendre_la_fin_du_corps():
+    """La lecture s'arrête au dépassement : le client qui annonce encore des morceaux reçoit 413 tout de suite."""
+    salle, appels = salle_temoin()
+    messages, _ = jouer(lambda: servir(salle, corps_en_morceaux(b"a" * 65537, fin=False)))
+    assert messages and messages[0]["status"] == 413 and appels == []
+
+
+@pytest.mark.parametrize("statut, pages", [(408, "PAGES_DELAI"), (413, "PAGES_TROP_GROS")])
+@pytest.mark.parametrize("chemin", CHEMINS)
+def test_refus_de_lecture_en_tetes_et_connexion_fermee(monkeypatch, statut, pages, chemin):
+    monkeypatch.setattr(attente, "DELAI_CORPS_S", 0.05)
+    salle, _ = salle_temoin()
+    receive = corps_jamais() if statut == 408 else corps_en_morceaux(b"a" * 65537)
+    (debut, corps), _ = jouer(lambda: servir(salle, receive, chemin))
+    page = getattr(attente, pages)[chemin]
+    assert debut["status"] == statut and corps["body"] == page
+    assert dict(debut["headers"]) == {
+        b"content-type": b"text/html; charset=utf-8",
+        b"content-length": str(len(page)).encode(),
+        b"cache-control": b"no-store",
+        b"connection": b"close",
+    }
+    texte = page.decode()
+    assert f'href="{chemin}"' in texte and "rien n'a été vérifié" in texte and "n'est pas comptée" in texte
+
+
+def test_changement_de_mot_de_passe_le_plus_long_jamais_413(navigateur_normal, outils):
+    jeton = outils.jeton_de_page(navigateur_normal, "/formateur/mot-de-passe")
+    long = "\u20ac" * 256
+    reponse = navigateur_normal.post(
+        "/formateur/mot-de-passe",
+        data={"mot_de_passe_actuel": long, "nouveau_mot_de_passe": long, "confirmation": long, "csrf": jeton},
+        follow_redirects=False,
+    )
+    assert len(reponse.request.content) < attente.TAILLE_MAX_CORPS
+    assert reponse.status_code not in (408, 413, 503)
+
+
+def test_rejeu_corps_exact_une_seule_fois_puis_receive_d_origine():
+    vus = []
+
+    async def interieure(scope, receive, send):
+        for _ in range(3):
+            vus.append(await receive())
+
+    salle = SalleAttenteArgon2Middleware(interieure)
+    jouer(lambda: servir(salle, corps_en_morceaux(b"abc", b"def", b"ghi")))
+    assert vus == [
+        {"type": "http.request", "body": b"abcdefghi", "more_body": False},
+        {"type": "http.disconnect"},
+        {"type": "http.disconnect"},
+    ]
+
+
+@pytest.mark.parametrize("morceaux", [(), (b"debut",)])
+def test_deconnexion_pendant_la_lecture_aucune_reponse(morceaux):
+    salle, appels = salle_temoin()
+    messages, _ = jouer(lambda: servir(salle, corps_en_morceaux(*morceaux, fin=False)))
+    assert messages == [] and appels == [] and salle.en_cours == 0
+
+
+@pytest.mark.parametrize("statut, pages", [(408, PAGES_DELAI), (413, PAGES_TROP_GROS)])
+@pytest.mark.parametrize("chemin", CHEMINS)
+def test_refus_de_lecture_page_constante_securisee_et_journalisee(
+    application, navigateur, monkeypatch, caplog, statut, pages, chemin
+):
+    monkeypatch.setattr(attente, "DELAI_CORPS_S", 0.1)
+    variantes = [
+        portee_complete(chemin),
+        portee_complete(chemin, b"secret=valeur-secrete-salle", en_plus=[(b"x-essai", b"marqueur-entete-hote-test")]),
+        portee_complete(chemin, hote=URL_PUBLIQUE_TEST.split("//")[1].encode()),
+    ]
+    for scope in variantes:
+        envoyes = []
+        receive = corps_jamais() if statut == 408 else corps_en_morceaux(b"valeur-secrete-salle" * 4000)
+
+        async def send(message, envoyes=envoyes):
+            envoyes.append(message)
+
+        navigateur.portal.call(application, scope, receive, send)
+        debut, corps = envoyes
+        assert debut["status"] == statut and corps["body"] == pages[chemin]
+        entetes = {nom.decode().lower(): valeur.decode() for nom, valeur in debut["headers"]}
+        assert entetes["content-security-policy"] == CSP and entetes["x-content-type-options"] == "nosniff"
+        assert entetes["cache-control"] == "no-store" and "retry-after" not in entetes
+    journaux = [r.getMessage() for r in caplog.get_records("call") if r.name.startswith("emargement")]
+    assert sum(f"POST {chemin} {statut} " in m for m in journaux) == 3
+    assert not any("valeur-secrete-salle" in m for m in journaux)
