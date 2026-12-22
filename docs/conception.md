@@ -2851,3 +2851,15 @@ Le tableau de 15.5 reste l'historique ; celui-ci le remplace pour la suite. Chan
 | **M11** — Revue finale sur l'hébergement réel, critères C1 à C7 | opus-architecte (avec le formateur) | `docs/conception.md` | M7, M10, hébergement en place | — |
 
 Ordre : **dès l'accord du formateur, M1, M2, M5, M6, M8 en parallèle** (fichiers disjoints) ; réponses Q47 à Q52 ; puis M3 et M13 (fichiers disjoints, M13 après M2) ; puis M9 et M12 ; puis M7 (et M14 si besoin) ; puis M10 ; puis M11. Mise en ligne seulement après M11 sans bloquant ouvert.
+
+### 15.11 Réponses du formateur à Q47 à Q52 (2026-12-22)
+
+Réponse du formateur : « Oui aux recommandations ».
+
+- **Q47** : application en image Docker, **toujours allumée**, sur un petit serveur loué dans l'Union européenne, avec Caddy (15.9.3, C'). Aucune plateforme à mise en veille : **M14 sans objet**.
+- **Q48** : aucune plage horaire en v1 (application toujours joignable).
+- **Q49** : sans objet, l'application restant allumée ; la règle de purge de CLAUDE.md reste inchangée.
+- **Q50** : installation et mises à jour par le formateur avec le guide du README, ou par un prestataire ; le formateur garde lui-même les accès au compte de l'hébergeur, avec authentification forte (à rappeler dans M7).
+- **Q51** : hébergeur qui soit une société européenne.
+- **Q52** : oui, `GET /sante` (M13).
+- Lancement accordé de M1, M2, M5, M6 et M8 en parallèle (fichiers disjoints, 15.10).
