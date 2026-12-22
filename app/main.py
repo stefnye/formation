@@ -7,7 +7,6 @@ import os
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
@@ -15,7 +14,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import db
 from app.config import Configuration, charger_configuration
@@ -23,6 +21,7 @@ from app import routes, tache_purge
 from app.securite import compte_initial, journal_acces
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
+from app.securite.hotes import HotesAutorisesMiddleware
 from app.securite.journal_acces import JournalAccesMiddleware
 from app.services import affichage
 
@@ -85,12 +84,8 @@ def create_app(
         app.state.templates.env.filters[nom_filtre] = getattr(affichage, nom_filtre)  # chaînes brutes : Jinja2 échappe
 
     # Hôtes acceptés = hôtes des origines autorisées (M36) ; ajouté en premier : le plus à l'intérieur, donc le refus
-    # est journalisé (chemin masqué) et porte les en-têtes de sécurité. Réponse constante, sans donnée de la requête.
-    app.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=sorted({urlsplit(o).hostname for o in configuration.origines_autorisees}),
-        www_redirect=False,
-    )
+    # est journalisé (chemin masqué) et porte les en-têtes de sécurité. Page de refus constante (app/securite/hotes.py).
+    app.add_middleware(HotesAutorisesMiddleware, origines=configuration.origines_autorisees)
     app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
     app.add_middleware(JournalAccesMiddleware)  # ajouté après : s'exécute à l'extérieur (voit les 403 et 413)
     app.mount("/static", StaticFiles(directory=str(DOSSIER_APP / "static"), check_dir=False), name="static")

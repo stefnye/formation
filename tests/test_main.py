@@ -543,7 +543,8 @@ def test_formation_echue_supprimee_avant_la_premiere_requete(
     else:
         fichier = tmp_path / "emargement.toml"
         fichier.write_text(
-            f'[application]\nurl_publique = "{configuration.url_publique}"\n[base]\nchemin = "{configuration.chemin_base}"\n',
+            f'[application]\nurl_publique = "{configuration.url_publique}"\norigines_supplementaires = ["{URL_HTTPS_TEST}"]\n'
+            f'[base]\nchemin = "{configuration.chemin_base}"\n',
             encoding="utf-8",
         )
         for nom, valeur in (
