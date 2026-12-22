@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timezone
 
 import pytest
@@ -367,6 +368,71 @@ class TestOctets:
         for contenu in _octets(chemin):
             assert MARQUEUR_PURGE_OCTETS.encode() not in contenu
             assert _occurrences(contenu) == 0
+
+
+# --- 7 bis. Délai du point de contrôle (I3, M5) ---------------------------------------------------
+def _attendre_ecriture_pendant_vidage(chemin) -> tuple[float, object]:
+    """Un lecteur ouvert bloque le point de contrôle ; une écriture lancée 0,1 s après le début de la purge est
+    chronométrée. Renvoie (durée de l'écriture, résultat de la purge)."""
+    lecteur = db.connecter(chemin)
+    lecteur.execute("BEGIN")
+    lecteur.execute("SELECT count(*) FROM formations").fetchone()
+    sortie: list = []
+    fil = threading.Thread(target=lambda: sortie.append(purge.executer(chemin)))
+    try:
+        fil.start()
+        time.sleep(0.1)
+        ecrivain = db.connecter(chemin)
+        debut = time.monotonic()
+        with db.transaction(ecrivain):
+            ecrivain.execute("UPDATE parametres SET nom_formateur = nom_formateur")
+        duree = time.monotonic() - debut
+        ecrivain.close()
+        fil.join(timeout=15)
+    finally:
+        lecteur.execute("ROLLBACK")
+        lecteur.close()
+    return duree, sortie[0]
+
+
+class TestDelaiPointDeControle:
+    def test_ecriture_concurrente_n_attend_pas_le_point_de_controle(self, base, configuration):
+        chemin = configuration.chemin_base
+        _preparer_octets(base)
+        base.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        duree, resultat = _attendre_ecriture_pendant_vidage(chemin)
+        assert duree < 1.0  # ~0,2 s avec le réglage, ~4,9 s sans
+        assert resultat.formations == 1 and resultat.vidage_complet is False
+        assert lignes(base, "formations") == []  # la suppression est faite malgré le lecteur
+        assert purge.vider_journal(chemin) is True  # la reprise termine le vidage
+        for contenu in _octets(chemin):
+            assert _occurrences(contenu) == 0
+
+    def test_la_suppression_garde_son_delai_de_5_s(self, base, configuration):
+        """Un écrivain tient le verrou 0,7 s : la suppression (BEGIN IMMEDIATE) doit l'attendre, pas échouer."""
+        chemin = configuration.chemin_base
+        ajouter_formation(base, "2020-01-01", "Echue")
+        voisin = db.connecter(chemin)
+        voisin.execute("BEGIN IMMEDIATE")
+        sortie: list = []
+        fil = threading.Thread(target=lambda: sortie.append(purge.executer(chemin)))
+        fil.start()
+        time.sleep(0.7)
+        voisin.execute("COMMIT")
+        voisin.close()
+        fil.join(timeout=15)
+        assert sortie and sortie[0] is not None and sortie[0].formations == 1  # 200 ms aurait fait échouer la purge
+        assert lignes(base, "formations") == []
+
+    def test_delai_court_pose_apres_le_commit_de_la_suppression(self, base):
+        ajouter_formation(base, "2020-01-01", "Echue")
+        instructions: list[str] = []
+        base.set_trace_callback(instructions.append)
+        purge.purger(base, AUJOURD_HUI, MAINTENANT)
+        base.set_trace_callback(None)
+        rangs = {i: n for n, i in enumerate(instructions)}
+        assert "COMMIT" in rangs and "PRAGMA busy_timeout = 200" in rangs
+        assert rangs["COMMIT"] < rangs["PRAGMA busy_timeout = 200"] < rangs["PRAGMA wal_checkpoint(TRUNCATE)"]
 
 
 # --- 8. Concurrence ----------------------------------------------------------------------------

@@ -44,7 +44,12 @@ def _verifier_connexion(connexion: sqlite3.Connection) -> None:
 
 
 def _vidage_complet(connexion: sqlite3.Connection) -> bool:
-    """Point de contrôle du journal WAL, tronqué : efface des trames du journal les données supprimées."""
+    """Point de contrôle du journal WAL, tronqué : efface des trames du journal les données supprimées.
+
+    Délai court (I3/M5) : appelé après le COMMIT de la suppression, qui a gardé les 5 s de `db.connecter`. Un lecteur
+    resté ouvert bloque le point de contrôle, qui tient alors le verrou d'écriture : avec 5 s, une signature attendrait
+    jusqu'à 5 s. Un vidage incomplet est repris dans l'heure (`vider_journal`)."""
+    connexion.execute("PRAGMA busy_timeout = 200")
     occupe, trames, reportees = connexion.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
     return occupe == 0 and (trames < 0 or trames == reportees)  # trames < 0 : base hors journal WAL
 
