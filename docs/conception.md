@@ -3075,3 +3075,7 @@ Aucune tâche corrective pour M2b, M5, M8, T11.
 | 6 | **M11** | opus-architecte avec le formateur | `docs/conception.md` | — | — |
 
 Pourquoi cet ordre : M1b, M6b et M3 ont des fichiers disjoints et ne dépendent d'aucune question ouverte ; M13 suit M1b pour ne pas avoir deux agents sur `app/main.py` ; M9 suit M3 et M1b (mêmes fichiers d'authentification). Mise en ligne seulement après M11 sans bloquant ouvert ; **B2 reste ouvert jusqu'à M1b mesurée**.
+
+### 15.14 Accord du formateur sur R7a (2026-12-22)
+
+Réponse du formateur : « Oui pour tout ». Règles L3 et L4 ajoutées à CLAUDE.md ; le 503 « service momentanément occupé » à la connexion du formateur pendant un flot est accepté (contrepartie de M1b) ; risque Pillow CVE-2026-137940 accepté pour la v1 (décision 3 de 15.13.5) ; lancement de M1b, M6b et M3 en parallèle (15.13.7).
