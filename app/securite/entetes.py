@@ -27,6 +27,11 @@ ENTETES_FIXES = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
+# HSTS : deux ans en ligne (B1) ; un an avec `hsts` seul (phase de test : retour arrière plus court).
+# Ni includeSubDomains ni preload : le domaine du formateur peut porter d'autres sites.
+HSTS_EN_LIGNE = "max-age=63072000"
+HSTS_HORS_LIGNE = "max-age=31536000"
+
 METHODES_SANS_EFFET = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _PAGES_ERREUR = {
@@ -47,12 +52,7 @@ class _RequeteTropVolumineuse(Exception):
 
 
 def _sans_cache(chemin: str) -> bool:
-    return (
-        chemin == "/connexion"
-        or chemin == "/formateur"
-        or chemin.startswith("/formateur/")
-        or chemin.startswith("/e/")
-    )
+    return chemin in ("/connexion", "/formateur") or chemin.startswith(("/formateur/", "/e/"))
 
 
 def _page_erreur(code: int, chemin: str) -> bytes:
@@ -67,21 +67,27 @@ def _page_erreur(code: int, chemin: str) -> bytes:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<link rel="stylesheet" href="/static/css/style.css">'
         f"<title>Erreur {code}</title></head><body><h1>Erreur {code}</h1>{message}</body></html>"
-    ).encode("utf-8")
+    ).encode()
+
+
+def _valeur_hsts(configuration: Configuration) -> str | None:
+    if configuration.en_ligne:
+        return HSTS_EN_LIGNE
+    return HSTS_HORS_LIGNE if configuration.hsts else None
 
 
 class EntetesSecuriteMiddleware:
     def __init__(self, app: ASGIApp, configuration: Configuration) -> None:
         self.app = app
         self.origines = configuration.origines_autorisees
-        self.hsts = configuration.hsts
+        self.hsts = _valeur_hsts(configuration)
 
     def _ajouter_entetes(self, message: Message, chemin: str) -> None:
         entetes = MutableHeaders(scope=message)
         for nom, valeur in ENTETES_FIXES.items():
             entetes[nom] = valeur
-        if self.hsts:
-            entetes["Strict-Transport-Security"] = "max-age=31536000"
+        if self.hsts is not None:
+            entetes["Strict-Transport-Security"] = self.hsts
         if _sans_cache(chemin):
             entetes["Cache-Control"] = "no-store"
 

@@ -10,9 +10,9 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app import db, horloge
 from app.config import Configuration, charger_configuration
@@ -142,6 +142,11 @@ INTERDITS_DANS_LES_JOURNAUX = (
     "quatrieme.example",
     "marqueur-entete-hote-test",
     "tiers.test",
+    # Adresses de test de la limitation derrière un proxy (M3, tests/securite/test_limitation.py) : jamais journalisées.
+    "203.0.113.",
+    "172.30.0.",
+    "192.0.2.",
+    "2001:db8",
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

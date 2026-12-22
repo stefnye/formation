@@ -1,13 +1,20 @@
 import re
+from pathlib import Path
+
 import pytest
-from fastapi import Request
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
 
-from app.config import Configuration
+from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.main import create_app
-from app.securite.entetes import CSP, TAILLE_MAX_REQUETE
+from app.securite.entetes import CSP, TAILLE_MAX_REQUETE, EntetesSecuriteMiddleware
+
+pytest_plugins = ["pytester"]
 
 URL = "http://192.168.1.20:8000"
+URL_EN_LIGNE = "https://emargement.exemple.fr"
+CONFTEST = Path(__file__).resolve().parents[1] / "conftest.py"
 
 
 def _app_avec_routes(configuration):
@@ -264,10 +271,6 @@ LIEN_RETOUR = 'href="/formateur/parametres"'
 def nu(configuration):
     """Le seul middleware devant une application qui lit le corps sur n'importe quel chemin :
     le refus « flux » ne se produit que si la route lit le corps (les vraies routes refusent avant)."""
-    from fastapi import FastAPI
-
-    from app.securite.entetes import EntetesSecuriteMiddleware
-
     app = FastAPI()
     app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
 
@@ -343,3 +346,106 @@ def test_403_page_inchangee_et_sans_lien_meme_sur_les_chemins_d_image(c, chemin)
 def test_403_prime_sur_413_meme_avec_corps_trop_gros_sur_un_chemin_d_image(c):
     r = _gros_par_content_length(c, "/formateur/parametres/images/cachet", origin="http://pirate.example")
     assert r.status_code == 403 and r.content == PAGE_403_REFERENCE.encode("utf-8")
+
+
+# --- M3c : HSTS selon le mode, et adresses de test interdites dans les journaux ---
+
+# mode -> (url_publique, lignes de la section [application], valeur HSTS attendue)
+MODES_HSTS = {
+    "en_ligne": (
+        URL_EN_LIGNE,
+        'en_ligne = true\nhsts = true\nadresses_proxy = ["172.30.0.0/24"]\n',
+        "max-age=63072000",
+    ),
+    "hsts_seul": (URL_EN_LIGNE, "hsts = true\n", "max-age=31536000"),
+    "aucun_https": (URL_EN_LIGNE, "", None),
+    "aucun_http": (URL, "", None),
+}
+
+
+def _charger_mode(tmp_path, url, lignes) -> Configuration:
+    """Configuration lue par le vrai chargeur : la cohérence URL / HSTS est celle de la production."""
+    fichier = tmp_path / "hsts.toml"
+    fichier.write_text(
+        f'[application]\nurl_publique = "{url}"\n{lignes}[base]\nchemin = "{tmp_path / "hsts.sqlite3"}"\n',
+        encoding="utf-8",
+    )
+    return charger_configuration(
+        {"EMARGEMENT_CLE_SECRETE": "cle-de-test-uniquement-0123456789-abcdefgh", "EMARGEMENT_CONFIG": str(fichier)}
+    )
+
+
+def _client_du_middleware(configuration) -> TestClient:
+    """Le seul middleware devant une page et une redirection (indépendant des réglages de `create_app`)."""
+    app = FastAPI()
+    app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)
+
+    @app.get("/page")
+    def page():
+        return {"ok": True}
+
+    @app.get("/redirection")
+    def redirection():
+        return RedirectResponse("/page", status_code=303)
+
+    return TestClient(app, base_url=configuration.url_publique)
+
+
+@pytest.mark.parametrize("mode", MODES_HSTS)
+def test_hsts_valeur_exacte_par_mode_sur_page_redirection_et_refus(tmp_path, mode):
+    url, lignes, attendu = MODES_HSTS[mode]
+    c = _client_du_middleware(_charger_mode(tmp_path, url, lignes))
+    page = c.get("/page")
+    redirection = c.get("/redirection", follow_redirects=False)
+    refus = c.post("/page", content=b"x", headers={"origin": "https://pirate.example"})
+    assert (page.status_code, redirection.status_code, refus.status_code) == (200, 303, 403)
+    for reponse in (page, redirection, refus):
+        # get_list : valeur exacte et unique, sans includeSubDomains ni preload.
+        assert reponse.headers.get_list("strict-transport-security") == ([] if attendu is None else [attendu])
+
+
+@pytest.mark.parametrize("mode", MODES_HSTS)
+def test_hsts_servi_seulement_si_url_publique_en_https(tmp_path, mode):
+    """Cohérence hors navigateur : l'en-tête servi n'accompagne qu'une URL publique en https."""
+    url, lignes, _ = MODES_HSTS[mode]
+    configuration = _charger_mode(tmp_path, url, lignes)
+    r = _client_du_middleware(configuration).get("/page")
+    if "strict-transport-security" in r.headers:
+        assert configuration.url_publique.startswith("https://")
+
+
+@pytest.mark.parametrize("lignes", ["hsts = true\n", MODES_HSTS["en_ligne"][1]], ids=["hsts", "en_ligne"])
+def test_hsts_impossible_avec_url_publique_en_http(tmp_path, lignes):
+    with pytest.raises(ErreurConfiguration):
+        _charger_mode(tmp_path, URL, lignes)
+
+
+ADRESSES_TEMOINS = ["203.0.113.9", "172.30.0.2", "192.0.2.1", "2001:db8::1"]
+
+CAS_ADRESSE = '''
+import logging
+import pytest
+
+pytestmark = pytest.mark.usefixtures("hygiene_sortie")
+
+def test_fuite():
+    logging.getLogger("emargement.x").info("client %s", "{adresse}")
+
+def test_temoin():
+    logging.getLogger("emargement.x").info("client %s", "198.51.100.7")
+'''
+
+
+@pytest.mark.parametrize("adresse", ADRESSES_TEMOINS)
+def test_hygiene_sortie_refuse_les_adresses_de_test(pytester, capsys, caplog, adresse):
+    pytester.makeconftest(CONFTEST.read_text(encoding="utf-8"))
+    pytester.makepyfile(test_cas_adresse=CAS_ADRESSE.format(adresse=adresse))
+    resultat = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-rA")
+    # La fuite est voulue : sortie et journaux du sous-essai sont retirés avant l'`hygiene_sortie` de ce dossier.
+    capsys.readouterr()
+    caplog.clear()
+    rapports = resultat.reprec.getreports("pytest_runtest_logreport")
+    echoues = {r.nodeid.split("::")[-1] for r in rapports if r.failed}
+    reussis = {r.nodeid.split("::")[-1] for r in rapports if r.when == "call" and r.passed} - echoues
+    assert echoues == {"test_fuite"}
+    assert "test_temoin" in reussis
