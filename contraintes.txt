@@ -18,7 +18,8 @@
 # Règle : rechercher les failles connues avant chaque mise à jour, et mettre à
 # jour au moins une fois par trimestre (pip-audit, installé à part) :
 #   pip-audit --require-hashes --disable-pip -r contraintes.txt \
-#       --ignore-vuln CVE-2026-137940
+#       -r contraintes-test.txt --ignore-vuln CVE-2026-137940
+# pip-audit ne suit pas la ligne -r : les deux fichiers sont nommés.
 #
 # Faille connue acceptée pour la v1 (accord du formateur, 2026-12-22) :
 # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), Pillow 13.0.0, sans version corrigée

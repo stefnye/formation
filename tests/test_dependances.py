@@ -3,6 +3,7 @@ fermeture des dépendances, séparation entre exécution et tests."""
 import re
 import tomllib
 from importlib.metadata import PackageNotFoundError, requires, version
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,32 @@ def superflus(texte_pyproject, versions, exigences_de=requires):
     return sorted(set(versions) - atteints)
 
 
+def commandes_audit(texte):
+    """Fichiers nommés par -r dans chaque commande pip-audit écrite en commentaire.
+
+    Les lignes de commentaire se terminant par « \\ » se prolongent.
+    """
+    commandes, courante = [], None
+    for brut in texte.splitlines():
+        ligne = brut.strip()
+        contenu = ligne.lstrip("#").strip() if ligne.startswith("#") else ""
+        if courante is None:
+            if not contenu.startswith("pip-audit -"):
+                continue
+            courante = ""
+        courante += " " + contenu.rstrip("\\")
+        if not contenu.endswith("\\"):
+            commandes.append(courante.split())
+            courante = None
+    if courante is not None:
+        commandes.append(courante.split())
+    return [[fichier for option, fichier in pairwise(mots) if option == "-r"]
+            for mots in commandes]
+
+
+AUDIT_COMPLET = [[FICHIER.name, FICHIER_TEST.name]]
+
+
 def derives(versions):
     """Paquets dont la version installée diffère du fichier (ou absents)."""
     ecarts = []
@@ -209,6 +236,12 @@ def test_aucun_paquet_de_test_dans_l_execution(contenu, contenu_test, pyproject)
     assert {"pytest", "httpx", "playwright", "pypdf"} <= set(test)
     assert {"pytest", "httpx", "playwright", "pypdf"}.isdisjoint(execution)
     assert superflus(pyproject, execution) == []
+
+
+def test_commande_d_audit_nomme_les_deux_fichiers(contenu, contenu_test):
+    # pip-audit ne suit pas la ligne « -r » : un seul fichier nommé n'audite pas l'ensemble.
+    assert commandes_audit(contenu) == AUDIT_COMPLET
+    assert commandes_audit(contenu_test) == AUDIT_COMPLET
 
 
 # --- Témoins fautifs : chaque contrôle doit échouer sur un fichier fautif connu ---
@@ -331,3 +364,25 @@ def test_temoin_paquet_superflu():
 def test_temoin_extra_demande_par_pyproject():
     py = '[project]\nname="x"\ndependencies=["f[essai]"]\n'
     assert superflus(py, {"f": "1", "g": "1"}, exigences_factices(GRAPHE)) == []
+
+
+AUDIT_SAIN = ("#   pip-audit --require-hashes -r contraintes.txt \\\n"
+              "#       -r contraintes-test.txt --ignore-vuln X\n"
+              "# pip-audit ne suit pas la ligne -r : les deux fichiers sont nommés.\n")
+
+
+def test_temoin_commande_d_audit_saine():
+    assert commandes_audit(AUDIT_SAIN) == AUDIT_COMPLET
+
+
+@pytest.mark.parametrize("fautif", [
+    "#   pip-audit --require-hashes -r contraintes-test.txt\n",
+    "#   pip-audit --require-hashes -r contraintes.txt\n",
+    # La suite de la commande n'est pas prolongée : le second fichier n'en fait pas partie.
+    "#   pip-audit -r contraintes.txt\n#       -r contraintes-test.txt\n",
+    # Une seconde commande partielle ne doit pas être masquée par une première complète.
+    AUDIT_SAIN + "#   pip-audit -r contraintes-test.txt\n",
+    "# aucune commande\n",
+])
+def test_temoin_commande_d_audit_fautive(fautif):
+    assert commandes_audit(fautif) != AUDIT_COMPLET
