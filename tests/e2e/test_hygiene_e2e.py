@@ -109,7 +109,7 @@ def test_hygiene_e2e_detecte_chaque_fuite(pytester):
 def test_exception_du_serveur_visible_et_refusee(site_erreur_serveur, caplog):
     """L'exception d'une route est journalisée par `uvicorn.error` (avec trace) ; le contrôle la refuse."""
     with pytest.raises(urllib.error.HTTPError) as erreur:
-        urllib.request.urlopen(f"{site_erreur_serveur.origine}/erreur-test", timeout=10)
+        urllib.request.urlopen(f"{site_erreur_serveur.origine}/erreur-test", timeout=10)  # noqa: S310 - URL du serveur de test local (http)
     assert erreur.value.code == 500
     for _ in range(100):  # uvicorn journalise après l'envoi de la réponse 500
         enregistrements = enregistrements_du_test(caplog)

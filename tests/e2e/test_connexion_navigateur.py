@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
 pytestmark = pytest.mark.navigateur
 
@@ -32,7 +32,7 @@ def test_a_parcours_connexion_changement_mot_de_passe_deconnexion(page, site):
 
     reponse = _connecter(page, site)
     # Origin réellement envoyé par le navigateur sur le POST de connexion.
-    post = [r for r in envoyes if r.url.endswith("/connexion")][0]
+    post = next(r for r in envoyes if r.url.endswith("/connexion"))
     assert post.all_headers().get("origin") == site.origine
     assert reponse.status == 303
     assert reponse.headers["referrer-policy"] == "same-origin"

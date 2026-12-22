@@ -22,6 +22,7 @@ pypdf = pytest.importorskip("pypdf", reason="pypdf n'est pas installé (extra «
 from playwright.sync_api import expect  # noqa: E402
 
 from app.horloge import FUSEAU  # noqa: E402
+from tests.conftest import NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST  # noqa: E402
 from tests.e2e.conftest import VALEUR_PIEGEE_E2E, connecter_en_mode_normal  # noqa: E402
 from tests.e2e.test_emargement_navigateur import GRAND_TRACE, heure_de_seance, tracer_au_doigt  # noqa: E402
 from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
@@ -31,7 +32,6 @@ from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
     creer_formation,
 )
 from tests.e2e.test_kiosque_navigateur import tracer_a_la_souris  # noqa: E402
-from tests.conftest import NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST  # noqa: E402
 
 pytestmark = pytest.mark.navigateur
 
@@ -82,7 +82,7 @@ def ouvrir_les_parametres(page, site) -> None:
 @dataclass
 class PdfTelecharge:
     nom: str  # `suggested_filename`
-    lecteur: "pypdf.PdfReader"
+    lecteur: pypdf.PdfReader
     octets: bytes
     en_tetes: dict[str, str]  # en-têtes de la réponse du téléchargement (noms en minuscules)
     statut: int

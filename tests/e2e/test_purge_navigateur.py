@@ -29,9 +29,9 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from tests.conftest import (  # noqa: E402
+from tests.conftest import (
     FORMATION_PURGEE_TEST,
     FORMATION_RAPPEL_TEST,
     MARQUEUR_PURGE_OCTETS,
@@ -41,7 +41,7 @@ from tests.conftest import (  # noqa: E402
     PRENOM_PURGE_TEST,
     enregistrements_du_test,
 )
-from tests.e2e.conftest import (  # noqa: E402
+from tests.e2e.conftest import (
     DETAIL_ECHEC_PURGE_E2E,
     DONNEES_PURGE_E2E,
     FORMATION_CONSERVEE_E2E,
@@ -50,8 +50,8 @@ from tests.e2e.conftest import (  # noqa: E402
     _serveur,
     connecter_en_mode_normal,
 )
-from tests.e2e.test_emargement_navigateur import heure_de_seance  # noqa: E402
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
+from tests.e2e.test_emargement_navigateur import heure_de_seance
+from tests.e2e.test_gestion_formations_navigateur import (
     ajouter_candidat,
     ajouter_demi_journee,
     creer_formation,

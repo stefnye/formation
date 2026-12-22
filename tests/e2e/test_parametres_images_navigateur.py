@@ -22,10 +22,10 @@ import pytest
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 pytest.importorskip("pypdf", reason="pypdf n'est pas installé (extra « test »)")
 
-from PIL import Image  # noqa: E402
-from playwright.sync_api import expect  # noqa: E402
+from PIL import Image
+from playwright.sync_api import expect
 
-from tests.conftest import (  # noqa: E402
+from tests.conftest import (
     APPAREIL_IMAGE_TEST,
     CONTACT_DONNEES_TEST,
     NOM_FICHIER_IMAGE_TEST,
@@ -33,27 +33,27 @@ from tests.conftest import (  # noqa: E402
     NUMERO_DECLARATION_TEST,
     ORGANISME_ENTETE_TEST,
 )
-from tests.e2e.conftest import (  # noqa: E402
+from tests.e2e.conftest import (
     CONTACT_TELEPHONE_E2E,
     DONNEES_PARAMETRES_E2E,
     VALEUR_PIEGEE_E2E,
     connecter_en_mode_normal,
 )
-from tests.e2e.test_emargement_navigateur import heure_de_seance  # noqa: E402
-from tests.e2e.test_export_pdf_navigateur import (  # noqa: E402
+from tests.e2e.test_emargement_navigateur import heure_de_seance
+from tests.e2e.test_export_pdf_navigateur import (
     enregistrer_parametres,
     images_d_une_page,
     ouvrir_les_parametres,
     telecharger,
     verifier_suivi,
 )
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
+from tests.e2e.test_gestion_formations_navigateur import (
     Suivi,
     ajouter_candidat,
     ajouter_demi_journee,
     creer_formation,
 )
-from tests.e2e.test_kiosque_navigateur import KIOSQUE  # noqa: E402
+from tests.e2e.test_kiosque_navigateur import KIOSQUE
 
 pytestmark = pytest.mark.navigateur
 
@@ -68,7 +68,7 @@ def moteur(request, _playwright):
     nom = request.param
     try:
         navigateur = getattr(_playwright, nom).launch()
-    except Exception as erreur:
+    except Exception as erreur:  # noqa: BLE001 - navigateur absent ou non lançable : test sauté, jamais compté vert
         pytest.skip(f"NON VÉRIFIÉ : {nom} indisponible ({type(erreur).__name__})")
     yield navigateur
     navigateur.close()

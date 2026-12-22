@@ -13,11 +13,11 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from tests.e2e.conftest import connecter_en_mode_normal  # noqa: E402
-from tests.e2e.test_emargement_navigateur import heure_de_seance  # noqa: E402
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
+from tests.e2e.conftest import connecter_en_mode_normal
+from tests.e2e.test_emargement_navigateur import heure_de_seance
+from tests.e2e.test_gestion_formations_navigateur import (
     Suivi,
     ajouter_candidat,
     ajouter_demi_journee,

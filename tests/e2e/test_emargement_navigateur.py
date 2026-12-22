@@ -11,6 +11,7 @@ Si l'adresse n'est pas joignable, la fixture `site_reseau_local` saute le test :
 from __future__ import annotations
 
 import html
+import itertools
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -19,12 +20,12 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from PIL import Image  # noqa: E402
-from playwright.sync_api import expect  # noqa: E402
+from PIL import Image
+from playwright.sync_api import expect
 
-from app.horloge import FUSEAU  # noqa: E402
-from tests.e2e.conftest import connecter_en_mode_normal  # noqa: E402
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402
+from app.horloge import FUSEAU
+from tests.e2e.conftest import connecter_en_mode_normal
+from tests.e2e.test_gestion_formations_navigateur import (
     ajouter_candidat,
     ajouter_demi_journee,
     base_du_site,
@@ -134,7 +135,7 @@ def tracer_au_doigt(contexte, page, points_relatifs, selecteur="#zone-signature"
     boite = page.locator(selecteur).bounding_box()
     sommets = [(boite["x"] + fx * boite["width"], boite["y"] + fy * boite["height"]) for fx, fy in points_relatifs]
     points = [sommets[0]]
-    for (x0, y0), (x1, y1) in zip(sommets, sommets[1:]):
+    for (x0, y0), (x1, y1) in itertools.pairwise(sommets):
         pas = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) // 4))
         points += [(x0 + (x1 - x0) * i / pas, y0 + (y1 - y0) * i / pas) for i in range(1, pas + 1)]
     cdp = contexte.new_cdp_session(page)

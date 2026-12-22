@@ -25,11 +25,11 @@ try:  # un `skip` au niveau d'un conftest fait échouer pytest : l'absence est g
 except ImportError:
     sync_api = None
 
-import uvicorn  # noqa: E402
+import uvicorn
 
-from app.config import charger_configuration  # noqa: E402
-from app.main import create_app  # noqa: E402
-from tests.conftest import (  # noqa: E402
+from app.config import charger_configuration
+from app.main import create_app
+from tests.conftest import (
     APPAREIL_IMAGE_TEST,
     CONTACT_DONNEES_TEST,
     FORMATION_PURGEE_TEST,
@@ -40,8 +40,8 @@ from tests.conftest import (  # noqa: E402
     NOM_AUTRE_FORMATION_TEST,
     NOM_FICHIER_IMAGE_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
-    NUMERO_DECLARATION_GROUPE_TEST,
     NOM_PURGE_TEST,
+    NUMERO_DECLARATION_GROUPE_TEST,
     NUMERO_DECLARATION_TEST,
     ORGANISME_ENTETE_TEST,
     PRENOM_AUTRE_FORMATION_TEST,
@@ -277,7 +277,7 @@ def chromium_reseau(_playwright):
         navigateur = _playwright.chromium.launch(
             args=[f"--host-resolver-rules=MAP {HOTE_DE_REPLI} 127.0.0.1", "--no-proxy-server"]
         )
-    except Exception as erreur:
+    except Exception as erreur:  # noqa: BLE001 - navigateur absent ou non lançable : test sauté, jamais compté vert
         pytest.skip(f"Chromium indisponible : {type(erreur).__name__}")
     yield navigateur
     navigateur.close()
@@ -313,7 +313,7 @@ def _playwright():
 def chromium(_playwright):
     try:
         navigateur = _playwright.chromium.launch()
-    except Exception as erreur:  # navigateur absent ou non lançable
+    except Exception as erreur:  # noqa: BLE001 - navigateur absent ou non lançable : test sauté, jamais compté vert
         pytest.skip(f"Chromium indisponible : {type(erreur).__name__}")
     yield navigateur
     navigateur.close()

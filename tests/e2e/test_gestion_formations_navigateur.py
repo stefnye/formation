@@ -16,10 +16,10 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from tests.conftest import PNG_TEST  # noqa: E402
-from tests.e2e.conftest import connecter_en_mode_normal  # noqa: E402
+from tests.conftest import PNG_TEST
+from tests.e2e.conftest import connecter_en_mode_normal
 
 pytestmark = pytest.mark.navigateur
 

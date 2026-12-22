@@ -14,15 +14,15 @@ import pytest
 
 pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas installé (extra « navigateur »)")
 
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from tests.e2e.conftest import connecter_en_mode_normal  # noqa: E402
-from tests.e2e.test_emargement_navigateur import (  # noqa: E402,F401  (fixtures importées : `telephone`)
+from tests.e2e.conftest import connecter_en_mode_normal
+from tests.e2e.test_emargement_navigateur import (  # noqa: F401  (fixtures importées : `telephone`)
     heure_de_seance,
     preparer_seance_ouverte,
     telephone,
 )
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: E402,F401  (fixtures : `formateur`, `suivi`)
+from tests.e2e.test_gestion_formations_navigateur import (  # noqa: F401  (fixtures : `formateur`, `suivi`)
     Suivi,
     ajouter_candidat,
     ajouter_demi_journee,
@@ -90,7 +90,7 @@ def verifier_mention(page, largeur_max=None):
 @pytest.mark.parametrize("site_reseau_local", ["divergent"], indirect=True)
 @pytest.mark.parametrize("viewport", [None, {"width": 360, "height": 640}], ids=["pixel7", "360x640"])
 def test_page_hote_refuse_sur_telephone_autonome_lisible_sans_defilement_horizontal(
-    site_reseau_local, chromium_reseau, telephone, hygiene_e2e, viewport
+    site_reseau_local, chromium_reseau, telephone, hygiene_e2e, viewport  # noqa: F811 - fixture importée, demandée en paramètre
 ):
     """`url_publique` différente de l'adresse ouverte : refus dès le GET (T11, conception 15.12.6, point 1).
 
@@ -138,7 +138,7 @@ def test_page_hote_refuse_sur_telephone_autonome_lisible_sans_defilement_horizon
 
 @pytest.mark.parametrize("viewport", [None, {"width": 360, "height": 640}], ids=["pixel7", "360x640"])
 def test_mention_visible_en_entier_sur_la_liste_publique(
-    site_reseau_local, chromium_reseau, telephone, hygiene_e2e, viewport
+    site_reseau_local, chromium_reseau, telephone, hygiene_e2e, viewport  # noqa: F811 - fixture importée, demandée en paramètre
 ):
     site = site_reseau_local
     url_qr = preparer_seance_ouverte(chromium_reseau, site, hygiene_e2e)
@@ -193,7 +193,7 @@ def _saisir(page, creneau, heure):
     page.get_by_role("button", name="Ajouter", exact=True).first.click()
 
 
-def test_q21_route_13_par_le_formulaire_bornes_exactes(formateur, site):
+def test_q21_route_13_par_le_formulaire_bornes_exactes(formateur, site):  # noqa: F811 - fixture importée, demandée en paramètre
     page = formateur
     creer_formation(page, site)
     formation = page.url
