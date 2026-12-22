@@ -30,6 +30,9 @@ _SEMAPHORE = threading.BoundedSemaphore(2)
 # flot de connexions occuperait tous les fils du pool (partagé avec l'émargement des candidats).
 DELAI_ATTENTE_S = 2.0
 
+# En-têtes d'un 503 « service occupé » (routes et salle d'attente) : quand réessayer.
+ENTETES_OCCUPE = {"Retry-After": "5"}
+
 # Hash factice pré-calculé (mot de passe aléatoire jeté) : temps identique pour un identifiant inconnu.
 _HASH_FACTICE = _HASHER.hash(secrets.token_urlsafe(32))
 

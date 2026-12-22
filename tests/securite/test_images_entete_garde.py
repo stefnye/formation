@@ -4,8 +4,8 @@ Règles sur tous les fichiers de `app/` :
 (a) la colonne `png` de `images_entete` n'est lue (`SELECT`, `RETURNING`) que dans `lire_png` de
     `modeles/images_entete.py` ; le nom de la table n'apparaît ailleurs que dans ce modèle et dans `db.py` (schéma) ;
 (b) `lire_png` n'est référencée que par `routes/parametres.py` et `routes/exports.py` (appel, import, alias, `getattr`) ;
-(c) aucun attribut `.filename`, `.content_type` ni `.headers` dans `app/routes/` (nom et type déclarés par le client
-    ne sont jamais lus) ; pas non plus de `getattr(…, "filename")` ;
+(c) aucun attribut `.filename`, `.content_type`, `.headers` ni `.raw_headers` dans `app/routes/` (nom et type déclarés
+    par le client ne sont jamais lus ; aucun en-tête écrit en octets bruts, M1b) ; pas non plus de `getattr(…, "filename")` ;
 (d) dans `services/images_entete.py`, tout `Image.open` porte `formats=["PNG", "JPEG"]` littéral ; le module reste pur
     (aucun import de base, de réseau ni de système de fichiers, aucun `open(`) ;
 (e) aucune affectation de `Image.MAX_IMAGE_PIXELS`, `ImageFile.LOAD_TRUNCATED_IMAGES` ni `PngImagePlugin.MAX_TEXT_*`
@@ -15,6 +15,8 @@ Règles sur tous les fichiers de `app/` :
     qu'ils lisent (modèle d'appareil, GPS) ; l'orientation est lue par `images_entete._orientation` seule.
 (g) (X6) `UploadFile` n'apparaît que dans `app/routes/` : ni nom (annotation comprise), ni attribut, ni import, ni chaîne
     (annotation différée) ailleurs ; un fichier envoyé ne sort pas des routes en passant dans un service.
+(i) (M1b) `ImageMath` de Pillow (CVE-2026-137940, risque accepté tant qu'il est inatteignable) n'apparaît nulle part
+    dans `app/` : ni nom, ni attribut, ni import (module ou nom), ni chaîne passée à `getattr` ou `import_module`.
 (h) (X6) liste EXACTE des appelants de `lire_png` : `routes/parametres.py` (route 45) et `routes/exports.py` (X6) l'appellent
     tous deux ; aucun autre fichier de `app/` ne l'appelle (la règle (b) interdit déjà de la référencer ailleurs).
 Limites connues : une requête SQL construite par concaténation de morceaux ne contient plus le motif entier (les
@@ -35,7 +37,7 @@ SIGNATURES = "services/signatures.py"
 FONCTION_LECTURE = "lire_png"
 FICHIERS_DE_LA_TABLE = {MODELE, "db.py"}
 FICHIERS_LECTEURS = {"routes/parametres.py", "routes/exports.py"}
-ATTRIBUTS_UPLOAD = {"filename", "content_type", "headers"}
+ATTRIBUTS_UPLOAD = {"filename", "content_type", "headers", "raw_headers"}
 REGLAGES_PILLOW = {"MAX_IMAGE_PIXELS", "LOAD_TRUNCATED_IMAGES"}
 MODULES_INTERDITS_AU_SERVICE = {"sqlite3", "os", "pathlib", "shutil", "socket", "urllib", "http", "requests", "httpx",
                                 "fastapi", "starlette", "app"}
@@ -62,6 +64,8 @@ REGLAGE_SETATTR = "reglage_global_de_pillow_setattr"
 EXIF_INTERDIT = "lecture_exif_de_pillow_interdite"
 UPLOAD_HORS_ROUTES = "uploadfile_hors_routes"
 NOM_UPLOAD = "UploadFile"
+IMAGEMATH_INTERDIT = "imagemath_de_pillow_interdit"
+NOM_IMAGEMATH = "ImageMath"
 LECTEURS_EXIF_INTERDITS = {"getexif", "exif_transpose", "_getexif", "_getmp"}
 
 
@@ -97,6 +101,8 @@ class _Analyse(ast.NodeVisitor):
             chaine = n.value
             if chaine in LECTEURS_EXIF_INTERDITS:  # (f) chaîne : getattr(image, "getexif")
                 self.violations.append(EXIF_INTERDIT)
+            if chaine.split(".")[-1] == NOM_IMAGEMATH:  # (i) chaîne : getattr(PIL, "ImageMath"), import_module
+                self.violations.append(IMAGEMATH_INTERDIT)
             if chaine == NOM_UPLOAD and self._upload_interdit():  # (g) chaîne : annotation différée
                 self.violations.append(UPLOAD_HORS_ROUTES)
             if not self._dans_lecteur():
@@ -118,6 +124,8 @@ class _Analyse(ast.NodeVisitor):
     def visit_Name(self, n):
         if n.id in LECTEURS_EXIF_INTERDITS:  # (f) nom
             self.violations.append(EXIF_INTERDIT)
+        if n.id == NOM_IMAGEMATH:  # (i) nom
+            self.violations.append(IMAGEMATH_INTERDIT)
         if n.id == NOM_UPLOAD and self._upload_interdit():  # (g) nom, annotation comprise
             self.violations.append(UPLOAD_HORS_ROUTES)
         if n.id == FONCTION_LECTURE and self._refuse_lecteur():
@@ -127,6 +135,8 @@ class _Analyse(ast.NodeVisitor):
     def visit_Attribute(self, n):
         if n.attr in LECTEURS_EXIF_INTERDITS:  # (f) attribut
             self.violations.append(EXIF_INTERDIT)
+        if n.attr == NOM_IMAGEMATH:  # (i) attribut
+            self.violations.append(IMAGEMATH_INTERDIT)
         if n.attr == NOM_UPLOAD and self._upload_interdit():  # (g) attribut
             self.violations.append(UPLOAD_HORS_ROUTES)
         if n.attr == FONCTION_LECTURE and self._refuse_lecteur():
@@ -186,6 +196,10 @@ class _Analyse(ast.NodeVisitor):
 
     # imports : (b), (d) ------------------------------------------------------------------------------
     def visit_ImportFrom(self, n):
+        if NOM_IMAGEMATH in (n.module or "").split("."):  # (i) from PIL.ImageMath import …
+            self.violations.append(IMAGEMATH_INTERDIT)
+        if any(a.name == NOM_IMAGEMATH for a in n.names):  # (i) from PIL import ImageMath
+            self.violations.append(IMAGEMATH_INTERDIT)
         if any(a.name in LECTEURS_EXIF_INTERDITS for a in n.names):  # (f) import
             self.violations.append(EXIF_INTERDIT)
         if any(a.name == NOM_UPLOAD for a in n.names) and self._upload_interdit():  # (g) import
@@ -200,6 +214,8 @@ class _Analyse(ast.NodeVisitor):
                 self.violations.append(SERVICE_IMPURE_IMPORT)
 
     def visit_Import(self, n):
+        if any(NOM_IMAGEMATH in a.name.split(".") for a in n.names):  # (i) import PIL.ImageMath
+            self.violations.append(IMAGEMATH_INTERDIT)
         if self.chemin == SERVICE and any(a.name.split(".")[0] in MODULES_INTERDITS_AU_SERVICE for a in n.names):
             self.violations.append(SERVICE_IMPURE_IMPORT)
 
@@ -312,6 +328,10 @@ def test_detecteur_lire_png_hors_des_routes_autorisees():
 def test_detecteur_attributs_d_upload_dans_routes():
     for attribut in ("filename", "content_type", "headers"):
         assert violations(f"nom = fichier.{attribut}", "routes/parametres.py") == {ATTRIBUT_UPLOAD}, attribut
+    # M1b : le contournement réel (en-tête posé en octets bruts) est vu ; hors routes/ il ne l'est pas
+    contournement = "reponse.raw_headers.append((b'retry-after', b'5'))"
+    assert violations(contournement, "routes/auth.py") == {ATTRIBUT_UPLOAD}
+    assert violations(contournement, "securite/entetes.py") == set()
     assert violations("x = fichier.file.read(10)\nf = fichier.size", "routes/parametres.py") == set()
 
 
@@ -480,3 +500,40 @@ def test_les_deux_routes_et_elles_seules_appellent_lire_png():
     fichiers = _fichiers()
     appelants = {c for c, s in fichiers.items() if appelle_lire_png(s)}
     assert appelants == FICHIERS_LECTEURS == {"routes/parametres.py", "routes/exports.py"}
+
+
+# --- (i) : ImageMath interdit dans app/ (M1b, CVE-2026-137940) ------------------------------------------------------
+
+
+def test_la_garde_i_ne_trouve_rien_dans_le_code_reel():
+    fichiers = _fichiers()
+    assert IMAGEMATH_INTERDIT not in {v for c, s in fichiers.items() for v in violations(s, c)}
+
+
+def test_detecteur_i_temoin_sain():
+    assert violations("from PIL import Image, ImageOps, ImageDraw\nx = 'ImageMathematique'\nImageMathUtile = 1", "services/pdf.py") == set()
+
+
+def test_detecteur_i_nom():  # branche visit_Name seule
+    assert violations("ImageMath.eval('a', a=x)", "services/pdf.py") == {IMAGEMATH_INTERDIT}
+
+
+def test_detecteur_i_attribut():  # branche visit_Attribute seule
+    assert violations("PIL.ImageMath.eval('a', a=x)", "services/pdf.py") == {IMAGEMATH_INTERDIT}
+
+
+def test_detecteur_i_nom_importe():  # branche visit_ImportFrom, noms importés
+    assert violations("from PIL import ImageMath as m", "services/pdf.py") == {IMAGEMATH_INTERDIT}
+
+
+def test_detecteur_i_module_d_import_from():  # branche visit_ImportFrom, module
+    assert violations("from PIL.ImageMath import unsafe_eval as e", "services/pdf.py") == {IMAGEMATH_INTERDIT}
+
+
+def test_detecteur_i_import():  # branche visit_Import seule
+    assert violations("import PIL.ImageMath as m", "services/pdf.py") == {IMAGEMATH_INTERDIT}
+
+
+@pytest.mark.parametrize("source", ["getattr(PIL, 'ImageMath')", "importlib.import_module('PIL.ImageMath')"])
+def test_detecteur_i_chaine(source):  # branche visit_Constant seule
+    assert violations(source, "services/pdf.py") == {IMAGEMATH_INTERDIT}

@@ -1,6 +1,7 @@
 import logging
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import db
 from app.config import ErreurConfiguration
@@ -406,3 +407,24 @@ def test_creation_concurrente_rien_ecrase(connexion, caplog, monkeypatch):
     assert "Compte déjà créé par un autre processus" in caplog.text
     assert "Compte formateur créé" not in caplog.text
     assert not connexion.in_transaction
+
+
+# --- M1b : aucune place de calcul au démarrage : échec fermé (décision 2 de 15.13.5) ---
+def test_demarrage_sans_place_de_calcul_echoue_sans_rien_ecrire(application, connexion, monkeypatch):
+    monkeypatch.setattr(mdp, "DELAI_ATTENTE_S", 0.0)
+    pris = 0
+    try:
+        for _ in range(2):
+            assert mdp._SEMAPHORE.acquire(blocking=False)
+            pris += 1
+        with pytest.raises(mdp.Occupe) as erreur:
+            with TestClient(application):
+                pass
+    finally:
+        for _ in range(pris):
+            mdp._SEMAPHORE.release()
+    assert str(erreur.value) == ""  # aucune donnée dans le message
+    assert formateur.lire(connexion) is None
+    with TestClient(application):  # témoin : la place rendue, le même démarrage crée le compte
+        pass
+    assert formateur.lire(connexion) is not None

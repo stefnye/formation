@@ -243,3 +243,28 @@ def test_les_places_sont_rendues_apres_refus_et_apres_erreur(monkeypatch):
     mdp._SEMAPHORE.release()
     h = mdp.hacher(MOT)
     assert mdp.verifier(h, MOT) is True
+
+
+# --- M1b : valeurs réelles (aucun remplacement du délai) ---
+def test_valeurs_du_delai_et_des_en_tetes():
+    assert mdp.DELAI_ATTENTE_S == 2.0
+    assert mdp.ENTETES_OCCUPE == {"Retry-After": "5"}
+
+
+def test_delai_reel_sans_remplacement():
+    """Deux places tenues : `verifier` renonce après environ 2 s (tue un délai de 30 s, et un délai nul)."""
+    h = mdp.hacher(MOT)
+    pris = 0
+    try:
+        for _ in range(2):
+            assert mdp._SEMAPHORE.acquire(blocking=False)
+            pris += 1
+        debut = time.monotonic()
+        sortie, fil = _dans_un_fil(mdp.verifier, h, MOT)
+        duree = time.monotonic() - debut
+        assert not fil.is_alive(), "toujours en attente après 5 s"
+    finally:
+        for _ in range(pris):
+            mdp._SEMAPHORE.release()
+    assert isinstance(sortie.get("erreur"), mdp.Occupe)
+    assert 1.9 <= duree < 3

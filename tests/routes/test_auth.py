@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app import db
 from app.main import create_app
 from app.modeles import formateur as modele_formateur
-from app.securite import mots_de_passe, sessions
+from app.securite import attente, mots_de_passe, sessions
 
 
 HASH_CONCURRENT = "$argon2id$v=19$m=19456,t=2,p=1$concurrent$concurrent"
@@ -354,6 +354,7 @@ def test_connexions_simultanees_au_plus_cinq_echecs(application, outils, monkeyp
 
     n = 12
     _barriere_dans_verifier(monkeypatch, n)
+    monkeypatch.setattr(attente, "PLACES", n)  # salle d'attente (M1b) écartée : la limitation est seule visée
     with TestClient(application, base_url="https://testserver") as base_client:
         clients = [TestClient(application, base_url="https://testserver") for _ in range(n)]
         jetons = []
@@ -382,6 +383,7 @@ def test_changements_simultanes_au_plus_cinq_echecs(navigateur_a_changer, outils
     jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
     n = 12
     _barriere_dans_verifier(monkeypatch, n)
+    monkeypatch.setattr(attente, "PLACES", n)  # salle d'attente (M1b) écartée : la limitation est seule visée
     clients = []
     for _ in range(n):
         cl = TestClient(c.app, base_url=c.base_url)
@@ -694,3 +696,17 @@ def test_non_blocage_sans_session_session_expiree_cookie_invalide_pas_de_503(
         reponse = vite(lambda: navigateur_normal.post(chemin, data=donnees, follow_redirects=False))
         assert reponse.status_code == statut_sans_session  # même refus qu'un client sans cookie
     assert lignes_tentatives(connexion) == 0
+
+
+# --- M1b : salle d'attente pleine (places fictivement occupées) : la connexion reste possible ensuite ---
+def test_salle_d_attente_pleine_503_puis_connexion_sans_penalite(navigateur, outils, connexion, monkeypatch):
+    jeton = outils.jeton_csrf(navigateur.get("/connexion").text)
+    donnees = {"identifiant": "formateur-test", "mot_de_passe": "mot-de-passe-initial-test", "csrf": jeton}
+    monkeypatch.setattr(attente, "PLACES", 0)
+    for _ in range(6):  # plus que le seuil de blocage du compte
+        reponse = navigateur.post("/connexion", data=donnees, follow_redirects=False)
+        assert reponse.status_code == 503 and reponse.headers["retry-after"] == "5"
+        assert 'href="/connexion"' in reponse.text and "set-cookie" not in reponse.headers
+    assert lignes_tentatives(connexion) == 0
+    monkeypatch.undo()
+    assert navigateur.post("/connexion", data=donnees, follow_redirects=False).status_code == 303

@@ -19,6 +19,7 @@ from app import db
 from app.config import Configuration, charger_configuration
 from app import routes, tache_purge
 from app.securite import compte_initial, journal_acces
+from app.securite.attente import SalleAttenteArgon2Middleware
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
 from app.securite.hotes import HotesAutorisesMiddleware
@@ -83,7 +84,10 @@ def create_app(
     for nom_filtre in ("date_courte", "date_avec_jour", "creneau", "date_heure"):
         app.state.templates.env.filters[nom_filtre] = getattr(affichage, nom_filtre)  # chaînes brutes : Jinja2 échappe
 
-    # Hôtes acceptés = hôtes des origines autorisées (M36) ; ajouté en premier : le plus à l'intérieur, donc le refus
+    # Salle d'attente des routes argon2 (M15) : ajoutée en premier, donc la plus à l'intérieur ; son 503 passe par le
+    # contrôle d'hôte, porte les en-têtes de sécurité et est journalisé.
+    app.add_middleware(SalleAttenteArgon2Middleware)
+    # Hôtes acceptés = hôtes des origines autorisées (M36) ; à l'intérieur des deux suivants, donc le refus
     # est journalisé (chemin masqué) et porte les en-têtes de sécurité. Page de refus constante (app/securite/hotes.py).
     app.add_middleware(HotesAutorisesMiddleware, origines=configuration.origines_autorisees)
     app.add_middleware(EntetesSecuriteMiddleware, configuration=configuration)

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
 
-def rendre(request: Request, gabarit: str, contexte: dict[str, Any], status_code: int = 200) -> HTMLResponse:
-    """Rend un gabarit Jinja2 (échappement automatique actif)."""
-    return request.app.state.templates.TemplateResponse(request, gabarit, contexte, status_code=status_code)
+def rendre(
+    request: Request,
+    gabarit: str,
+    contexte: dict[str, Any],
+    status_code: int = 200,
+    entetes: Mapping[str, str] | None = None,
+) -> HTMLResponse:
+    """Rend un gabarit Jinja2 (échappement automatique actif), avec d'éventuels en-têtes de réponse."""
+    return request.app.state.templates.TemplateResponse(
+        request, gabarit, contexte, status_code=status_code, headers=entetes
+    )
 
 
 def enregistrer(app: FastAPI) -> None:

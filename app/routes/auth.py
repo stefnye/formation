@@ -45,11 +45,9 @@ class _MotDePasseDejaModifie(Exception):
 # --- Connexion ---------------------------------------------------------------------------------
 
 
-def _avec_delai(reponse, status_code: int):
+def _entetes_pour(status_code: int) -> dict[str, str] | None:
     """Sur un 503, indique au client quand réessayer."""
-    if status_code == 503:
-        reponse.raw_headers.append((b"retry-after", b"5"))
-    return reponse
+    return mots_de_passe.ENTETES_OCCUPE if status_code == 503 else None
 
 
 def _page_connexion(request: Request, erreur: str | None = None, status_code: int = 200):
@@ -63,8 +61,8 @@ def _page_connexion(request: Request, erreur: str | None = None, status_code: in
         "connexion.html",
         {"erreur": erreur, "csrf": csrf.champ_connexion(configuration.cle_secrete, cookie)},
         status_code=status_code,
+        entetes=_entetes_pour(status_code),
     )
-    _avec_delai(reponse, status_code)
     reponse.set_cookie(
         csrf.NOM_COOKIE_CONNEXION,
         cookie,
@@ -190,7 +188,7 @@ def _page_mot_de_passe(
     request: Request, jeton_csrf: str, etat: Etat, erreur: str | None = None, succes: str | None = None,
     status_code: int = 200,
 ):
-    return _avec_delai(rendre(
+    return rendre(
         request,
         "formateur/mot_de_passe.html",
         {
@@ -200,7 +198,8 @@ def _page_mot_de_passe(
             "obligatoire": etat is Etat.MOT_DE_PASSE_A_CHANGER,
         },
         status_code=status_code,
-    ), status_code)
+        entetes=_entetes_pour(status_code),
+    )
 
 
 @routeur.get("/formateur/mot-de-passe")

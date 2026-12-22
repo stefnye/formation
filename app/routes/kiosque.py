@@ -237,10 +237,13 @@ def confirmation(request: Request, contexte: Contexte = Depends(kiosque_requis))
 
 
 def _page_sortie(request: Request, contexte: Contexte, erreur: str | None = None, status_code: int = 200):
-    reponse = rendre(request, "kiosque/sortie.html", {"csrf": contexte.csrf, "erreur": erreur}, status_code=status_code)
-    if status_code == 503:
-        reponse.raw_headers.append((b"retry-after", b"5"))
-    return reponse
+    return rendre(
+        request,
+        "kiosque/sortie.html",
+        {"csrf": contexte.csrf, "erreur": erreur},
+        status_code=status_code,
+        entetes=mots_de_passe.ENTETES_OCCUPE if status_code == 503 else None,
+    )
 
 
 @routeur.get("/formateur/kiosque/sortie")

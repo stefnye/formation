@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.modeles import candidats, formations, parametres
-from app.securite import mots_de_passe, sessions
+from app.securite import attente, mots_de_passe, sessions
 from tests.conftest import (
     CHAMP_SIGNATURE_TEST,
     IDENTIFIANT_TEST,
@@ -1088,3 +1088,17 @@ def test_sortie_non_bloquante_sous_charge_sans_session_ou_session_expiree(
         reponse = vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST))
         assert reponse.status_code in (303, 401, 403)
     assert lignes_tentatives(connexion, "compte:") == 0
+
+
+# --- M1b : salle d'attente pleine à la sortie du mode assisté ---
+def test_salle_d_attente_pleine_a_la_sortie_reste_en_kiosque_puis_aboutit(k, connexion, monkeypatch):
+    kiosque = k.demarrer()
+    avant = sessions_en_base(connexion)
+    monkeypatch.setattr(attente, "PLACES", 0)
+    reponse = k.sortir(kiosque, MDP_INITIAL_TEST)
+    assert reponse.status_code == 503 and reponse.headers["retry-after"] == "5"
+    assert 'href="/formateur/kiosque/sortie"' in reponse.text and 'href="/connexion"' not in reponse.text
+    assert sessions_en_base(connexion) == avant and lignes_tentatives(connexion, "compte:") == 0
+    monkeypatch.undo()
+    assert kiosque.client.get("/formateur/kiosque/sortie").status_code == 200  # le lien de retour fonctionne
+    assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 303
