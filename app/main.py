@@ -9,20 +9,19 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import db
+from app import db, routes, tache_purge
 from app.config import Configuration, charger_configuration
-from app import routes, tache_purge
 from app.securite import compte_initial, journal_acces
 from app.securite.attente import SalleAttenteArgon2Middleware
 from app.securite.dependances import RedirectionRequise
 from app.securite.entetes import EntetesSecuriteMiddleware
-from app.securite.hotes import HotesAutorisesMiddleware
+from app.securite.hotes import CHEMIN_SANTE, HotesAutorisesMiddleware
 from app.securite.journal_acces import JournalAccesMiddleware
 from app.services import affichage
 
@@ -121,6 +120,12 @@ def create_app(
     @app.exception_handler(RedirectionRequise)
     async def redirection(request: Request, exc: RedirectionRequise):
         return RedirectResponse(exc.url, status_code=303)
+
+    # Contrôle de santé (M13, Q52) : réponse constante, aucune session, aucune lecture ni écriture de données ;
+    # exempté du contrôle d'hôte (app/securite/hotes.py). GET seulement : HEAD et POST répondent 405.
+    @app.get(CHEMIN_SANTE)
+    def sante() -> PlainTextResponse:
+        return PlainTextResponse("ok", headers={"Cache-Control": "no-store"})
 
     routes.enregistrer(app)
     return app

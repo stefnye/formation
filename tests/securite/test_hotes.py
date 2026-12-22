@@ -129,6 +129,57 @@ def test_refus_porte_les_en_tetes_de_securite_et_est_journalise_sans_l_hote(c_ho
     )
 
 
+def test_refus_d_hote_ne_journalise_pas_la_chaine_de_requete(c_hote, caplog):
+    r = c_hote.get(f"/ailleurs?secret={MARQUEUR_REQUETE}", headers={"host": "evil.example"})
+    assert r.status_code == 400
+    lignes = _lignes_acces(caplog)
+    assert len(lignes) == 1 and lignes[0].startswith("GET /ailleurs 400 ")
+    messages = [
+        x.getMessage()
+        for phase in ("setup", "call", "teardown")
+        for x in caplog.get_records(phase)
+        if x.name.startswith("emargement")
+    ]
+    assert messages and all(MARQUEUR_REQUETE not in m for m in messages)
+
+
+# --- contrôle de santé : seul chemin exempté (M13, conception 15.12.1) ---
+
+
+@pytest.mark.parametrize("hote", ["evil.example", "127.0.0.1:8000", "testserver:abc", ""])
+def test_sante_exemptee_du_controle_d_hote(c_hote, hote):
+    r = c_hote.get("/sante", headers={"host": hote})
+    assert (r.status_code, r.content) == (200, b"ok")
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("chemin", ["/sante/", "/santex", "/Sante", "/SANTE", "/sante/x", "/x/sante", "//sante"])
+def test_chemins_voisins_de_sante_non_exemptes(c_hote, chemin):
+    r = c_hote.get(URL + chemin, headers={"host": "evil.example"})
+    assert r.request.url.path == chemin  # le chemin voulu est bien celui envoyé
+    assert r.status_code == 400 and r.content == PAGE_HOTE_REFUSE
+
+
+def test_sante_avec_chaine_de_requete_reste_exemptee_et_non_journalisee(c_hote, caplog):
+    r = c_hote.get(f"/sante?secret={MARQUEUR_REQUETE}", headers={"host": "evil.example"})
+    assert (r.status_code, r.content) == (200, b"ok")
+    messages = [x.getMessage() for x in caplog.get_records("call") if x.name.startswith("emargement")]
+    assert len(messages) == 1 and messages[0].startswith("GET /sante 200 ")
+    assert MARQUEUR_REQUETE not in messages[0]
+
+
+def test_sante_autre_methode_sous_hote_etranger_405_sans_reprendre_l_hote(c_hote):
+    r = c_hote.post("/sante", headers={"host": "evil.example"})
+    assert r.status_code == 405 and "evil.example" not in r.text
+
+
+def test_portee_websocket_sur_sante_non_exemptee():
+    espion = _Espion()
+    portee = {**_portee("websocket", [(b"host", b"evil.example")]), "path": "/sante"}
+    envoyes = _appeler_asgi(HotesAutorisesMiddleware(espion, ORIGINES), portee)
+    assert [m["type"] for m in envoyes] == ["websocket.close"] and espion.portees == []
+
+
 # --- égalité exacte ---
 
 

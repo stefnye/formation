@@ -1,18 +1,19 @@
 """Application complète : liste des routes et de leur protection, pages d'erreur, démarrage."""
 
 import dataclasses
-from concurrent.futures import ThreadPoolExecutor
 import inspect
 import logging
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.config import Configuration, ErreurConfiguration
 from app.main import create_app
 from app.modeles import images_entete
-from app.services.images_entete import valider
 from app.securite.dependances import (
     formateur_ou_changement_mdp,
     formateur_requis,
@@ -20,20 +21,21 @@ from app.securite.dependances import (
     session_quelconque,
     verifier_csrf,
 )
+from app.services.images_entete import valider
 from tests.conftest import (
     CLE_DE_TEST,
     CONTACT_DONNEES_TEST,
     FORMATION_PURGEE_TEST,
     IDENTIFIANT_TEST,
     MDP_INITIAL_TEST,
-    NOM_PURGE_TEST,
-    PRENOM_PURGE_TEST,
-    URL_HTTPS_TEST,
-    enregistrements_du_test,
     NOM_FORMATEUR_ENTETE_TEST,
+    NOM_PURGE_TEST,
     NUMERO_DECLARATION_TEST,
     ORGANISME_ENTETE_TEST,
     PNG_TEST,
+    PRENOM_PURGE_TEST,
+    URL_HTTPS_TEST,
+    enregistrements_du_test,
 )
 
 pytestmark = pytest.mark.usefixtures("hygiene_sortie")
@@ -42,6 +44,8 @@ pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 # routes protégées est vérifiée par ce test (CLAUDE.md : « vérifier la liste des routes protégées »).
 ROUTES_ATTENDUES = {
     ("GET", "/"): ("public", None),
+    # M13 : contrôle de santé, réponse constante « ok », sans session ni donnée.
+    ("GET", "/sante"): ("public", None),
     ("GET", "/connexion"): ("public", "émet le jeton signé"),
     ("POST", "/connexion"): ("public", "jeton signé (cookie __Host-csrf + champ)"),
     ("POST", "/deconnexion"): ("session", "synchroniseur"),
@@ -192,6 +196,37 @@ def test_toute_route_sous_formateur_est_protegee(application, outils):
     assert routes  # un parcours vide passerait sans rien contrôler
     for route in routes:
         assert set(outils.appels(route.dependant)) & set(ACCES), route.path
+
+
+def test_sante_repond_ok_sans_cache_ni_cookie(navigateur, caplog):
+    reponse = navigateur.get("/sante", follow_redirects=False)
+    assert reponse.status_code == 200
+    assert reponse.content == b"ok"  # constante : aucune donnée, version ni compteur
+    assert reponse.headers["content-type"] == "text/plain; charset=utf-8"
+    assert reponse.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in reponse.headers
+    lignes = [r.getMessage() for r in caplog.get_records("call") if r.name.startswith("emargement")]
+    assert len(lignes) == 1 and lignes[0].startswith("GET /sante 200 ")
+
+
+def test_sante_n_ouvre_jamais_la_base(application, client_dans_l_etat, monkeypatch):
+    """Ni lecture ni écriture, même avec une session ouverte (aucune prolongation de session)."""
+    client, _ = client_dans_l_etat(application, "normal")
+
+    def base_interdite(*args, **kwargs):
+        raise AssertionError("base ouverte")
+
+    monkeypatch.setattr(sqlite3, "connect", base_interdite)
+    with pytest.raises(AssertionError, match="base ouverte"):  # témoin : le remplacement atteint bien la base
+        db.connecter(application.state.configuration.chemin_base)
+    reponse = client.get("/sante")
+    assert (reponse.status_code, reponse.text) == (200, "ok")
+
+
+@pytest.mark.parametrize("methode", ["HEAD", "POST", "PUT", "DELETE"])
+def test_sante_en_get_seulement(navigateur, methode):
+    reponse = navigateur.request(methode, "/sante", follow_redirects=False)
+    assert reponse.status_code == 405
 
 
 def test_documentation_automatique_desactivee(navigateur):

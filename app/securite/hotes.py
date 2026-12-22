@@ -11,9 +11,14 @@ from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 _PORT = re.compile(r"[0-9]{1,5}")
+
+# Contrôle de santé (M13, conception 15.12.1) : seul chemin exempté, en égalité exacte. Le contrôle Docker interroge
+# l'application avec un Host qui n'est pas celui de `url_publique` ; la réponse est constante, sans donnée ni
+# redirection, donc l'hôte n'y joue aucun rôle.
+CHEMIN_SANTE = "/sante"
 
 # Constante unique : jamais construite à partir de la requête ni de la configuration. Aucune ressource externe
 # (la feuille de style serait demandée à l'hôte refusé) ; aucun lien (il bouclerait ou serait faux).
@@ -27,7 +32,7 @@ PAGE_HOTE_REFUSE = (
     "<p>Formateur : l'adresse ouverte doit être celle du réglage url_publique (ou d'une origine supplémentaire) ; "
     "voir la rubrique « Adresse non reconnue » du README.</p>"
     "</body></html>"
-).encode("utf-8")
+).encode()
 
 
 def nom_d_hote(entete: str | None) -> str | None:
@@ -66,7 +71,7 @@ class HotesAutorisesMiddleware:
         self.hotes = frozenset(hotes)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket"):
+        if scope["type"] not in ("http", "websocket") or (scope["type"] == "http" and scope["path"] == CHEMIN_SANTE):
             await self.app(scope, receive, send)
             return
         nom = nom_d_hote(Headers(scope=scope).get("host"))
