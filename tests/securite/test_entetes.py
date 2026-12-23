@@ -1,5 +1,4 @@
 import re
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI, Request
@@ -10,11 +9,8 @@ from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.main import create_app
 from app.securite.entetes import CSP, TAILLE_MAX_REQUETE, EntetesSecuriteMiddleware
 
-pytest_plugins = ["pytester"]
-
 URL = "http://192.168.1.20:8000"
 URL_EN_LIGNE = "https://emargement.exemple.fr"
-CONFTEST = Path(__file__).resolve().parents[1] / "conftest.py"
 
 
 def _app_avec_routes(configuration):
@@ -418,34 +414,3 @@ def test_hsts_servi_seulement_si_url_publique_en_https(tmp_path, mode):
 def test_hsts_impossible_avec_url_publique_en_http(tmp_path, lignes):
     with pytest.raises(ErreurConfiguration):
         _charger_mode(tmp_path, URL, lignes)
-
-
-ADRESSES_TEMOINS = ["203.0.113.9", "172.30.0.2", "192.0.2.1", "2001:db8::1"]
-
-CAS_ADRESSE = '''
-import logging
-import pytest
-
-pytestmark = pytest.mark.usefixtures("hygiene_sortie")
-
-def test_fuite():
-    logging.getLogger("emargement.x").info("client %s", "{adresse}")
-
-def test_temoin():
-    logging.getLogger("emargement.x").info("client %s", "198.51.100.7")
-'''
-
-
-@pytest.mark.parametrize("adresse", ADRESSES_TEMOINS)
-def test_hygiene_sortie_refuse_les_adresses_de_test(pytester, capsys, caplog, adresse):
-    pytester.makeconftest(CONFTEST.read_text(encoding="utf-8"))
-    pytester.makepyfile(test_cas_adresse=CAS_ADRESSE.format(adresse=adresse))
-    resultat = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-rA")
-    # La fuite est voulue : sortie et journaux du sous-essai sont retirés avant l'`hygiene_sortie` de ce dossier.
-    capsys.readouterr()
-    caplog.clear()
-    rapports = resultat.reprec.getreports("pytest_runtest_logreport")
-    echoues = {r.nodeid.split("::")[-1] for r in rapports if r.failed}
-    reussis = {r.nodeid.split("::")[-1] for r in rapports if r.when == "call" and r.passed} - echoues
-    assert echoues == {"test_fuite"}
-    assert "test_temoin" in reussis

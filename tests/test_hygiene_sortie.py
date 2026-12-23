@@ -9,6 +9,8 @@ import ast
 import logging
 from pathlib import Path
 
+import pytest
+
 pytest_plugins = ["pytester"]
 
 RACINE_TESTS = Path(__file__).resolve().parent
@@ -87,6 +89,35 @@ def test_hygiene_sortie_detecte_chaque_fuite(pytester):
     reussis = {r.nodeid.split("::")[-1] for r in rapports if r.when == "call" and r.passed} - echoues
     assert fuites - echoues == set(), "fuites non détectées"
     assert {"test_temoin_propre", "test_temoin_httpx_exclu"} <= reussis
+
+
+ADRESSES_TEMOINS = ["203.0.113.9", "172.30.0.2", "192.0.2.1", "2001:db8::1"]
+
+CAS_ADRESSE = '''
+import logging
+import pytest
+
+pytestmark = pytest.mark.usefixtures("hygiene_sortie")
+
+def test_fuite():
+    logging.getLogger("emargement.x").info("client %s", "{adresse}")
+
+def test_temoin():
+    logging.getLogger("emargement.x").info("client %s", "198.51.100.7")
+'''
+
+
+@pytest.mark.parametrize("adresse", ADRESSES_TEMOINS)
+def test_hygiene_sortie_refuse_les_adresses_de_test(pytester, adresse):
+    """La fuite du sous-essai est voulue : ce fichier n'active pas `hygiene_sortie`, rien n'est à effacer."""
+    pytester.makeconftest(CONFTEST.read_text(encoding="utf-8"))
+    pytester.makepyfile(test_cas_adresse=CAS_ADRESSE.format(adresse=adresse))
+    resultat = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-rA")
+    rapports = resultat.reprec.getreports("pytest_runtest_logreport")
+    echoues = {r.nodeid.split("::")[-1] for r in rapports if r.failed}
+    reussis = {r.nodeid.split("::")[-1] for r in rapports if r.when == "call" and r.passed} - echoues
+    assert echoues == {"test_fuite"}
+    assert "test_temoin" in reussis
 
 
 def niveaux_restreints(source: str) -> list[str]:
