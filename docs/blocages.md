@@ -144,3 +144,11 @@ Format d'une entrée :
 - **Essais** : lecture seule. La fiche impose la migration n° 3 (`db.VERSION_SCHEMA` passe de 2 à 3) ; `tests/test_db.py` fige la version 2 (`test_user_version`, `test_schema_idempotent_meme_sans_user_version`, `test_base_neuve_vers_v2`, tests de migration depuis la version 1) et prend 3 pour « base plus récente que l'application ». Les tests de la migration n° 3 elle-même sont placés dans `tests/securite/test_limitation.py` (dans la liste).
 - **Erreur exacte** : attendue, `assert 3 == 2` et `DID NOT RAISE ErreurBase` dans `tests/test_db.py`.
 - **Question précise** : quelle tâche met `tests/test_db.py` à jour (remplacer la version 2 attendue par `db.VERSION_SCHEMA`, et la version « plus récente » 3 par `db.VERSION_SCHEMA + 1`) ? M9 livre le reste.
+
+---
+
+- **Tâche** : M13b (§15.18, décision 4), partie « `async def sante` » : un test d'un fichier hors liste l'interdit (signalé avant toute modification).
+- **Agent** : sonnet-developpeur (M13b) ; `tests/routes/test_auth.py` non touché (en cours de modification par M9).
+- **Essais** : (1) `async def sante`, test structurel et exception `/sante` dans `tests/test_main.py::test_aucune_route_asynchrone_dans_les_routes_applicatives` ; suite complète sur un clone propre : 2681 passés, 1 échec, 6 sautés. (2) Recherche d'une forme sans fichier hors liste : seules des contournements de la garde (route Starlette hors de `outils.routes`) existent, écartés. `app/main.py` et `tests/test_main.py` sont rendus à leur état d'origine ; seul le test L10 (réponse indépendante de l'hôte, tue h08) est livré.
+- **Erreur exacte** : `tests/routes/test_auth.py:117: AssertionError: /sante` (`test_routes_d_authentification_ne_sont_pas_asynchrones` parcourt toutes les routes et exige qu'aucune ne soit asynchrone).
+- **Question précise** : après M9, qui autorise la ligne de `tests/routes/test_auth.py` `for route in routes:` à exclure `/sante` seule (`if route.path != "/sante"`), livrée avec `async def sante`, son test structurel et la même exclusion dans `tests/test_main.py` ?

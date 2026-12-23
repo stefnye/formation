@@ -160,6 +160,41 @@ def test_chemins_voisins_de_sante_non_exemptes(c_hote, chemin):
     assert r.status_code == 400 and r.content == PAGE_HOTE_REFUSE
 
 
+def test_sante_reponse_identique_quel_que_soit_l_hote(configuration):
+    """Chemin exempté (L10) : la réponse ne dépend pas de l'en-tête que le contrôle d'hôte ne regarde plus.
+
+    Portée ASGI jouée directement : seule façon d'envoyer une requête sans aucun en-tête Host.
+    """
+    application = _app_avec_routes(configuration)
+    hotes = [
+        "testserver",  # autorisé
+        "evil.example",  # étranger
+        f"{MARQUEUR_ENTETE}.example:4321",  # valeur marquée
+        f"{MARQUEUR_ENTETE}:abc",  # valeur marquée, mal formée
+        "",  # vide
+        None,  # absent
+    ]
+    reponses = []
+    for hote in hotes:
+        entetes = [] if hote is None else [(b"host", hote.encode())]
+        debut, *corps = _appeler_asgi(application, {**_portee(entetes=entetes), "path": "/sante"})
+        reponses.append(
+            (
+                debut["status"],
+                sorted((n.lower(), v) for n, v in debut["headers"] if n.lower() != b"date"),
+                b"".join(m.get("body", b"") for m in corps),
+            )
+        )
+    statut, entetes_reponse, corps_reponse = reponses[0]
+    assert (statut, corps_reponse) == (200, b"ok")
+    assert (b"cache-control", b"no-store") in entetes_reponse
+    for hote, reponse in zip(hotes, reponses, strict=True):
+        assert reponse == reponses[0], hote
+        texte = repr(reponse).lower()
+        for marqueur in (MARQUEUR_ENTETE, "evil.example", "testserver"):
+            assert marqueur not in texte, hote
+
+
 def test_sante_avec_chaine_de_requete_reste_exemptee_et_non_journalisee(c_hote, caplog):
     r = c_hote.get(f"/sante?secret={MARQUEUR_REQUETE}", headers={"host": "evil.example"})
     assert (r.status_code, r.content) == (200, b"ok")
