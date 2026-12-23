@@ -128,3 +128,19 @@ Format d'une entrée :
 - **Erreur exacte** : sans objet (aucun échec).
 - **Question précise** : quelle tâche porte le `max-age=63072000` en ligne (`app/securite/entetes.py` lit `configuration.en_ligne`, plus son test) et l'ajout des adresses de test à `INTERDITS_DANS_LES_JOURNAUX` ?
 - **Résolu par** : Opus (R7b, 2026-12-22, sur 4d3c83a). Résolu par Opus : voir `docs/conception.md` §15.15.5, décisions 2 et 3 : HSTS en ligne et adresses de test dans `INTERDITS_DANS_LES_JOURNAUX` confiés à la tâche **M3c** ; lanceur `python -m app` (tâche **M3b**).
+
+---
+
+- **Tâche** : M3d (§15.18.7), un point du critère qui demande un fichier hors liste (signalé avant toute modification).
+- **Agent** : sonnet-developpeur (M3d) ; fichier non touché ; le reste de M3d est implémenté.
+- **Essais** : lecture seule. Le critère « aucun `caplog.clear()` sous `tests/securite/` ni `tests/routes/` » (et la règle L7) ne peut pas être tenu avec les seuls fichiers de M3d : `tests/securite/test_compte_initial.py` contient 5 appels `caplog.clear()` antérieurs à M3c (lignes 105, 115, 125, 172, 380), dans un dossier où `hygiene_sortie` est automatique. Ils effacent les journaux de la phase `call` qui les précèdent (le décompte de 15.18.6, « aucun `clear` dans le dépôt », les avait omis). La forme de remplacement probable est de mémoriser `len(caplog.records)` puis d'affirmer sur `caplog.records[n:]`.
+- **Erreur exacte** : sans objet ; `grep -rn "caplog.clear()" tests/securite tests/routes --include=*.py` renvoie ces 5 lignes après M3d.
+- **Question précise** : quelle tâche retire ces 5 `caplog.clear()` de `tests/securite/test_compte_initial.py` (et l'appliquer à la garde L7 par un test qui les interdit) ?
+
+---
+
+- **Tâche** : M9, fichier hors liste : `tests/test_db.py` (signalé avant toute modification de `app/`).
+- **Agent** : sonnet-developpeur (M9) ; `tests/test_db.py` non touché.
+- **Essais** : lecture seule. La fiche impose la migration n° 3 (`db.VERSION_SCHEMA` passe de 2 à 3) ; `tests/test_db.py` fige la version 2 (`test_user_version`, `test_schema_idempotent_meme_sans_user_version`, `test_base_neuve_vers_v2`, tests de migration depuis la version 1) et prend 3 pour « base plus récente que l'application ». Les tests de la migration n° 3 elle-même sont placés dans `tests/securite/test_limitation.py` (dans la liste).
+- **Erreur exacte** : attendue, `assert 3 == 2` et `DID NOT RAISE ErreurBase` dans `tests/test_db.py`.
+- **Question précise** : quelle tâche met `tests/test_db.py` à jour (remplacer la version 2 attendue par `db.VERSION_SCHEMA`, et la version « plus récente » 3 par `db.VERSION_SCHEMA + 1`) ? M9 livre le reste.
