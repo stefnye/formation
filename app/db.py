@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import Request
 
-VERSION_SCHEMA = 2
+VERSION_SCHEMA = 3
 SQLITE_MINIMALE = (3, 37, 0)  # tables STRICT
 _FICHIER_SCHEMA = Path(__file__).with_name("schema.sql")
 journal = logging.getLogger("emargement.db")
@@ -79,6 +79,18 @@ CREATE TABLE images_entete (
     largeur INTEGER NOT NULL CHECK (largeur BETWEEN 1 AND 600),
     hauteur INTEGER NOT NULL CHECK (hauteur BETWEEN 1 AND 600)
 ) STRICT;
+""",
+    3: """
+CREATE TABLE appareils_reconnus (
+    jeton_hash   TEXT PRIMARY KEY CHECK (length(jeton_hash) = 64),
+    formateur_id INTEGER NOT NULL REFERENCES formateur(id) ON DELETE CASCADE,
+    expire_le    INTEGER NOT NULL CHECK (expire_le > 0)
+) STRICT;
+CREATE TRIGGER oubli_appareils_apres_reinitialisation
+AFTER UPDATE OF mdp_env_hash ON formateur
+BEGIN
+    DELETE FROM appareils_reconnus;
+END;
 """,
 }
 

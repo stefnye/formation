@@ -4,11 +4,19 @@ Seuils et durées : constantes du code, non configurables. Les clés stockées s
 empreintes HMAC (jamais l'identifiant ni l'IP en clair). Un blocage cesse seul : il n'y a
 blocage que tant que le nombre d'échecs de la fenêtre glissante atteint le seuil. Une
 requête refusée pour blocage n'est pas enregistrée (le blocage ne se prolonge pas).
+
+Appareil reconnu (M9, conception 15.3 I2) : après une connexion réussie, l'appareil reçoit un jeton
+aléatoire (cookie `__Host-appareil`) dont la base ne garde que le SHA-256. Un jeton reconnu (en base,
+non expiré) exempte cet appareil du blocage « compte » (un tiers ne peut pas le bloquer) ; l'appareil a
+son propre compteur, au même seuil. Ses échecs comptent aussi pour le compte. Le seuil « IP » reste
+appliqué. Le jeton n'ouvre aucun accès.
 """
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import secrets
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -28,6 +36,11 @@ CLE_IP_INCONNUE = "inconnue"
 
 PREFIXE_COMPTE = "compte:"
 PREFIXE_IP = "ip:"
+PREFIXE_APPAREIL = "appareil:"
+
+NOM_COOKIE_APPAREIL = "__Host-appareil"
+DUREE_APPAREIL_SECONDES = 90 * 24 * 3600
+TAILLE_MAX_JETON_APPAREIL = 128  # un jeton valide en fait 43 ; au-delà, inutile de consulter la base
 
 
 @dataclass(frozen=True)
@@ -104,11 +117,14 @@ def _nombre_echecs(connexion: sqlite3.Connection, cle: str, maintenant: int) -> 
     ).fetchone()[0]
 
 
-def est_bloque(connexion: sqlite3.Connection, cles: Cles) -> bool:
-    """Vrai si le compte ou l'IP a atteint son seuil d'échecs dans la fenêtre."""
+def est_bloque(connexion: sqlite3.Connection, cles: Cles, cle_appareil: str | None = None) -> bool:
+    """Vrai si le compte ou l'IP a atteint son seuil d'échecs dans la fenêtre.
+
+    Pour un appareil reconnu (`cle_appareil`), son compteur remplace celui du compte.
+    """
     maintenant = horloge.horodatage()
     return (
-        _nombre_echecs(connexion, cles.compte, maintenant) >= SEUIL_COMPTE
+        _nombre_echecs(connexion, cle_appareil or cles.compte, maintenant) >= SEUIL_COMPTE
         or _nombre_echecs(connexion, cles.ip, maintenant) >= SEUIL_IP
     )
 
@@ -127,24 +143,82 @@ def enregistrer_succes(connexion: sqlite3.Connection, cles: Cles) -> None:
     connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))
 
 
+def _hacher_jeton_appareil(jeton: str | None) -> str | None:
+    """SHA-256 du jeton présenté, ou None s'il est absent ou démesuré (traité comme absent)."""
+    if not isinstance(jeton, str) or not jeton or len(jeton) > TAILLE_MAX_JETON_APPAREIL:
+        return None
+    return hashlib.sha256(jeton.encode("utf-8")).hexdigest()
+
+
+def appareil_reconnu(connexion: sqlite3.Connection, jeton: str | None) -> bool:
+    """Vrai si le jeton présenté est en base et non expiré."""
+    empreinte = _hacher_jeton_appareil(jeton)
+    return empreinte is not None and connexion.execute(
+        "SELECT 1 FROM appareils_reconnus WHERE jeton_hash = ? AND expire_le > ?",
+        (empreinte, horloge.horodatage()),
+    ).fetchone() is not None
+
+
+def renouveler_appareil(connexion: sqlite3.Connection, formateur_id: int, ancien: str | None) -> str:
+    """Remplace le jeton présenté (s'il existe) par un nouveau, valable 90 jours ; renvoie le jeton à mettre
+    dans le cookie. Supprime les appareils expirés. À appeler dans la transaction de l'appelant."""
+    maintenant = horloge.horodatage()
+    connexion.execute("DELETE FROM appareils_reconnus WHERE expire_le <= ?", (maintenant,))
+    empreinte = _hacher_jeton_appareil(ancien)
+    if empreinte is not None:
+        connexion.execute("DELETE FROM appareils_reconnus WHERE jeton_hash = ?", (empreinte,))
+    jeton = secrets.token_urlsafe(32)
+    connexion.execute(
+        "INSERT INTO appareils_reconnus (jeton_hash, formateur_id, expire_le) VALUES (?, ?, ?)",
+        (_hacher_jeton_appareil(jeton), formateur_id, maintenant + DUREE_APPAREIL_SECONDES),
+    )
+    return jeton
+
+
+def oublier_appareils(connexion: sqlite3.Connection, formateur_id: int) -> None:
+    """Retire la reconnaissance de tous les appareils (changement de mot de passe)."""
+    connexion.execute("DELETE FROM appareils_reconnus WHERE formateur_id = ?", (formateur_id,))
+
+
+def poser_cookie_appareil(reponse, jeton: str) -> None:
+    """HttpOnly, Secure, SameSite=Strict, Path=/, sans Domain (préfixe __Host-), 90 jours."""
+    reponse.set_cookie(
+        NOM_COOKIE_APPAREIL,
+        jeton,
+        max_age=DUREE_APPAREIL_SECONDES,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="strict",
+    )
+
+
 @dataclass(frozen=True)
 class Reservation:
-    """Lignes d'échec insérées d'avance par une tentative (id des lignes « compte » et « ip »)."""
+    """Lignes d'échec insérées d'avance par une tentative (« compte », « ip », et « appareil » s'il est reconnu)."""
 
     compte_id: int
     ip_id: int
+    appareil_id: int | None = None
+    cle_appareil: str | None = field(default=None, repr=False)
 
 
-def reserver_tentative(connexion: sqlite3.Connection, cles: Cles) -> Reservation | None:
+def reserver_tentative(
+    connexion: sqlite3.Connection, cles: Cles, jeton_appareil: str | None = None
+) -> Reservation | None:
     """Contrôle du blocage ET enregistrement d'avance de l'échec, dans une seule transaction.
 
     `BEGIN IMMEDIATE` sérialise les requêtes simultanées : il est impossible de dépasser le seuil
     en lançant N tentatives en parallèle. Renvoie None si bloqué (rien n'est enregistré). Le calcul
     argon2 se fait APRÈS, hors transaction. Le succès supprime ensuite les lignes réservées
-    (`confirmer_succes`, `annuler_reservation`).
+    (`confirmer_succes`, `annuler_reservation`). La reconnaissance de l'appareil est lue dans la même
+    transaction ; reconnu, son compteur remplace celui du compte pour décider du blocage.
     """
     with db.transaction(connexion):
-        if est_bloque(connexion, cles):
+        cle_appareil = None
+        if appareil_reconnu(connexion, jeton_appareil):
+            cle_appareil = PREFIXE_APPAREIL + _hacher_jeton_appareil(jeton_appareil)
+        if est_bloque(connexion, cles, cle_appareil):
             return None
         maintenant = horloge.horodatage()
         connexion.execute("DELETE FROM tentatives_connexion WHERE instant <= ?", (maintenant - CONSERVATION_SECONDES,))
@@ -154,19 +228,27 @@ def reserver_tentative(connexion: sqlite3.Connection, cles: Cles) -> Reservation
         ip_id = connexion.execute(
             "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.ip, maintenant)
         ).lastrowid
-    return Reservation(compte_id, ip_id)
+        appareil_id = None
+        if cle_appareil is not None:
+            appareil_id = connexion.execute(
+                "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cle_appareil, maintenant)
+            ).lastrowid
+    return Reservation(compte_id, ip_id, appareil_id, cle_appareil)
 
 
 def confirmer_succes(connexion: sqlite3.Connection, cles: Cles, reservation: Reservation) -> None:
-    """Connexion réussie : efface les échecs « compte » et la seule ligne « ip » réservée."""
+    """Connexion réussie : efface les échecs « compte » et « appareil » et la seule ligne « ip » réservée."""
     connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))
+    if reservation.cle_appareil is not None:
+        connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (reservation.cle_appareil,))
     connexion.execute("DELETE FROM tentatives_connexion WHERE id = ?", (reservation.ip_id,))
 
 
 def annuler_reservation(connexion: sqlite3.Connection, reservation: Reservation) -> None:
-    """Vérification réussie sans connexion (ex. ancien mot de passe correct) : supprime les deux lignes."""
+    """Vérification réussie sans connexion (ex. ancien mot de passe correct) : supprime les lignes réservées."""
     connexion.execute(
-        "DELETE FROM tentatives_connexion WHERE id IN (?, ?)", (reservation.compte_id, reservation.ip_id)
+        "DELETE FROM tentatives_connexion WHERE id IN (?, ?, ?)",
+        (reservation.compte_id, reservation.ip_id, reservation.appareil_id),
     )
 
 

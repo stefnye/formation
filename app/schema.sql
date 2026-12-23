@@ -1,5 +1,5 @@
--- Schéma de la base (version 2). Voir docs/conception.md, sections 2.2, 2.3, 2.5 et 2.5 bis.
--- Base neuve : ce fichier complet. Base en version 1 : script de migration `MIGRATIONS[2]` de app/db.py
+-- Schéma de la base (version 3). Voir docs/conception.md, sections 2.2, 2.3, 2.5 et 2.5 bis.
+-- Base neuve : ce fichier complet. Base en version 1 ou 2 : scripts `MIGRATIONS` de app/db.py
 -- (les deux chemins doivent aboutir au même schéma : tests/test_db.py).
 -- Appliqué par app/db.py dans une transaction ; idempotent (IF NOT EXISTS, INSERT OR IGNORE).
 
@@ -83,6 +83,19 @@ CREATE TABLE IF NOT EXISTS tentatives_connexion (
     instant INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tentatives_cle_instant ON tentatives_connexion(cle, instant);
+
+-- Appareils reconnus du formateur (M9) : empreinte SHA-256 du jeton du cookie `__Host-appareil`.
+CREATE TABLE IF NOT EXISTS appareils_reconnus (
+    jeton_hash   TEXT PRIMARY KEY CHECK (length(jeton_hash) = 64),
+    formateur_id INTEGER NOT NULL REFERENCES formateur(id) ON DELETE CASCADE,
+    expire_le    INTEGER NOT NULL CHECK (expire_le > 0)
+) STRICT;
+-- `mdp_env_hash` ne change qu'à une réinitialisation par l'environnement : les appareils sont oubliés.
+CREATE TRIGGER IF NOT EXISTS oubli_appareils_apres_reinitialisation
+AFTER UPDATE OF mdp_env_hash ON formateur
+BEGIN
+    DELETE FROM appareils_reconnus;
+END;
 
 CREATE TABLE IF NOT EXISTS parametres (
     id                       INTEGER PRIMARY KEY CHECK (id = 1),

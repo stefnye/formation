@@ -1,9 +1,12 @@
 """Limitation des tentatives de connexion (menace M1, docs/conception.md 4.4)."""
 
 import dataclasses
+import hashlib
 import ipaddress
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +16,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from app import db
 from app.main import create_app
 from app.securite import limitation, mots_de_passe
+from tests.conftest import JETON_APPAREIL_FAUX_TEST, MDP_NOUVEAU_TEST
 
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 
@@ -475,3 +479,277 @@ def test_abandonner_reservation_supprime_les_deux_lignes_en_transaction(connexio
     assert nb(connexion, "%") == 2  # seule la réservation abandonnée est retirée
     assert not connexion.in_transaction
     assert autre is not None
+
+
+# --- M9 : appareil reconnu (conception 15.3 I2) ----------------------------------------------------------------
+
+
+def _creer_compte(connexion):
+    connexion.execute(
+        "INSERT INTO formateur (id, identifiant, mot_de_passe_hash, doit_changer_mdp, mdp_env_hash) "
+        "VALUES (1, 'formateur-x', '$argon2id$v=19$aaa', 0, '$argon2id$v=19$bbb')"
+    )
+
+
+@pytest.fixture
+def appareil(connexion, horloge_figee):
+    """Compte et jeton d'appareil reconnu, horloge figée à T0."""
+    horloge_figee(T0)
+    _creer_compte(connexion)
+    return limitation.renouveler_appareil(connexion, 1, None)
+
+
+def nb_appareils(connexion):
+    return connexion.execute("SELECT COUNT(*) FROM appareils_reconnus").fetchone()[0]
+
+
+def _bloquer_le_compte(connexion, cles):
+    """Cinq échecs d'un client sans cookie d'appareil."""
+    for _ in range(limitation.SEUIL_COMPTE):
+        assert limitation.reserver_tentative(connexion, cles) is not None
+
+
+def test_valeurs_de_l_appareil_reconnu():
+    assert limitation.DUREE_APPAREIL_SECONDES == 90 * 24 * 3600
+    assert limitation.NOM_COOKIE_APPAREIL == "__Host-appareil"
+    assert limitation.TAILLE_MAX_JETON_APPAREIL == 128
+    assert limitation.SEUIL_COMPTE == 5
+
+
+def test_le_jeton_est_aleatoire_et_seule_son_empreinte_est_en_base(connexion, appareil, horloge_figee):
+    autre = limitation.renouveler_appareil(connexion, 1, None)
+    assert appareil != autre and len(appareil) == len(autre) == 43  # token_urlsafe(32) : 256 bits
+    lignes = connexion.execute("SELECT * FROM appareils_reconnus").fetchall()
+    assert len(lignes) == 2
+    assert hashlib.sha256(appareil.encode()).hexdigest() in {ligne["jeton_hash"] for ligne in lignes}
+    assert all(appareil not in str(tuple(ligne)) and autre not in str(tuple(ligne)) for ligne in lignes)
+    assert {ligne["expire_le"] for ligne in lignes} == {int(T0.timestamp()) + 90 * 24 * 3600}
+
+
+def test_appareil_reconnu_exempte_du_blocage_du_compte(connexion, cles, appareil):
+    _bloquer_le_compte(connexion, cles)
+    assert limitation.reserver_tentative(connexion, cles) is None
+    assert limitation.reserver_tentative(connexion, cles, appareil) is not None
+
+
+def test_appareil_reconnu_garde_son_compteur_de_cinq_echecs(connexion, cles, appareil):
+    for _ in range(limitation.SEUIL_COMPTE):
+        assert limitation.reserver_tentative(connexion, cles, appareil) is not None
+    assert limitation.reserver_tentative(connexion, cles, appareil) is None
+    assert nb(connexion, "appareil:%") == limitation.SEUIL_COMPTE
+    assert nb(connexion, "compte:%") == limitation.SEUIL_COMPTE  # comptés aussi pour le compte (4.4)
+
+
+def test_blocage_de_l_appareil_independant_du_compte(connexion, cles, appareil):
+    """Compteur du compte remis à zéro : l'appareil bloqué le reste (pas de repli sur le compteur du compte)."""
+    for _ in range(limitation.SEUIL_COMPTE):
+        limitation.reserver_tentative(connexion, cles, appareil)
+    limitation.enregistrer_succes(connexion, cles)  # efface le seul compteur « compte »
+    assert limitation.reserver_tentative(connexion, cles, appareil) is None
+    assert limitation.reserver_tentative(connexion, cles) is not None
+
+
+def test_les_compteurs_de_deux_appareils_sont_distincts(connexion, cles, appareil):
+    autre = limitation.renouveler_appareil(connexion, 1, None)
+    for _ in range(limitation.SEUIL_COMPTE):
+        limitation.reserver_tentative(connexion, cles, appareil)
+    assert limitation.reserver_tentative(connexion, cles, appareil) is None
+    assert limitation.reserver_tentative(connexion, cles, autre) is not None
+
+
+def test_le_seuil_ip_vaut_aussi_pour_un_appareil_reconnu(connexion, configuration, cles, appareil):
+    for i in range(limitation.SEUIL_IP):
+        limitation.enregistrer_echec(connexion, limitation.construire_cles(configuration, f"id{i}", "203.0.113.9"))
+    assert limitation.reserver_tentative(connexion, cles, appareil) is None
+
+
+def _jeton_expire(connexion, horloge_figee):
+    jeton = limitation.renouveler_appareil(connexion, 1, None)
+    horloge_figee(T0 + timedelta(days=90))
+    return jeton
+
+
+def _jeton_demesure_en_base(connexion, horloge_figee):
+    """Présent en base mais trop long : seule la borne de taille peut l'écarter."""
+    jeton = "a" * (limitation.TAILLE_MAX_JETON_APPAREIL + 1)
+    connexion.execute(
+        "INSERT INTO appareils_reconnus (jeton_hash, formateur_id, expire_le) VALUES (?, 1, ?)",
+        (hashlib.sha256(jeton.encode()).hexdigest(), int(T0.timestamp()) + 1000),
+    )
+    return jeton
+
+
+@pytest.mark.parametrize(
+    "fabrique",
+    [
+        lambda c, h: None,
+        lambda c, h: "",
+        lambda c, h: JETON_APPAREIL_FAUX_TEST,
+        lambda c, h: "z" * 5000,
+        _jeton_demesure_en_base,
+        _jeton_expire,
+    ],
+    ids=["absent", "vide", "inconnu", "demesure", "demesure-en-base", "expire"],
+)
+def test_jeton_non_reconnu_traite_comme_absent(connexion, cles, appareil, horloge_figee, fabrique):
+    jeton = fabrique(connexion, horloge_figee)
+    reservation = limitation.reserver_tentative(connexion, cles, jeton)  # non-blocage : accepté hors blocage
+    assert reservation is not None and reservation.appareil_id is None
+    assert nb(connexion, "appareil:%") == 0
+    for _ in range(limitation.SEUIL_COMPTE - 1):
+        limitation.reserver_tentative(connexion, cles)
+    assert limitation.reserver_tentative(connexion, cles, jeton) is None  # aucune exemption
+
+
+def test_appareil_reconnu_jusqu_a_quatre_vingt_dix_jours(connexion, appareil, horloge_figee):
+    horloge_figee(T0 + timedelta(days=90, seconds=-1))
+    assert limitation.appareil_reconnu(connexion, appareil)
+    horloge_figee(T0 + timedelta(days=90))
+    assert not limitation.appareil_reconnu(connexion, appareil)
+
+
+def test_renouvellement_remplace_le_jeton_et_purge_les_expires(connexion, appareil, horloge_figee):
+    voisin = limitation.renouveler_appareil(connexion, 1, None)
+    horloge_figee(T0 + timedelta(days=1))
+    nouveau = limitation.renouveler_appareil(connexion, 1, appareil)
+    assert not limitation.appareil_reconnu(connexion, appareil)  # ancien jeton retiré
+    assert limitation.appareil_reconnu(connexion, nouveau) and limitation.appareil_reconnu(connexion, voisin)
+    assert nb_appareils(connexion) == 2
+    horloge_figee(T0 + timedelta(days=90))  # le voisin expire, pas le nouveau (T0 + 1 j)
+    limitation.renouveler_appareil(connexion, 1, JETON_APPAREIL_FAUX_TEST)
+    assert nb_appareils(connexion) == 2 and limitation.appareil_reconnu(connexion, nouveau)
+
+
+def test_oublier_appareils(connexion, appareil):
+    limitation.oublier_appareils(connexion, 1)
+    assert nb_appareils(connexion) == 0 and not limitation.appareil_reconnu(connexion, appareil)
+
+
+def test_succes_efface_le_compteur_de_l_appareil_et_la_seule_ligne_ip(connexion, cles, appareil):
+    limitation.reserver_tentative(connexion, cles, appareil)
+    reservation = limitation.reserver_tentative(connexion, cles, appareil)
+    limitation.confirmer_succes(connexion, cles, reservation)
+    assert nb(connexion, "appareil:%") == 0 and nb(connexion, "compte:%") == 0 and nb(connexion, "ip:%") == 1
+
+
+@pytest.mark.parametrize("fonction", [limitation.annuler_reservation, limitation.abandonner_reservation])
+def test_annulation_retire_aussi_la_ligne_de_l_appareil(connexion, cles, appareil, fonction):
+    limitation.reserver_tentative(connexion, cles, appareil)
+    reservation = limitation.reserver_tentative(connexion, cles, appareil)
+    fonction(connexion, reservation)
+    assert nb(connexion, "%") == 3  # la seule autre tentative : compte, ip, appareil
+
+
+def test_repr_de_reservation_ne_montre_pas_l_empreinte_de_l_appareil(connexion, cles, appareil):
+    reservation = limitation.reserver_tentative(connexion, cles, appareil)
+    assert reservation.cle_appareil.startswith("appareil:")
+    assert reservation.cle_appareil not in repr(reservation)
+    assert hashlib.sha256(appareil.encode()).hexdigest() not in repr(reservation)
+
+
+def test_reservation_simultanee_d_un_appareil_exactement_cinq(configuration, connexion, cles, appareil):
+    n = 16
+    barriere = threading.Barrier(n, timeout=10)
+    resultats = []
+
+    def tentative():
+        base = db.connecter(configuration.chemin_base)
+        try:
+            barriere.wait()
+            resultats.append(limitation.reserver_tentative(base, cles, appareil))
+        finally:
+            base.close()
+
+    fils = [threading.Thread(target=tentative) for _ in range(n)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    assert len(resultats) == n
+    assert sum(r is not None for r in resultats) == limitation.SEUIL_COMPTE
+    assert nb(connexion, "appareil:%") == limitation.SEUIL_COMPTE
+
+
+def test_appareil_reconnu_lu_dans_la_transaction_de_la_reservation(connexion, cles, appareil, monkeypatch):
+    """Structurel : la reconnaissance, le contrôle et l'écriture sont dans la même transaction."""
+    vraie = limitation.appareil_reconnu
+    vues = []
+
+    def espion(base, jeton):
+        vues.append(base.in_transaction)
+        return vraie(base, jeton)
+
+    monkeypatch.setattr(limitation, "appareil_reconnu", espion)
+    assert limitation.reserver_tentative(connexion, cles, appareil) is not None
+    assert vues == [True]
+
+
+# --- M9 : schéma, migration n° 3, réinitialisation ---
+
+
+def _base_v2(chemin):
+    """Base de version 2 : schéma d'origine (version 1) puis la migration n° 2, avec un compte."""
+    base = db.connecter(chemin)
+    base.executescript((Path(__file__).parents[1] / "donnees" / "schema_v1.sql").read_text(encoding="utf-8"))
+    for instruction in db._instructions(db.MIGRATIONS[2]):
+        base.execute(instruction)
+    base.execute("PRAGMA user_version = 2")
+    _creer_compte(base)
+    base.execute("UPDATE parametres SET nom_formateur = 'Nom-V2'")
+    return base
+
+
+def _forme(base):
+    colonnes = [tuple(r) for r in base.execute("PRAGMA table_xinfo(appareils_reconnus)")]
+    cles_etrangeres = [tuple(r)[1:] for r in base.execute("PRAGMA foreign_key_list(appareils_reconnus)")]
+    declencheurs = [
+        " ".join(r[0].replace("IF NOT EXISTS ", "").split())
+        for r in base.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+    ]
+    assert colonnes and cles_etrangeres and declencheurs
+    return colonnes, cles_etrangeres, declencheurs
+
+
+def test_migration_3_d_une_base_existante(tmp_path):
+    assert db.VERSION_SCHEMA == 3
+    base = _base_v2(tmp_path / "v2.sqlite3")
+    db.initialiser_schema(base)
+    assert base.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert base.execute("SELECT nom_formateur FROM parametres").fetchone()[0] == "Nom-V2"
+    assert base.execute("SELECT identifiant FROM formateur").fetchone()[0] == "formateur-x"
+    assert limitation.appareil_reconnu(base, limitation.renouveler_appareil(base, 1, None))
+    db.initialiser_schema(base)  # idempotent
+    assert nb_appareils(base) == 1
+    neuve = db.connecter(tmp_path / "neuve.sqlite3")
+    db.initialiser_schema(neuve)
+    assert _forme(neuve) == _forme(base)
+
+
+def test_migration_3_en_echec_annule_tout(tmp_path):
+    base = _base_v2(tmp_path / "v2.sqlite3")
+    base.execute("CREATE TABLE appareils_reconnus (intrus TEXT)")
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialiser_schema(base)
+    assert base.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert base.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").fetchone()[0] == 0
+
+
+def test_changement_de_l_empreinte_d_environnement_oublie_les_appareils_pas_le_rehachage(connexion, appareil):
+    connexion.execute("UPDATE formateur SET mot_de_passe_hash = '$argon2id$v=19$ccc'")  # rehachage, changement
+    assert limitation.appareil_reconnu(connexion, appareil)
+    connexion.execute("UPDATE formateur SET mdp_env_hash = '$argon2id$v=19$ddd'")
+    assert nb_appareils(connexion) == 0
+
+
+def test_reinitialisation_par_l_environnement_oublie_les_appareils(configuration, env_formateur, outils):
+    with client_proxy(configuration, env_formateur) as client:
+        assert outils.se_connecter(client).status_code == 303
+    env = dict(env_formateur, FORMATEUR_REINITIALISER="1", FORMATEUR_MOT_DE_PASSE_INITIAL=MDP_NOUVEAU_TEST)
+    base = db.connecter(configuration.chemin_base)
+    try:
+        assert nb_appareils(base) == 1
+        with client_proxy(configuration, env):
+            pass
+        assert nb_appareils(base) == 0
+    finally:
+        base.close()

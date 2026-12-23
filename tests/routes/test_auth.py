@@ -9,9 +9,11 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+from app import db
 from app.main import create_app
 from app.modeles import formateur as modele_formateur
-from app.securite import attente, mots_de_passe, sessions
+from app.securite import attente, limitation, mots_de_passe, sessions
+from tests.conftest import JETON_APPAREIL_FAUX_TEST
 
 HASH_CONCURRENT = "$argon2id$v=19$m=19456,t=2,p=1$concurrent$concurrent"
 
@@ -708,3 +710,171 @@ def test_salle_d_attente_pleine_503_puis_connexion_sans_penalite(navigateur, out
     assert lignes_tentatives(connexion) == 0
     monkeypatch.undo()
     assert navigateur.post("/connexion", data=donnees, follow_redirects=False).status_code == 303
+
+
+# --- M9 : appareil reconnu (conception 15.3 I2) ----------------------------------------------------------------
+
+
+def cookies_d_appareil(reponse):
+    return [c for c in reponse.headers.get_list("set-cookie") if c.startswith(limitation.NOM_COOKIE_APPAREIL + "=")]
+
+
+def jeton_appareil(client):
+    return client.cookies.get(limitation.NOM_COOKIE_APPAREIL)
+
+
+def inconnu(client):
+    """Autre navigateur, sans aucun cookie."""
+    return TestClient(client.app, base_url=client.base_url)
+
+
+def bloquer_le_compte_depuis_ailleurs(client, outils):
+    autre = inconnu(client)
+    for _ in range(5):
+        assert outils.se_connecter(autre, mot_de_passe="un-mauvais-mot-de-passe").status_code == 401
+    assert outils.se_connecter(inconnu(client)).status_code == 429
+
+
+def poser_appareil(client, jeton):
+    client.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
+    if jeton is not None:
+        client.cookies.set(limitation.NOM_COOKIE_APPAREIL, jeton, domain="testserver.local")
+
+
+def appareils(connexion):
+    return connexion.execute("SELECT COUNT(*) FROM appareils_reconnus").fetchone()[0]
+
+
+def test_cookie_appareil_pose_apres_une_connexion_reussie(navigateur, outils, connexion):
+    reponse = outils.se_connecter(navigateur)
+    assert reponse.status_code == 303
+    (ligne,) = cookies_d_appareil(reponse)
+    attributs = [a.strip().lower() for a in ligne.split(";")]
+    assert {"httponly", "secure", "samesite=strict", "path=/", f"max-age={90 * 24 * 3600}"} <= set(attributs)
+    assert not any(a.startswith("domain") for a in attributs)
+    assert len(jeton_appareil(navigateur)) == 43 and appareils(connexion) == 1
+
+
+def test_cookie_appareil_jamais_pose_sans_connexion_reussie(navigateur, outils, connexion, monkeypatch):
+    echec = outils.se_connecter(navigateur, mot_de_passe="un-mauvais-mot-de-passe")
+    assert echec.status_code == 401 and cookies_d_appareil(echec) == []
+    with places_prises(monkeypatch):
+        occupe = vite(lambda: outils.se_connecter(navigateur))
+    assert occupe.status_code == 503 and cookies_d_appareil(occupe) == []
+    connexion.execute("DELETE FROM tentatives_connexion")
+    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    bloque = outils.se_connecter(inconnu(navigateur))
+    assert bloque.status_code == 429 and cookies_d_appareil(bloque) == []
+    assert appareils(connexion) == 0
+
+
+def test_appareil_reconnu_se_connecte_malgre_le_blocage_du_compte(navigateur, outils, connexion):
+    assert outils.se_connecter(navigateur).status_code == 303
+    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    ancien = jeton_appareil(navigateur)
+    reponse = outils.se_connecter(navigateur)
+    assert reponse.status_code == 303
+    assert jeton_appareil(navigateur) != ancien and appareils(connexion) == 1  # renouvelé, ancien retiré
+    rejoue = inconnu(navigateur)
+    poser_appareil(rejoue, ancien)
+    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    assert outils.se_connecter(rejoue).status_code == 429
+
+
+def test_cinq_echecs_avec_le_cookie_429_pour_cet_appareil(navigateur, outils, espion_calcul):
+    assert outils.se_connecter(navigateur).status_code == 303
+    for _ in range(5):
+        assert outils.se_connecter(navigateur, mot_de_passe="un-mauvais-mot-de-passe").status_code == 401
+    espion_calcul.clear()
+    reponse = outils.se_connecter(navigateur)  # bon mot de passe
+    assert reponse.status_code == 429 and cookies_de_session(reponse) == []
+    assert espion_calcul == []
+
+
+@pytest.mark.parametrize("cas", ["absent", "inconnu", "demesure", "expire"])
+def test_cookie_appareil_non_reconnu_traite_comme_absent(navigateur, outils, connexion, horloge_figee, cas):
+    """Hors blocage : connexion normale ; compte bloqué : 429, comme sans cookie."""
+    debut = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
+    horloge_figee(debut)
+    assert outils.se_connecter(navigateur).status_code == 303
+    jeton = {
+        "absent": None,
+        "inconnu": JETON_APPAREIL_FAUX_TEST,
+        "demesure": "z" * 3000,
+        "expire": jeton_appareil(navigateur),
+    }[cas]
+    if cas == "expire":
+        horloge_figee(debut + timedelta(days=90))
+    client = inconnu(navigateur)
+    poser_appareil(client, jeton)
+    assert outils.se_connecter(client).status_code == 303
+    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    poser_appareil(client, jeton)
+    assert outils.se_connecter(client).status_code == 429
+
+
+def test_le_cookie_appareil_ne_donne_aucun_acces(navigateur_normal, outils):
+    client = inconnu(navigateur_normal)
+    poser_appareil(client, jeton_appareil(navigateur_normal))
+    reponse = client.get("/formateur", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/connexion")
+
+
+def test_la_deconnexion_garde_la_reconnaissance(navigateur_normal, outils):
+    jeton = jeton_appareil(navigateur_normal)
+    csrf_session = outils.jeton_de_page(navigateur_normal, "/formateur")
+    reponse = navigateur_normal.post("/deconnexion", data={"csrf": csrf_session}, follow_redirects=False)
+    assert reponse.status_code == 303 and cookies_d_appareil(reponse) == []
+    assert jeton_appareil(navigateur_normal) == jeton
+    bloquer_le_compte_depuis_ailleurs(navigateur_normal, outils)
+    assert outils.se_connecter(navigateur_normal).status_code == 303
+
+
+def test_changement_de_mot_de_passe_depuis_un_appareil_reconnu_malgre_le_blocage(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test
+):
+    c = navigateur_a_changer
+    jeton_page = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    bloquer_le_compte_depuis_ailleurs(c, outils)
+    reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test))
+    assert reponse.status_code == 200 and "Mot de passe modifié." in reponse.text
+
+
+def test_changement_de_mot_de_passe_cinq_echecs_de_l_appareil_429(navigateur_a_changer, outils, mots_de_passe_test):
+    c = navigateur_a_changer
+    jeton_page = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    donnees = donnees_changement(jeton_page, mots_de_passe_test, actuel="mauvais-mot-de-passe-1")
+    for _ in range(5):
+        assert c.post("/formateur/mot-de-passe", data=donnees).status_code == 400
+    assert c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test)).status_code == 429
+
+
+def test_changement_de_mot_de_passe_oublie_les_autres_appareils_et_renouvelle_le_courant(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test
+):
+    c = navigateur_a_changer
+    voisin = inconnu(c)
+    assert outils.se_connecter(voisin).status_code == 303
+    assert appareils(connexion) == 2
+    jeton_voisin, ancien = jeton_appareil(voisin), jeton_appareil(c)
+    jeton_page = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test))
+    assert len(cookies_d_appareil(reponse)) == 1
+    assert jeton_appareil(c) not in (ancien, jeton_voisin) and appareils(connexion) == 1
+    base = db.connecter(c.app.state.configuration.chemin_base)
+    try:
+        assert limitation.appareil_reconnu(base, jeton_appareil(c))
+        assert not limitation.appareil_reconnu(base, jeton_voisin)
+    finally:
+        base.close()
+
+
+def test_changement_de_mot_de_passe_sans_appareil_reconnu_n_en_cree_pas(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test
+):
+    c = navigateur_a_changer
+    poser_appareil(c, None)
+    jeton_page = outils.jeton_de_page(c, "/formateur/mot-de-passe")
+    reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test))
+    assert "Mot de passe modifié." in reponse.text and cookies_d_appareil(reponse) == []
+    assert appareils(connexion) == 0

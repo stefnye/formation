@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.modeles import candidats, formations, parametres
-from app.securite import attente, mots_de_passe, sessions
+from app.securite import attente, limitation, mots_de_passe, sessions
 from tests.conftest import (
     AUTRE_PRENOM_CANDIDAT_TEST,
     CHAMP_SIGNATURE_TEST,
@@ -1102,3 +1102,57 @@ def test_salle_d_attente_pleine_a_la_sortie_reste_en_kiosque_puis_aboutit(k, con
     monkeypatch.undo()
     assert kiosque.client.get("/formateur/kiosque/sortie").status_code == 200  # le lien de retour fonctionne
     assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 303
+
+
+# --- M9 : appareil reconnu à la sortie du kiosque ----------------------------------------------------------------
+
+
+def _bloquer_le_compte_depuis_ailleurs(client, outils):
+    autre = TestClient(client.app, base_url=URL_HTTPS_TEST)
+    for _ in range(5):
+        assert outils.se_connecter(autre, mot_de_passe=MDP_FAUX_KIOSQUE_TEST).status_code == 401
+
+
+def test_sortie_depuis_un_appareil_reconnu_malgre_le_blocage_du_compte(k, outils):
+    kiosque = k.demarrer()
+    jeton = kiosque.client.cookies.get(limitation.NOM_COOKIE_APPAREIL)
+    assert jeton  # posé par la connexion, gardé à l'entrée en kiosque
+    _bloquer_le_compte_depuis_ailleurs(kiosque.client, outils)
+    reponse = k.sortir(kiosque, MDP_INITIAL_TEST)
+    assert reponse.status_code == 303
+    # la sortie ne pose ni ne renouvelle le cookie d'appareil
+    assert not any(c.startswith("__Host-appareil") for c in reponse.headers.get_list("set-cookie"))
+    assert kiosque.client.cookies.get(limitation.NOM_COOKIE_APPAREIL) == jeton
+
+
+def test_sortie_sans_appareil_reconnu_reste_bloquee(k, outils):
+    kiosque = k.demarrer()
+    kiosque.client.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
+    _bloquer_le_compte_depuis_ailleurs(kiosque.client, outils)
+    assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 429
+    assert kiosque.client.get("/formateur/kiosque").status_code == 200
+
+
+def test_sortie_cinq_echecs_de_l_appareil_429_et_kiosque_verrouille(k, connexion):
+    kiosque = k.demarrer()
+    for _ in range(5):
+        assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
+    assert lignes_tentatives(connexion, "appareil:") == 5
+    assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 429
+    assert kiosque.client.get("/formateur/kiosque").status_code == 200
+
+
+def test_le_cookie_d_appareil_ne_contourne_pas_le_kiosque(k, outils):
+    """Le formulaire de connexion n'est jamais servi à une session kiosque, appareil reconnu ou non."""
+    kiosque = k.demarrer()
+    assert kiosque.client.cookies.get(limitation.NOM_COOKIE_APPAREIL)
+    reponse = kiosque.client.get("/connexion", follow_redirects=False)
+    assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
+    reponse = kiosque.client.post(
+        "/connexion",
+        data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_INITIAL_TEST, "csrf": "x"},
+        follow_redirects=False,
+    )
+    assert reponse.status_code == 403 and not any(
+        c.startswith("__Host-appareil") for c in reponse.headers.get_list("set-cookie")
+    )

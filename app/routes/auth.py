@@ -108,7 +108,8 @@ def connexion(
 
     # 2. Limitation : refus AVANT tout calcul argon2, même avec le bon mot de passe.
     cles = limitation.construire_cles(configuration, identifiant, limitation.ip_client(request, configuration))
-    reservation = limitation.reserver_tentative(base, cles)  # contrôle + échec enregistré d'avance, atomique
+    appareil = request.cookies.get(limitation.NOM_COOKIE_APPAREIL)
+    reservation = limitation.reserver_tentative(base, cles, appareil)  # contrôle + échec enregistré, atomique
     if reservation is None:
         journal.warning("Connexion refusée : trop de tentatives")
         raise HTTPException(status_code=429)
@@ -157,6 +158,7 @@ def connexion(
             sessions.supprimer(base, request.cookies.get(sessions.NOM_COOKIE))
             jeton, _ = sessions.creer(base, configuration, formateur_id=1)
             limitation.confirmer_succes(base, cles, reservation)
+            nouvel_appareil = limitation.renouveler_appareil(base, 1, appareil)
     except _MotDePasseDejaModifie:
         # La réservation de tentative reste comptée comme un échec.
         journal.warning("Connexion abandonnée : mot de passe modifié entre-temps")
@@ -166,6 +168,7 @@ def connexion(
     destination = "/formateur/mot-de-passe" if courant.doit_changer_mdp else "/formateur"
     reponse = RedirectResponse(destination, status_code=303)
     sessions.poser_cookie(reponse, configuration, jeton)
+    limitation.poser_cookie_appareil(reponse, nouvel_appareil)
     reponse.delete_cookie(csrf.NOM_COOKIE_CONNEXION, path="/", secure=True, httponly=True, samesite="strict")
     return reponse
 
@@ -223,7 +226,8 @@ def changer_mot_de_passe(
 
     # Ordre (4.2) : CSRF (dépendance) -> blocage -> ancien mot de passe -> confirmation -> règles -> différent.
     cles = limitation.construire_cles(configuration, compte.identifiant, limitation.ip_client(request, configuration))
-    reservation = limitation.reserver_tentative(base, cles)
+    appareil = request.cookies.get(limitation.NOM_COOKIE_APPAREIL)
+    reservation = limitation.reserver_tentative(base, cles, appareil)
     if reservation is None:
         journal.warning("Changement de mot de passe refusé : trop de tentatives")
         raise HTTPException(status_code=429)
@@ -271,6 +275,13 @@ def changer_mot_de_passe(
             if modifies != 1:
                 raise _MotDePasseDejaModifie
             sessions.supprimer_toutes(base, contexte.session.formateur_id)  # y compris la session courante
+            # Tous les appareils sont oubliés ; celui qui vient de prouver l'ancien mot de passe est renouvelé
+            # s'il était reconnu.
+            reconnu = limitation.appareil_reconnu(base, appareil)
+            limitation.oublier_appareils(base, contexte.session.formateur_id)
+            nouvel_appareil = (
+                limitation.renouveler_appareil(base, contexte.session.formateur_id, None) if reconnu else None
+            )
             jeton, session = sessions.creer(base, configuration, contexte.session.formateur_id)
     except _MotDePasseDejaModifie:
         journal.warning("Changement de mot de passe abandonné : mot de passe déjà modifié")
@@ -278,4 +289,6 @@ def changer_mot_de_passe(
     journal.info("Mot de passe modifié")
     reponse = _page_mot_de_passe(request, session.csrf, Etat.NORMAL, succes="Mot de passe modifié.")
     sessions.poser_cookie(reponse, configuration, jeton)
+    if nouvel_appareil is not None:
+        limitation.poser_cookie_appareil(reponse, nouvel_appareil)
     return reponse

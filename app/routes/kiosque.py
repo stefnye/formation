@@ -266,7 +266,8 @@ def sortir(
     # Limitation commune aux trois portes (4.4) : contrôle ET échec enregistré d'avance, AVANT tout calcul argon2.
     # La clé « compte » est celle du compte (l'identifiant n'est jamais saisi ici).
     cles = limitation.construire_cles(configuration, compte.identifiant, limitation.ip_client(request, configuration))
-    reservation = limitation.reserver_tentative(base, cles)
+    # Appareil reconnu (M9) : compteur propre à l'appareil. La sortie ne pose ni ne renouvelle ce cookie.
+    reservation = limitation.reserver_tentative(base, cles, request.cookies.get(limitation.NOM_COOKIE_APPAREIL))
     if reservation is None:
         journal.warning("Sortie du mode assisté refusée : trop de tentatives")
         return _page_sortie(request, contexte, MESSAGE_BLOQUE, status_code=429)  # reste en kiosque
