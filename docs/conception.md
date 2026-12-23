@@ -3515,3 +3515,7 @@ Survivants : **c07, h08, d03** (tâches correctives M3d, M13b, M6d) ; b01, b02, 
 | 5 | **M11** | opus-architecte avec le formateur | `docs/conception.md` | — | critères C1 à C7, dont `X-Forwarded-For` falsifié à travers Caddy |
 
 Pourquoi cet ordre : M6d d'abord et seul, car il réinstalle le projet dans le `.venv` commun ; la vague 1 a des fichiers deux à deux disjoints (M9 ne touche ni `app/main.py`, ni `journal_acces.py`, ni les fichiers de M3d et LINT-2b ; s'il doit en toucher un, il s'arrête et le signale, L6) ; M3d et LINT-2b sont courts et confiés au même agent pour ne pas multiplier les relectures ; M12 attend `/sante` asynchrone (M13b) ; M7 attend M12 et J1. `tests/conftest.py` n'est touché que par M9 dans la vague 1 (M3d lit ce fichier sans le modifier). Mise en ligne seulement après M11 sans bloquant ouvert ; **B2 fermé** (décision 8).
+
+### 15.19 Accord du formateur sur R7c (2026-12-23)
+
+Réponse du formateur : « Oui pour tout ». Règles L7 à L10 ajoutées à CLAUDE.md. Lancement accordé : M6d seule (`.venv` commun), puis en parallèle M9, M13b, M3d suivie de LINT-2b (même agent) et J1 (15.18.9).
