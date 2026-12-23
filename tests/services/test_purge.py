@@ -472,7 +472,7 @@ def test_deux_purges_et_une_signature_simultanees(configuration):
                     "VALUES (?, ?, ?, ?, 2000, 'qr')",
                     (gardee["formation"], gardee["seance"], nouveau, PNG + b"X" * 60),
                 )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - erreur du fil recueillie, le test affirme erreurs == []
             erreurs.append(e)
         finally:
             c.close()

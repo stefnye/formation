@@ -271,7 +271,7 @@ def test_vingt_fils_un_seul_emargement(donnees, configuration, horloge_figee, co
                 r = emargement.enregistrer_assiste(propre, donnees.matin.id, donnees.premier.id, PNG_CANVAS_TEST)
             with verrou:
                 resultats.append(r)
-        except BaseException as erreur:  # noqa: BLE001
+        except BaseException as erreur:  # noqa: BLE001 - tout échec du fil, même hors Exception, est recueilli : le test affirme erreurs == []
             with verrou:
                 erreurs.append(erreur)
         finally:
