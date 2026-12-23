@@ -1,5 +1,5 @@
-"""Versions figées des dépendances (M6, M6b) : forme, couverture de pyproject.toml, dérive,
-fermeture des dépendances, séparation entre exécution et tests."""
+"""Versions figées des dépendances (M6, M6b, M6d) : forme, couverture de pyproject.toml, spécificateurs,
+dérive, fermeture des dépendances, séparation entre exécution et tests."""
 import re
 import tomllib
 from importlib.metadata import PackageNotFoundError, requires, version
@@ -87,6 +87,19 @@ def declarees(texte_pyproject, avec_extras=True):
 
 def manquantes(texte_pyproject, versions, avec_extras=True):
     return sorted(declarees(texte_pyproject, avec_extras) - set(versions))
+
+
+def insatisfaites(texte_pyproject, versions, avec_extras=True):
+    """Déclarations de pyproject.toml dont la version figée manque ou sort du spécificateur."""
+    ecarts = []
+    for texte in declarations(texte_pyproject, avec_extras):
+        e = Requirement(texte)
+        figee = versions.get(norm(e.name))
+        if figee is None:
+            ecarts.append(f"{e} : absent")
+        elif not e.specifier.contains(figee):
+            ecarts.append(f"{e} : version figée {figee}")
+    return ecarts
 
 
 def actives(exigences, extras=()):
@@ -213,6 +226,15 @@ def test_pyproject_couvert(contenu, contenu_test, pyproject):
     assert manquantes(pyproject, tout) == []
 
 
+def test_specificateurs_satisfaits_par_les_versions_figees(contenu, contenu_test, pyproject):
+    execution, _ = lire(contenu)
+    tout, _ = fusionner(contenu, contenu_test)
+    assert len(declarations(pyproject, avec_extras=False)) >= 8
+    assert len(declarations(pyproject, avec_extras=True)) >= 12
+    assert insatisfaites(pyproject, execution, avec_extras=False) == []
+    assert insatisfaites(pyproject, tout) == []
+
+
 def test_versions_installees_conformes(contenu, contenu_test):
     versions, _ = fusionner(contenu, contenu_test)
     assert derives(versions) == []
@@ -272,6 +294,33 @@ def test_temoin_dependance_manquante():
     py = '[project]\nname="x"\ndependencies=["fastapi>=0.1","Jinja2>=3"]\n[project.optional-dependencies]\ntest=["pytest>=8"]\n'
     assert manquantes(py, {"fastapi": "1", "jinja2": "3"}) == ["pytest"]
     assert manquantes(py, {"fastapi": "1", "jinja2": "3", "pytest": "8"}) == []
+
+
+PY_SPECIFICATEURS = ('[project]\nname="x"\ndependencies=["Jinja2>=3,<4"]\n'
+                    '[project.optional-dependencies]\ntest=["pypdf~=7.2"]\nnavigateur=["playwright>=1.63"]\n')
+VERSIONS_SAINES = {"jinja2": "3.1.6", "pypdf": "7.3.0", "playwright": "1.63.0"}
+
+
+def test_temoin_specificateurs_sains():
+    assert insatisfaites(PY_SPECIFICATEURS, VERSIONS_SAINES) == []
+
+
+@pytest.mark.parametrize("nom,version_figee,attendu", [
+    ("jinja2", "4.0", ["Jinja2<4,>=3 : version figée 4.0"]),           # dépendance d'exécution
+    ("pypdf", "6.21.0", ["pypdf~=7.2 : version figée 6.21.0"]),        # premier extra
+    ("playwright", "1.62.0", ["playwright>=1.63 : version figée 1.62.0"]),  # extra suivant
+])
+def test_temoin_specificateur_incompatible(nom, version_figee, attendu):
+    assert insatisfaites(PY_SPECIFICATEURS, {**VERSIONS_SAINES, nom: version_figee}) == attendu
+
+
+@pytest.mark.parametrize("nom,attendu", [
+    ("jinja2", ["Jinja2<4,>=3 : absent"]),
+    ("pypdf", ["pypdf~=7.2 : absent"]),
+])
+def test_temoin_specificateur_dependance_absente(nom, attendu):
+    versions = {k: v for k, v in VERSIONS_SAINES.items() if k != nom}
+    assert insatisfaites(PY_SPECIFICATEURS, versions) == attendu
 
 
 def test_temoin_derive_de_version():
