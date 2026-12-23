@@ -2,6 +2,11 @@
 
 Une ligne par requête : méthode, chemin masqué, statut, durée. Jamais l'IP, la chaîne de requête,
 les en-têtes ni le corps. Le jeton QR (`/e/{jeton}`) est un secret : masqué quelle que soit sa longueur.
+
+Statut 499 (J1, convention « client parti avant la réponse ») : le client s'est déconnecté avant le début de la
+réponse. Sans lui, un flot de déconnexions remplirait le journal de faux 500 (ou 400 : FastAPI répond ainsi, dans le
+vide, à un formulaire interrompu) et masquerait les vrais. Seule une déconnexion lue par l'application est connue.
+Une exception de l'application reste un 500, même si le client est parti.
 """
 
 from __future__ import annotations
@@ -11,6 +16,7 @@ import re
 import time
 from typing import TextIO
 
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 journal = logging.getLogger("emargement.acces")
@@ -20,6 +26,7 @@ _MARQUE = "_emargement_affichage"
 _SEGMENT_SECRET = re.compile(r"[A-Za-z0-9_-]{20,}")
 _CARACTERES_DE_CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 LONGUEUR_MAX_CHEMIN = 200
+CLIENT_PARTI = 499
 
 
 def masquer_chemin(chemin: str) -> str:
@@ -46,6 +53,8 @@ class JournalAccesMiddleware:
         debut = time.monotonic()
         statut = 500
         journalise = False
+        reponse_commencee = False
+        parti_avant_reponse = False
 
         def ecrire(code: int) -> None:
             nonlocal journalise
@@ -55,18 +64,30 @@ class JournalAccesMiddleware:
             duree_ms = int((time.monotonic() - debut) * 1000)
             journal.info("%s %s %d %d ms", scope["method"], masquer_chemin(scope["path"]), code, duree_ms)
 
+        async def receive_observe() -> Message:
+            nonlocal parti_avant_reponse
+            message = await receive()
+            # Après le début de la réponse, `http.disconnect` est la fin normale de l'échange.
+            if message["type"] == "http.disconnect" and not reponse_commencee:
+                parti_avant_reponse = True
+            return message
+
         async def send_observe(message: Message) -> None:
-            nonlocal statut
+            nonlocal statut, reponse_commencee
             if message["type"] == "http.response.start":
                 statut = message["status"]
+                reponse_commencee = True
             await send(message)
 
         try:
-            await self.app(scope, receive, send_observe)
+            await self.app(scope, receive_observe, send_observe)
+        except ClientDisconnect:  # corps lu hors formulaire FastAPI, ou flux interrompu : pas une panne
+            ecrire(statut if reponse_commencee else CLIENT_PARTI)
+            raise
         except Exception:
             ecrire(500)
             raise
-        ecrire(statut)
+        ecrire(CLIENT_PARTI if parti_avant_reponse else statut)
 
 
 def configurer_affichage(flux: TextIO | None = None) -> None:

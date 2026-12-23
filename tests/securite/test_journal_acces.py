@@ -3,18 +3,23 @@
 `hygiene_sortie` est active (conftest du dossier) : aucune sortie console, aucun jeton ni IP dans les journaux.
 """
 
+import asyncio
 import io
 import logging
+import re
+import threading
 from datetime import datetime, timezone
 
 import pytest
+from fastapi import Form, Request
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from app.main import create_app
 from app.modeles import jetons_qr
 from app.securite import journal_acces
 from app.securite.journal_acces import masquer_chemin
-from tests.conftest import URL_PUBLIQUE_TEST
+from tests.conftest import IDENTIFIANT_TEST, MDP_INITIAL_TEST, URL_PUBLIQUE_TEST
 
 J43 = "Ab3" + "x" * 20 + "_-" + "Q" * 18  # 43 caractères
 assert len(J43) == 43
@@ -145,6 +150,136 @@ def test_une_seule_ligne_par_requete(c, caplog):
     c.get("/essai/a")
     c.get("/essai/b")
     assert len(_lignes_acces(caplog)) == 2
+
+
+# --- client parti avant la réponse (J1) ---
+MORCEAU = f"identifiant={IDENTIFIANT_TEST}&mot_de_passe={MDP_INITIAL_TEST}".encode()  # corps jamais terminé
+DEBUT_DE_CORPS = {"type": "http.request", "body": MORCEAU, "more_body": True}
+CORPS_ENTIER = {"type": "http.request", "body": b"", "more_body": False}
+DECONNEXION = {"type": "http.disconnect"}
+
+
+def _appeler(application, methode, chemin, messages):
+    """Appel ASGI direct, dans un fil neuf : rend les messages envoyés et l'exception remontée (ou None).
+
+    `messages` est ce que le serveur rend à `receive`, dans l'ordre ; ensuite, toujours la déconnexion.
+    """
+    hote = URL_PUBLIQUE_TEST.split("://", 1)[1]
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+        "method": methode, "scheme": URL_PUBLIQUE_TEST.split("://", 1)[0], "path": chemin,
+        "raw_path": chemin.encode(), "root_path": "", "query_string": b"", "client": ("192.0.2.7", 50000),
+        "server": (hote, 80),
+        "headers": [(b"host", hote.encode()), (b"content-type", b"application/x-www-form-urlencoded")],
+    }
+    file = list(messages)
+    envoyes, erreurs = [], []
+
+    async def receive():
+        return file.pop(0) if file else DECONNEXION
+
+    async def send(message):
+        envoyes.append(message)
+
+    def jouer():
+        try:
+            asyncio.run(application(scope, receive, send))
+        except Exception as erreur:  # noqa: BLE001 - recueillie dans le fil, chaque test affirme sa valeur
+            erreurs.append(erreur)
+
+    fil = threading.Thread(target=jouer, daemon=True)
+    fil.start()
+    fil.join(10)
+    assert not fil.is_alive(), "l'application n'a pas rendu la main"
+    return envoyes, erreurs[0] if erreurs else None
+
+
+def _seule_ligne(caplog, methode, chemin, statut):
+    """Une seule ligne, faite exactement de la méthode, du chemin, du statut et de la durée."""
+    lignes = [r.getMessage() for r in _lignes_acces(caplog)]
+    assert len(lignes) == 1, lignes
+    assert re.fullmatch(rf"{methode} {re.escape(chemin)} {statut} \d+ ms", lignes[0]), lignes[0]
+
+
+def test_deconnexion_pendant_la_lecture_du_corps_de_connexion(configuration, caplog):
+    """Vraie application : la salle d'attente rend la main sans répondre."""
+    envoyes, erreur = _appeler(create_app(configuration), "POST", "/connexion", [DEBUT_DE_CORPS, DECONNEXION])
+    assert envoyes == [] and erreur is None
+    _seule_ligne(caplog, "POST", "/connexion", 499)
+
+
+def test_formulaire_interrompu_auquel_fastapi_repond_dans_le_vide(configuration, caplog):
+    """Hors salle d'attente, FastAPI change la déconnexion en 400 : le journal ne doit pas le noter."""
+    app = create_app(configuration)
+
+    @app.post("/essai-formulaire")
+    def formulaire(champ: str = Form()):
+        return {"ok": True}
+
+    envoyes, erreur = _appeler(app, "POST", "/essai-formulaire", [DEBUT_DE_CORPS, DECONNEXION])
+    assert envoyes[0]["status"] == 400 and erreur is None  # prémisse : sans elle le test ne prouve rien
+    _seule_ligne(caplog, "POST", "/essai-formulaire", 499)
+
+
+def test_client_disconnect_remonte_note_499_puis_relance(configuration, caplog):
+    app = create_app(configuration)
+
+    @app.post("/essai-corps")
+    async def corps(request: Request):
+        await request.body()
+
+    _, erreur = _appeler(app, "POST", "/essai-corps", [DEBUT_DE_CORPS, DECONNEXION])
+    assert isinstance(erreur, ClientDisconnect)
+    _seule_ligne(caplog, "POST", "/essai-corps", 499)
+
+
+def test_exception_apres_deconnexion_reste_500(configuration, caplog):
+    app = create_app(configuration)
+
+    @app.post("/essai-panne")
+    async def panne(request: Request):
+        try:
+            await request.body()
+        except ClientDisconnect:
+            raise RuntimeError("panne volontaire") from None
+
+    _, erreur = _appeler(app, "POST", "/essai-panne", [DEBUT_DE_CORPS, DECONNEXION])
+    assert isinstance(erreur, RuntimeError)
+    _seule_ligne(caplog, "POST", "/essai-panne", 500)
+
+
+@pytest.mark.parametrize("statut", [200, 201])
+def test_deconnexion_lue_apres_le_debut_de_la_reponse_garde_le_statut(caplog, statut):
+    async def application(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": statut, "headers": []})
+        assert (await receive())["type"] == "http.disconnect"
+        await send({"type": "http.response.body", "body": b""})
+
+    _, erreur = _appeler(journal_acces.JournalAccesMiddleware(application), "GET", "/essai", [CORPS_ENTIER])
+    assert erreur is None
+    _seule_ligne(caplog, "GET", "/essai", statut)
+
+
+def test_client_disconnect_apres_le_debut_de_la_reponse_garde_le_statut(caplog):
+    async def application(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise ClientDisconnect
+
+    _, erreur = _appeler(journal_acces.JournalAccesMiddleware(application), "GET", "/essai", [])
+    assert isinstance(erreur, ClientDisconnect)
+    _seule_ligne(caplog, "GET", "/essai", 200)
+
+
+def test_aucune_reponse_sans_deconnexion_reste_500(caplog):
+    """Défaut de l'application (le serveur répond 500) : ne pas l'attribuer au client."""
+
+    async def application(scope, receive, send):
+        await receive()
+
+    _, erreur = _appeler(journal_acces.JournalAccesMiddleware(application), "GET", "/essai", [CORPS_ENTIER])
+    assert erreur is None
+    _seule_ligne(caplog, "GET", "/essai", 500)
 
 
 # --- affichage de production ---
