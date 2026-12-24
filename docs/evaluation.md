@@ -310,3 +310,7 @@ Aucune tâche de code avant : **M11 terminée sans bloquant ouvert et mise en li
 Fichiers de sécurité du sprint (relecture Opus obligatoire avant fusion) : `app/securite/csrf.py`, `app/securite/journal_acces.py`, `app/securite/entetes.py`, `app/db.py` (migration), `app/modeles/evaluations.py`, `app/services/evaluation.py`, `app/services/fenetre.py`, la garde `tests/securite/test_evaluation_garde.py`. Haiku n'y touche pas.
 
 Commits : par chemins explicites (`git add <liste>` puis `git commit -m "…" -- <liste>`), comme pour toutes les tâches.
+
+## 7. Réponses du formateur (2026-12-24)
+
+Réponse du formateur : « Oui aux recommandations ». Q56 à Q73 sont tranchées selon la recommandation du §5 ; Q70 vaut accord sur les modifications de `CLAUDE.md` du §3.6, appliquées par EV0 au départ du sprint (pas avant). Condition de départ inchangée (§6.1) : M11 terminée sans bloquant ouvert et mise en ligne validée par le formateur ; aucun code d'évaluation avant.
