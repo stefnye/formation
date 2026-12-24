@@ -3886,3 +3886,7 @@ Constats sans règle nouvelle (`docs/retours.md`) : `route.fetch()` de Playwrigh
 **M11** (avec le formateur, sur l'hôte réel) : critères C1 à C7 ; HTTPS réel (certificat ACME obtenu, redirection 308, HSTS de l'application) ; adresse d'un visiteur venu d'Internet (20 échecs depuis un réseau, puis un autre réseau → 401) ; `en_ligne` imposé (M12b) ; architecture de l'hôte (arm64 : empreintes multi-architecture à confirmer) ; purge, sauvegardes, registre.
 
 Pourquoi cet ordre : la vague A a des fichiers deux à deux disjoints (M12b seul sur `app/main.py` et `app/lancement.py`, M15b seul sur `app/securite/entetes.py`, G1b seul sur `tests/test_hygiene_sortie.py`) ; M7 décrit l'option de M12b ; M10 rejoue tout sur l'arbre final, avec Docker ; M9e attend M11 (aucun effet sur la mise en ligne). Mise en ligne seulement après M11 sans bloquant ouvert. M12b touche le lancement : relecture Opus avant M7.
+
+### 15.23 Accord du formateur sur R7e (2026-12-24)
+
+Réponse du formateur : « Oui pour tout ». Règles L13 et L14 ajoutées à CLAUDE.md ; vague A lancée en parallèle (15.22.12) : M12b, M9d, G1b, M15b ; M7 (README) lancée juste après, sur l'installation finale ; M9e après M11.
