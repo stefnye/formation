@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import FastAPI, Request
@@ -8,6 +9,13 @@ from fastapi.testclient import TestClient
 from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.main import create_app
 from app.securite.entetes import CSP, TAILLE_MAX_REQUETE, EntetesSecuriteMiddleware
+from app.securite.journal_acces import masquer_chemin
+from tests.conftest import (
+    FORMATION_JOURNAL_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    URL_HTTPS_TEST,
+    enregistrements_du_test,
+)
 
 URL = "http://192.168.1.20:8000"
 URL_EN_LIGNE = "https://emargement.exemple.fr"
@@ -414,3 +422,131 @@ def test_hsts_servi_seulement_si_url_publique_en_https(tmp_path, mode):
 def test_hsts_impossible_avec_url_publique_en_http(tmp_path, lignes):
     with pytest.raises(ErreurConfiguration):
         _charger_mode(tmp_path, URL, lignes)
+
+
+# --- M15b : corps « chunked » démesuré sur une vraie route à formulaire ---
+
+TAILLE_MORCEAU = 64 * 1024
+FRONTIERE = "frontiere-m15b"
+# chemin -> page 413 attendue ; `formulaire` dit comment le corps est encodé (celui que la route attend).
+ROUTES_A_FORMULAIRE = {
+    "/formateur/parametres": ("urlencode", PAGE_413_REFERENCE),
+    "/formateur/formations": ("urlencode", PAGE_413_REFERENCE),
+    "/formateur/parametres/images/logo": ("multipart", PAGE_413_IMAGE_REFERENCE),
+    "/formateur/parametres/images/cachet": ("multipart", PAGE_413_IMAGE_REFERENCE),
+    "/e/x/candidats/1": ("urlencode", PAGE_413_REFERENCE),
+}
+
+
+def _formulaire(genre: str, champs: dict[str, str], remplissage: int) -> tuple[str, bytes]:
+    """Formulaire valide portant en plus `remplissage` octets ; (type de contenu, corps)."""
+    if genre == "urlencode":
+        corps = urlencode({**champs, "remplissage": "x" * remplissage}).encode()
+        return "application/x-www-form-urlencoded", corps
+    parties = [
+        f'--{FRONTIERE}\r\nContent-Disposition: form-data; name="{nom}"\r\n\r\n{valeur}\r\n'
+        for nom, valeur in champs.items()
+    ]
+    parties.append(f'--{FRONTIERE}\r\nContent-Disposition: form-data; name="fichier"; filename="a.png"\r\n\r\n')
+    corps = "".join(parties).encode() + b"x" * remplissage + f"\r\n--{FRONTIERE}--\r\n".encode()
+    return f"multipart/form-data; boundary={FRONTIERE}", corps
+
+
+def _poster_chunked(client, chemin: str, type_contenu: str, corps: bytes):
+    def morceaux():
+        for debut in range(0, len(corps), TAILLE_MORCEAU):
+            yield corps[debut : debut + TAILLE_MORCEAU]
+
+    r = client.post(
+        f"{chemin}?x=secret_chemin",
+        content=morceaux(),
+        headers={"content-type": type_contenu},
+        follow_redirects=False,
+    )
+    # Le cas visé est bien celui sans longueur annoncée : sinon le refus viendrait de `Content-Length`.
+    assert r.request.headers.get("transfer-encoding") == "chunked"
+    assert "content-length" not in r.request.headers
+    return r
+
+
+def _ecrit(connexion) -> list:
+    tables = ("parametres", "images_entete", "formations", "emargements")
+    return [[tuple(ligne) for ligne in connexion.execute(f"SELECT * FROM {table}")] for table in tables]
+
+
+def _champs(formateur, chemin: str) -> dict[str, str]:
+    champs = {"csrf": formateur.csrf}
+    if chemin == "/formateur/parametres":
+        champs["nom_formateur"] = NOM_FORMATEUR_ENTETE_TEST
+    if chemin == "/formateur/formations":
+        champs |= {"nom": FORMATION_JOURNAL_TEST, "date_debut": "2027-01-11", "date_fin": "2027-01-12"}
+    return champs
+
+
+@pytest.mark.parametrize("chemin", ROUTES_A_FORMULAIRE)
+def test_chunked_demesure_sur_route_a_formulaire_413_sans_traitement(formateur, connexion, caplog, chemin):
+    genre, page = ROUTES_A_FORMULAIRE[chemin]
+    type_contenu, corps = _formulaire(genre, _champs(formateur, chemin), TAILLE_MAX_REQUETE + 1)
+    avant = _ecrit(connexion)
+    r = _poster_chunked(formateur.client, chemin, type_contenu, corps)
+    assert r.status_code == 413
+    assert r.content == page.encode("utf-8")
+    assert r.headers["content-security-policy"] == CSP and r.headers["x-frame-options"] == "DENY"
+    assert r.headers["cache-control"] == "no-store"
+    assert _ecrit(connexion) == avant
+    # Journal d'accès : le statut servi, ni 400, ni 499, ni 500.
+    lignes = [e.getMessage() for e in enregistrements_du_test(caplog) if e.name == "emargement.acces"]
+    derniere = lignes[-1]
+    assert derniere.startswith(f"POST {masquer_chemin(chemin)} 413 ")
+
+
+@pytest.mark.parametrize("chemin", ["/formateur/parametres", "/formateur/formations"])
+def test_temoin_chunked_sous_la_limite_traite(formateur, connexion, chemin):
+    """Sans ce témoin, « rien n'est écrit » ci-dessus pourrait être vrai à vide."""
+    type_contenu, corps = _formulaire("urlencode", _champs(formateur, chemin), 3 * TAILLE_MORCEAU)
+    avant = _ecrit(connexion)
+    r = _poster_chunked(formateur.client, chemin, type_contenu, corps)
+    assert r.status_code == 303
+    assert _ecrit(connexion) != avant
+
+
+@pytest.mark.parametrize("chemin", ["/formateur/parametres", "/formateur/parametres/images/logo"])
+def test_chunked_demesure_sans_connexion_413(application, chemin):
+    """FastAPI analyse le formulaire avant les dépendances : un anonyme recevait le même 400."""
+    genre, page = ROUTES_A_FORMULAIRE[chemin]
+    type_contenu, corps = _formulaire(genre, {}, TAILLE_MAX_REQUETE + 1)
+    with TestClient(application, base_url=URL_HTTPS_TEST) as anonyme:
+        r = _poster_chunked(anonyme, chemin, type_contenu, corps)
+    assert r.status_code == 413 and r.content == page.encode("utf-8")
+
+
+def test_chunked_demesure_en_un_seul_morceau_sur_connexion_413(application):
+    """La salle d'attente (M1c) lit elle-même ce corps : l'erreur de taille traverse son délai sans devenir 400 ou 408."""
+    type_contenu, corps = _formulaire("urlencode", {}, TAILLE_MAX_REQUETE + 1)
+    with TestClient(application, base_url=URL_HTTPS_TEST) as anonyme:
+        r = anonyme.post("/connexion", content=iter([corps]), headers={"content-type": type_contenu})
+    assert r.status_code == 413 and r.content == PAGE_413_REFERENCE.encode("utf-8")
+
+
+def test_depassement_apres_le_debut_de_la_reponse_reste_une_exception_sans_seconde_reponse(configuration):
+    envoyes = []
+
+    async def application_qui_repond_puis_lit(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await receive()
+
+    async def jouer():
+        async def receive():
+            return {"type": "http.request", "body": b"x" * (TAILLE_MAX_REQUETE + 1), "more_body": False}
+
+        async def send(message):
+            envoyes.append(message)
+
+        scope = {"type": "http", "method": "POST", "path": "/formateur/ecrire", "headers": []}
+        await EntetesSecuriteMiddleware(application_qui_repond_puis_lit, configuration)(scope, receive, send)
+
+    # `raises(Exception)` : le journal d'accès n'attrape que les `Exception`, sans quoi la requête n'aurait aucune ligne.
+    with TestClient(FastAPI()) as client, pytest.raises(Exception, match="après le début de la réponse"):
+        client.portal.call(jouer)
+    assert [m["type"] for m in envoyes] == ["http.response.start"]
+    assert envoyes[0]["status"] == 200

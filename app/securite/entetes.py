@@ -47,8 +47,12 @@ MESSAGE_IMAGE_TROP_LOURDE = "L'image dépasse 400 Kio."
 _LIEN_RETOUR_PARAMETRES = '<p><a href="/formateur/parametres">Retour aux paramètres</a></p>'
 
 
-class _RequeteTropVolumineuse(Exception):
-    pass
+class _RequeteTropVolumineuse(BaseException):
+    """Corps au-delà de la limite, constaté pendant la lecture ; attrapée par le middleware, qui répond 413.
+
+    Volontairement hors de `Exception` : FastAPI change en 400 toute `Exception` levée pendant qu'il analyse un
+    formulaire (`fastapi/routing.py`), et la page 413 ne serait jamais servie (M15b).
+    """
 
 
 def _sans_cache(chemin: str) -> bool:
@@ -155,5 +159,6 @@ class EntetesSecuriteMiddleware:
             await self.app(scope, receive_limite, send_avec_entetes)
         except _RequeteTropVolumineuse:
             if reponse_commencee:
-                raise
+                # Trop tard pour répondre 413 : une `Exception` ordinaire, journalisée en 500 par le journal d'accès.
+                raise RuntimeError("corps trop volumineux après le début de la réponse") from None
             await self._repondre(send, 413, chemin)
