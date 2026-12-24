@@ -177,15 +177,37 @@ def racine_de(noeud: ast.expr) -> str | None:
     return noeud.id if isinstance(noeud, ast.Name) else None
 
 
+# Lectures de `caplog` qui rendent une valeur neuve : les lier à un nom ne permet pas d'effacer les journaux.
+COPIES_CAPLOG = frozenset({"caplog.text", "caplog.messages", "caplog.record_tuples"})
+
+
+def lie_caplog(valeur: ast.expr | None) -> bool:
+    """La valeur liée est `caplog` ou une partie vivante de `caplog` (attributs et indices, sans appel).
+
+    Une tranche (`caplog.records[debut:]`) est une copie de la liste : acceptée.
+    """
+    if isinstance(valeur, ast.Subscript) and isinstance(valeur.slice, ast.Slice):
+        return False
+    if isinstance(valeur, (ast.Attribute, ast.Subscript)) and ast.unparse(valeur) in COPIES_CAPLOG:
+        return False
+    while isinstance(valeur, (ast.Attribute, ast.Subscript)):
+        valeur = valeur.value
+    return isinstance(valeur, ast.Name) and valeur.id == "caplog"
+
+
 def effacements(source: str) -> list[str]:
     """Écritures qui neutralisent une garde.
 
     Refusés : `readouterr` (tout objet), `clear` / `reset` partant de `caplog`, `del` et affectation d'une cible
-    partant de `caplog`, liaison de `caplog` à un autre nom (`=`, annotation, `:=`).
+    partant de `caplog`, liaison à un nom (`=`, annotation, `:=`) de `caplog` ou d'une partie vivante de `caplog`
+    (`r = caplog.records`, `h = caplog.handler`, `p = caplog.records[0]`). Les copies (`COPIES_CAPLOG`, tranche,
+    résultat d'un appel comme `len(...)`) sont acceptées.
 
-    Limite acceptée (15.22, décision 1) : la garde vise la réintroduction par mégarde, pas le détour. Elle ne
-    suit pas une fonction d'aide qui reçoit `caplog` sous un autre nom de paramètre, ni les autres détours par
-    un nom intermédiaire ou dynamique (`h = caplog.handler`, `a, b = caplog, x`, `setattr`) : vus en relecture.
+    Limites acceptées (15.22, décision 1 ; 15.24, décision 3) : la garde vise la réintroduction par mégarde, pas
+    le détour. Elle ne suit pas une fonction d'aide qui reçoit `caplog` sous un autre nom de paramètre, ni
+    `a, b = caplog, x`, `setattr`, ou `for r in ...` / `with ... as` : vus en relecture. La liaison d'un résultat
+    d'appel n'est pas suivie non plus, y compris `g = caplog.get_records("call")`, qui rend pourtant la liste
+    vivante (voir docs/blocages.md, G1c).
     """
     trouves = []
     for noeud in ast.walk(ast.parse(source)):
@@ -201,7 +223,7 @@ def effacements(source: str) -> list[str]:
             affecte = isinstance(noeud.ctx, ast.Store)
             fautif = (supprime or affecte) and racine_de(noeud) == "caplog"
         elif isinstance(noeud, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-            fautif = isinstance(noeud.value, ast.Name) and noeud.value.id == "caplog"
+            fautif = lie_caplog(noeud.value)
         if fautif:
             trouves.append(ast.unparse(noeud))
     return trouves
@@ -240,6 +262,13 @@ def fichiers_effacant(racine: Path) -> tuple[list[str], dict[str, list[str]]]:
         "c = caplog",
         "c: object = caplog",
         "f(c := caplog)",
+        # liaison d'un attribut vivant de `caplog`
+        "r = caplog.records",
+        "h = caplog.handler",
+        "r: list = caplog.records",
+        "f(r := caplog.records)",
+        # liaison d'un élément désigné par un indice
+        "p = caplog.records[0]",
     ],
 )
 def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
@@ -256,6 +285,13 @@ def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
         "caplog.set_level(10)",
         "debut = len(caplog.records)",
         "nouveaux = caplog.records[debut:]",
+        "tous = caplog.records[:]",
+        "n = len(caplog.records)",
+        "copie = caplog.records.copy()",
+        "texte = caplog.text",
+        "messages = caplog.messages",
+        "triplets = caplog.record_tuples",
+        "r = journal.records",
         "del liste[len(caplog.records)]",
         "comptes[len(caplog.records)] = 1",
         "del liste[:]",
