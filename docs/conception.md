@@ -4181,3 +4181,7 @@ Et aussi : HTTPS réel (certificat ACME, 308, HSTS de l'application) ; `en_ligne
 
 - **L16** : « Une commande du README qui applique un réglage est rejouée sur un service **déjà en marche**, après une modification réelle du fichier (en place et par remplacement), avec un effet observable (statut, page) ; un service neuf ne prouve rien. → M10 (D1) : `docker compose up -d` ne relit pas `emargement.toml` ; la consigne venait d'une fiche d'Opus et de M7. »
 - **Précision de L14** : « … Une limite que **seul** le frontal pose (délai de lecture du corps sur une route sans salle d'attente) est un écart : l'application pose la sienne, plus courte, et un essai à travers le frontal le vérifie route par route. → M10 (P3) : signature envoyée en plus de 15 s, réponse 499 vide de Caddy, que `handle_errors` n'attrape pas. »
+
+### 15.28 Accord du formateur sur R7h (2026-12-24)
+
+Réponse du formateur : « Oui » (vague C et règles). Règle L16 et précision de L14 ajoutées à CLAUDE.md. Vague C accordée dans l'ordre du §15.27.2 : G1d et M17 en parallèle, puis M16, M7c-1, M10b, R7i, puis M11.
