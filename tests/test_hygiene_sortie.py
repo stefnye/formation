@@ -170,17 +170,39 @@ def test_aucun_test_ne_restreint_le_niveau_des_journaux():
 EXEMPTES_EFFACEMENT = frozenset({"conftest.py", "e2e/conftest.py", "test_hygiene_sortie.py"})
 
 
+def racine_de(noeud: ast.expr) -> str | None:
+    """Nom d'où part la chaîne d'attributs, d'indices et d'appels (`caplog.get_records("call")[0]` : `caplog`)."""
+    while isinstance(noeud, (ast.Attribute, ast.Subscript, ast.Call)):
+        noeud = noeud.func if isinstance(noeud, ast.Call) else noeud.value
+    return noeud.id if isinstance(noeud, ast.Name) else None
+
+
 def effacements(source: str) -> list[str]:
-    """Appels qui neutralisent une garde : `readouterr` (tout objet) et `clear` / `reset` partant de `caplog`."""
+    """Écritures qui neutralisent une garde.
+
+    Refusés : `readouterr` (tout objet), `clear` / `reset` partant de `caplog`, `del` et affectation d'une cible
+    partant de `caplog`, liaison de `caplog` à un autre nom (`=`, annotation, `:=`).
+
+    Limite acceptée (15.22, décision 1) : la garde vise la réintroduction par mégarde, pas le détour. Elle ne
+    suit pas une fonction d'aide qui reçoit `caplog` sous un autre nom de paramètre, ni les autres détours par
+    un nom intermédiaire ou dynamique (`h = caplog.handler`, `a, b = caplog, x`, `setattr`) : vus en relecture.
+    """
     trouves = []
     for noeud in ast.walk(ast.parse(source)):
-        if not (isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Attribute)):
-            continue
-        consomme = noeud.func.attr == "readouterr"
-        efface = noeud.func.attr in {"clear", "reset"} and any(
-            isinstance(n, ast.Name) and n.id == "caplog" for n in ast.walk(noeud.func.value)
-        )
-        if consomme or efface:
+        fautif = False
+        if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Attribute):
+            consomme = noeud.func.attr == "readouterr"
+            efface = noeud.func.attr in {"clear", "reset"} and any(
+                isinstance(n, ast.Name) and n.id == "caplog" for n in ast.walk(noeud.func.value)
+            )
+            fautif = consomme or efface
+        elif isinstance(noeud, (ast.Attribute, ast.Subscript)):
+            supprime = isinstance(noeud.ctx, ast.Del)
+            affecte = isinstance(noeud.ctx, ast.Store)
+            fautif = (supprime or affecte) and racine_de(noeud) == "caplog"
+        elif isinstance(noeud, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            fautif = isinstance(noeud.value, ast.Name) and noeud.value.id == "caplog"
+        if fautif:
             trouves.append(ast.unparse(noeud))
     return trouves
 
@@ -208,6 +230,16 @@ def fichiers_effacant(racine: Path) -> tuple[list[str], dict[str, list[str]]]:
         "caplog.handler.reset()",
         "capsys.readouterr()",
         "capfd.readouterr().err",
+        # `del` d'une cible partant de `caplog`
+        "del caplog.records[:]",
+        'del caplog.get_records("call")[:]',
+        # affectation d'une cible partant de `caplog`
+        "caplog.records[:] = []",
+        "caplog.handler.records = []",
+        # liaison du nom `caplog` à un autre nom
+        "c = caplog",
+        "c: object = caplog",
+        "f(c := caplog)",
     ],
 )
 def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
@@ -216,7 +248,20 @@ def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
 
 @pytest.mark.parametrize(
     "appel",
-    ["liste.clear()", "client.cookies.clear()", "espion.reset()", "caplog.records[n:]", "caplog.set_level(10)"],
+    [
+        "liste.clear()",
+        "client.cookies.clear()",
+        "espion.reset()",
+        "caplog.records[n:]",
+        "caplog.set_level(10)",
+        "debut = len(caplog.records)",
+        "nouveaux = caplog.records[debut:]",
+        "del liste[len(caplog.records)]",
+        "comptes[len(caplog.records)] = 1",
+        "del liste[:]",
+        "c = capsys",
+        "f(caplog)",
+    ],
 )
 def test_la_garde_d_effacement_accepte_les_temoins(appel):
     assert effacements(f"def test_x(caplog):\n    {appel}\n") == []
