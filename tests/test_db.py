@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -52,7 +53,13 @@ def test_pragmas(connexion):
 
 
 def test_user_version(connexion):
-    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 2 == db.VERSION_SCHEMA
+    assert connexion.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
+
+
+def test_valeur_de_la_version_du_schema_et_migrations_continues():
+    # Valeur fixée ici : les autres tests suivent `db.VERSION_SCHEMA` et ne verraient pas un changement seul.
+    assert db.VERSION_SCHEMA == 3
+    assert sorted(db.MIGRATIONS) == list(range(2, db.VERSION_SCHEMA + 1))
 
 
 def test_schema_idempotent(configuration):
@@ -67,12 +74,12 @@ def test_schema_idempotent_meme_sans_user_version(connexion):
     # Rejeu du script complet sur une base existante : aucune erreur, une seule ligne parametres.
     connexion.execute("PRAGMA user_version = 0")
     db.initialiser_schema(connexion)
-    assert connexion.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert connexion.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     assert connexion.execute("SELECT count(*) FROM parametres").fetchone()[0] == 1
 
 
 def test_base_plus_recente_refusee(connexion):
-    connexion.execute("PRAGMA user_version = 3")
+    connexion.execute(f"PRAGMA user_version = {db.VERSION_SCHEMA + 1}")
     with pytest.raises(db.ErreurBase):
         db.initialiser_schema(connexion)
 
@@ -277,7 +284,7 @@ def test_sql_injection_stocke_tel_quel(base):
     assert c.execute("SELECT nom FROM candidats WHERE nom = ?", (nom,)).fetchone()[0] == nom
 
 
-# --- Schéma n° 2 et migration 1 -> 2 (X5, F38, conception 2.5 bis) ---------------------------------------------
+# --- Migrations depuis la version 1 jusqu'à la version courante (X5, F38, M9, conception 2.5 bis) -------------
 
 SCHEMA_V1 = Path(__file__).parent / "donnees" / "schema_v1.sql"  # copie exacte de `git show 3dc5136:app/schema.sql`
 MAGIQUE = b"\x89PNG\r\n\x1a\n"
@@ -293,8 +300,13 @@ def _base_v1(chemin, nom_formateur="Nom-Formateur-V1"):
     return c
 
 
+def _sql_normalise(sql):
+    """SQL de `sqlite_master` comparable d'un chemin à l'autre : sans `IF NOT EXISTS`, espaces réduits."""
+    return " ".join(re.sub(r"\bIF\s+NOT\s+EXISTS\b", " ", sql, flags=re.IGNORECASE).split())
+
+
 def _structure(c):
-    """Colonnes (noms, types, notnull, défauts, clés), index et clés étrangères de chaque table."""
+    """Colonnes (noms, types, notnull, défauts, clés), index et clés étrangères de chaque table ; déclencheurs et vues."""
     tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
     assert "images_entete" in tables and "parametres" in tables  # le parcours ne passe pas à vide
     resultat = {}
@@ -304,6 +316,12 @@ def _structure(c):
         cles = sorted(tuple(r)[1:] for r in c.execute(f"PRAGMA foreign_key_list({t})"))
         resultat[t] = (colonnes, index, cles)
     resultat["__index__"] = sorted(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'index'"))
+    objets = sorted(
+        (r[0], r[1], _sql_normalise(r[2]))
+        for r in c.execute("SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'view')")
+    )
+    assert objets  # au moins le déclencheur des appareils reconnus : la comparaison ne passe pas à vide
+    resultat["__declencheurs_et_vues__"] = objets
     return resultat
 
 
@@ -360,21 +378,47 @@ def _refus(c, cas):
     return resultat
 
 
-def test_base_neuve_vers_v2(tmp_path):
+def test_sql_normalise_ignore_if_not_exists_et_la_mise_en_page():
+    assert _sql_normalise("CREATE TRIGGER if  not\nexists t\n    AFTER DELETE ON x") == "CREATE TRIGGER t AFTER DELETE ON x"
+
+
+@pytest.mark.parametrize(
+    "ecart",
+    [
+        ["DROP TRIGGER oubli_appareils_apres_reinitialisation",
+         "CREATE TRIGGER autre AFTER DELETE ON candidats BEGIN SELECT 1; END"],
+        ["DROP TRIGGER oubli_appareils_apres_reinitialisation",
+         ("CREATE TRIGGER oubli_appareils_apres_reinitialisation AFTER UPDATE OF mdp_env_hash ON formateur "
+          "BEGIN SELECT 1; END")],
+        ["CREATE VIEW intruse AS SELECT 1"],
+    ],
+    ids=["declencheur-remplace", "corps-du-declencheur", "vue-en-plus"],
+)
+def test_structure_distingue_les_declencheurs_et_les_vues(tmp_path, ecart):
+    a, b = db.connecter(tmp_path / "a.sqlite3"), db.connecter(tmp_path / "b.sqlite3")
+    db.initialiser_schema(a)
+    db.initialiser_schema(b)
+    assert _structure(a) == _structure(b)  # témoin
+    for sql in ecart:
+        b.execute(sql)
+    assert _structure(a) != _structure(b)
+
+
+def test_base_neuve_vers_version_courante(tmp_path):
     db.preparer_base(tmp_path / "neuve.sqlite3")
     c = db.connecter(tmp_path / "neuve.sqlite3")
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     ligne = c.execute("SELECT * FROM parametres").fetchone()
     assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"], ligne["contact_donnees"]) == ("", 0, "")
     assert c.execute("SELECT count(*) FROM images_entete").fetchone()[0] == 0
 
 
-def test_migration_v1_vers_v2_conserve_les_valeurs_et_pose_les_defauts(tmp_path):
+def test_migration_v1_vers_version_courante_conserve_les_valeurs_et_pose_les_defauts(tmp_path):
     c = _base_v1(tmp_path / "v1.sqlite3")
     assert c.execute("PRAGMA user_version").fetchone()[0] == 1
     assert {"numero_declaration", "contact_donnees"}.isdisjoint(r[1] for r in c.execute("PRAGMA table_info(parametres)"))
     db.initialiser_schema(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     ligne = c.execute("SELECT * FROM parametres").fetchone()
     assert (ligne["nom_formateur"], ligne["organisme"], ligne["case_signature_formateur"]) == ("Nom-Formateur-V1", "Organisme-V1", 0)
     assert (ligne["numero_declaration"], ligne["cachet_sur_feuilles"], ligne["contact_donnees"]) == ("", 0, "")
@@ -387,7 +431,7 @@ def test_migration_idempotente_et_donnees_des_autres_tables_conservees(tmp_path)
     f = _formation(c)
     _candidat(c, f)
     db.initialiser_schema(c)
-    db.initialiser_schema(c)  # déjà en version 2 : rien à faire
+    db.initialiser_schema(c)  # déjà en version courante : rien à faire
     assert c.execute("SELECT count(*) FROM candidats").fetchone()[0] == 1
     assert c.execute("SELECT count(*) FROM parametres").fetchone()[0] == 1
 
@@ -455,7 +499,7 @@ def test_echec_de_creation_du_schema_complet_annule_tout(tmp_path):
 
 
 def test_version_relue_sous_verrou(tmp_path):
-    """Deux démarrages simultanés : le second, après l'attente du verrou, voit la version 2 et ne migre pas."""
+    """Deux démarrages simultanés : le second, après l'attente du verrou, voit la version courante et ne migre pas."""
     chemin = tmp_path / "v1.sqlite3"
     c = _base_v1(chemin)
     db.initialiser_schema(db.connecter(chemin))  # l'autre processus a déjà migré
@@ -476,18 +520,18 @@ def test_version_relue_sous_verrou(tmp_path):
             return getattr(self._reelle, nom)
 
     db.initialiser_schema(Perime(c))  # sans relecture sous verrou : `ALTER TABLE` en double -> OperationalError
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     assert not c.in_transaction
 
 
-def test_base_v3_refusee_sans_rien_modifier(tmp_path):
+def test_base_plus_recente_refusee_sans_rien_modifier(tmp_path):
     db.preparer_base(tmp_path / "x.sqlite3")
     c = db.connecter(tmp_path / "x.sqlite3")
-    c.execute("PRAGMA user_version = 3")
+    c.execute(f"PRAGMA user_version = {db.VERSION_SCHEMA + 1}")
     avant = _structure(c)
     with pytest.raises(db.ErreurBase):
         db.initialiser_schema(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA + 1
     assert _structure(c) == avant
 
 
