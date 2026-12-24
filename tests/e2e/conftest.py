@@ -254,8 +254,8 @@ def site_reseau_local(tmp_path, hygiene_e2e, request):
     variante = getattr(request, "param", "nominal")
     adresse = adresse_non_loopback()
     hote = adresse or HOTE_DE_REPLI
-    reseau = lambda port: f"http://{hote}:{port}"  # noqa: E731
-    local = lambda port: f"http://localhost:{port}"  # noqa: E731
+    reseau = lambda port: f"http://{hote}:{port}"  # noqa: E731 - fabrique d'origine d'une ligne, nommée pour la lisibilité
+    local = lambda port: f"http://localhost:{port}"  # noqa: E731 - fabrique d'origine d'une ligne, nommée pour la lisibilité
     if variante == "nominal":
         parametres = {"url_publique": reseau, "origines_supp": (local,)}
     else:
