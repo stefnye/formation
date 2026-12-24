@@ -289,7 +289,8 @@ def sortir(
     try:
         with db.transaction(base):
             # Relecture du hash, suppression CONDITIONNELLE de la session kiosque, nouvelle session normale,
-            # compteur remis à zéro : tout ou rien (conventions « vérifier puis écrire » et C1).
+            # compteur de l'appareil reconnu, ou du compte sinon, remis à zéro et seule la ligne IP
+            # réservée retirée : tout ou rien (conventions « vérifier puis écrire » et C1).
             jeton, _ = sessions.quitter_kiosque(base, configuration, contexte.session, hash_verifie)
             limitation.confirmer_succes(base, cles, reservation)
     except sessions.MotDePasseModifie:

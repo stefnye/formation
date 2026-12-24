@@ -137,7 +137,8 @@ def connexion(
         return _page_connexion(request, MESSAGE_ECHEC_CONNEXION, status_code=401)
 
     # 4. Succès : rehachage éventuel, nouvelle session (le cookie présent avant la connexion
-    #    n'est jamais réutilisé et sa session est supprimée), compteur « compte » remis à zéro.
+    #    n'est jamais réutilisé et sa session est supprimée), compteur de l'appareil reconnu, ou du
+    #    compte sinon, remis à zéro ; seule la ligne IP réservée est retirée.
     nouvelle_empreinte = None
     if mots_de_passe.a_rehacher(compte.mot_de_passe_hash):
         try:
