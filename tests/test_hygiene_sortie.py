@@ -182,7 +182,9 @@ COPIES_CAPLOG = frozenset({"caplog.text", "caplog.messages", "caplog.record_tupl
 
 
 def lie_caplog(valeur: ast.expr | None) -> bool:
-    """La valeur liée est `caplog` ou une partie vivante de `caplog` (attributs et indices, sans appel).
+    """La valeur liée est `caplog` ou une partie vivante de `caplog` (attributs, indices et appel `get_records`).
+
+    `get_records(phase)` rend la liste même que `hygiene_sortie` lit ; tout autre appel arrête la descente.
 
     Une tranche (`caplog.records[debut:]`) est une copie de la liste : acceptée.
     """
@@ -190,8 +192,17 @@ def lie_caplog(valeur: ast.expr | None) -> bool:
         return False
     if isinstance(valeur, (ast.Attribute, ast.Subscript)) and ast.unparse(valeur) in COPIES_CAPLOG:
         return False
-    while isinstance(valeur, (ast.Attribute, ast.Subscript)):
-        valeur = valeur.value
+    while True:
+        if isinstance(valeur, (ast.Attribute, ast.Subscript)):
+            valeur = valeur.value
+        elif (
+            isinstance(valeur, ast.Call)
+            and isinstance(valeur.func, ast.Attribute)
+            and valeur.func.attr == "get_records"
+        ):
+            valeur = valeur.func.value
+        else:
+            break
     return isinstance(valeur, ast.Name) and valeur.id == "caplog"
 
 
@@ -205,9 +216,8 @@ def effacements(source: str) -> list[str]:
 
     Limites acceptées (15.22, décision 1 ; 15.24, décision 3) : la garde vise la réintroduction par mégarde, pas
     le détour. Elle ne suit pas une fonction d'aide qui reçoit `caplog` sous un autre nom de paramètre, ni
-    `a, b = caplog, x`, `setattr`, ou `for r in ...` / `with ... as` : vus en relecture. La liaison d'un résultat
-    d'appel n'est pas suivie non plus, y compris `g = caplog.get_records("call")`, qui rend pourtant la liste
-    vivante (voir docs/blocages.md, G1c).
+    `a, b = caplog, x`, `setattr`, ou `for r in ...` / `with ... as` : vus en relecture. La liaison du résultat
+    d'un autre appel n'est pas suivie (`getattr(caplog, "records")`, aide qui rend la liste).
     """
     trouves = []
     for noeud in ast.walk(ast.parse(source)):
@@ -269,6 +279,11 @@ def fichiers_effacant(racine: Path) -> tuple[list[str], dict[str, list[str]]]:
         "f(r := caplog.records)",
         # liaison d'un élément désigné par un indice
         "p = caplog.records[0]",
+        # liaison de la liste vivante rendue par `get_records`
+        'g = caplog.get_records("call")',
+        'g: list = caplog.get_records("setup")',
+        'f(g := caplog.get_records("teardown"))',
+        'p = caplog.get_records("call")[0]',
     ],
 )
 def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
@@ -297,6 +312,11 @@ def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
         "del liste[:]",
         "c = capsys",
         "f(caplog)",
+        'g = list(caplog.get_records("call"))',
+        'g = caplog.get_records("call")[:]',
+        'g = caplog.get_records("call").copy()',
+        'n = len(caplog.get_records("call"))',
+        'g = journal.get_records("call")',
     ],
 )
 def test_la_garde_d_effacement_accepte_les_temoins(appel):

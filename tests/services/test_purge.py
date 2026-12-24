@@ -514,7 +514,7 @@ class TestExecuter:
 
         monkeypatch.setattr(purge, "purger", verrouillee)
         assert purge.executer(configuration.chemin_base) is None
-        enregistrements = caplog.get_records("call")
+        enregistrements = list(caplog.get_records("call"))
         assert [(r.levelno, r.getMessage()) for r in enregistrements] == [(logging.ERROR, MESSAGE_ECHEC)]
         assert enregistrements[0].exc_info is None and enregistrements[0].exc_text is None
         assert enregistrements[0].name == "emargement.purge"

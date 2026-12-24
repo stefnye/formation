@@ -732,7 +732,7 @@ def test_jpeg_sans_densite_et_mpo_avec_exif_aucune_valeur_ni_journal_ni_base_ni_
     for corps in (bytes(stocke), apercu.content, reponse.content, formateur.client.get(URL).content):
         for marque in marques:
             assert marque.encode() not in corps, marque
-    enregistrements = caplog.get_records("call")
+    enregistrements = list(caplog.get_records("call"))
     assert [r.name for r in enregistrements if "Tiff" in r.name or "Exif" in r.name] == []
     texte = " ".join(f"{r.name} {r.getMessage()}" for r in enregistrements)
     for marque in marques:

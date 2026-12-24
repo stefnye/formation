@@ -604,7 +604,7 @@ IDENTIFIANTS = ["jpeg_sans_dpi", "jpeg_avec_dpi", "mpo", "mpo_seconde_image_exif
 def test_aucun_enregistrement_ni_valeur_de_test_dans_les_journaux_debug(caplog, donnees):
     caplog.set_level(logging.DEBUG)
     valider(donnees)
-    enregistrements = caplog.get_records("call")
+    enregistrements = list(caplog.get_records("call"))
     assert [r.name for r in enregistrements if r.name.startswith("PIL.TiffImagePlugin")] == []
     texte = " ".join(r.getMessage() for r in enregistrements)
     for valeur in (APPAREIL_IMAGE_TEST, GPS_LATITUDE_IMAGE_TEST, GPS_LONGITUDE_IMAGE_TEST, SECONDE_IMAGE_TEST):
@@ -818,7 +818,7 @@ def test_differentiel_aucun_marqueur_ne_cache_un_app1_a_pillow(caplog, monkeypat
         valider(donnees)
     except ErreurImage as e:
         assert e.code in ("illisible", "format")  # refus par le parcours ou par Pillow ; aucune autre exception
-    enregistrements = caplog.get_records("call")
+    enregistrements = list(caplog.get_records("call"))
     assert appels == []
     assert [r.name for r in enregistrements if r.name.startswith("PIL.TiffImagePlugin")] == []
     texte = " ".join(r.getMessage() for r in enregistrements)
