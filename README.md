@@ -8,14 +8,14 @@ Interface en français. Les données sont stockées dans un fichier SQLite local
 
 ## 1. Prérequis
 
-- Un Mac sous macOS pour l'usage local (sections 2 à 9). Pour la mise en ligne, un serveur avec Docker (section 10).
+- Un Mac à puce Apple (M1 ou plus récent), sous macOS 11 ou plus récent, pour l'usage local (sections 2 à 9). Sur un Mac à processeur Intel, l'installation échoue : une dépendance figée (`argon2-cffi-bindings` 26.2.0) n'existe pas en version précompilée pour Intel ; prévenir la personne qui maintient l'application. Pour la mise en ligne, un serveur avec Docker (section 10).
 - Python 3.13 : c'est la version avec laquelle l'ensemble des dépendances figées (`contraintes.txt`) a été installé et testé. Pour vérifier la version installée :
 
   ```
-  python3 --version
+  python3.13 --version
   ```
 
-  Si la version n'est pas 3.13, installer Python depuis python.org ou avec Homebrew (`brew install python@3.13`).
+  Si la commande est introuvable, installer Python 3.13 depuis python.org ou avec Homebrew (`brew install python@3.13`). Une autre version (3.12, 3.14…) ne convient pas : plusieurs dépendances figées sont précompilées pour Python 3.13 seulement.
 
 Aucune autre dépendance système n'est à installer en usage local.
 
@@ -32,7 +32,7 @@ cd chemin/vers/formation
 Créer et activer un environnement virtuel :
 
 ```
-python3 -m venv .venv
+python3.13 -m venv .venv
 source .venv/bin/activate
 ```
 
@@ -103,7 +103,7 @@ Réglages du fichier (noms exacts de `emargement.exemple.toml`, sections entre c
 | `[emargement]` `tolerance_qr_minutes` | Minutes ajoutées aux 60 minutes de validité du QR code (0 à 30) |
 | `[sessions]` `inactivite_minutes` | Expiration par inactivité, en minutes (5 à 120) |
 | `[sessions]` `duree_max_heures` | Expiration absolue, en heures (1 à 12) |
-| `[sessions]` `kiosque_inactivite_minutes` | Inactivité en mode assisté, en minutes (2 à 30) |
+| `[sessions]` `kiosque_inactivite_minutes` | Inactivité en mode assisté, en minutes (2 à 30, au plus `inactivite_minutes`) |
 | `[purge]` `rappel_jours` | Nombre de jours avant la suppression où le bandeau s'affiche (1 à 180) |
 
 Une clé inconnue ou une valeur hors bornes empêche le démarrage.
@@ -349,7 +349,7 @@ Arrêter l'application avec `Ctrl+C`.
 
 Accès :
 
-- **Formateur** : `http://localhost:8000` sur le Mac qui exécute l'application, écrit exactement ainsi. Les adresses `http://127.0.0.1:8000` ou `http://localhost` (sans port) sont refusées lors de l'envoi des formulaires ; l'adresse IP du Mac ne permet pas de rester connecté en HTTP. Le mode assisté (kiosque) s'utilise aussi sur ce Mac, à cette adresse.
+- **Formateur** : `http://localhost:8000` sur le Mac qui exécute l'application, écrit exactement ainsi. L'adresse `http://127.0.0.1:8000` affiche la page « Adresse non reconnue » (section 10.9) ; l'adresse IP du Mac ne permet pas de rester connecté en HTTP. Le mode assisté (kiosque) s'utilise aussi sur ce Mac, à cette adresse.
 - **Candidats** : scan du QR code affiché par l'application, qui pointe vers `url_publique`.
 
 Si macOS demande d'autoriser les connexions entrantes pour Python, accepter : sans cela, les candidats ne peuvent pas atteindre l'application.
@@ -585,7 +585,7 @@ Caddy ne limite pas le nombre de requêtes. C'est l'application qui limite elle-
 
 | Code | Page affichée (texte exact) | Que faire |
 |---|---|---|
-| 400 | Titre « Adresse non reconnue » : « Cette adresse ne correspond pas à celle de l'application d'émargement. » | Candidat : prévenir le formateur. Formateur : vérifier `url_publique` et `origines_supplementaires`. |
+| 400 | Titre « Adresse non reconnue » : « Cette adresse ne correspond pas à celle de l'application d'émargement. » | Candidat : prévenir le formateur. Formateur : voir la rubrique « Adresse non reconnue » ci-dessous. |
 | 503 | Titre « Service occupé » : « Service momentanément occupé : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez dans quelques secondes. » ; sur les autres pages : « Service momentanément occupé : réessayez dans un instant. » | Attendre et réessayer. |
 | 408 | Titre « Délai dépassé » : « La demande n'est pas arrivée en entier à temps : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez. » | Réessayer, de préférence sur une meilleure connexion. |
 | 413 | « Demande trop volumineuse pour ce formulaire : rien n'a été vérifié et cette tentative n'est pas comptée. » ; sur les pages d'images : « Requête trop volumineuse. » | Pour une image, la réduire (section 6.8). Sinon, réessayer. |
@@ -593,6 +593,14 @@ Caddy ne limite pas le nombre de requêtes. C'est l'application qui limite elle-
 | 403 | « Accès refusé. Si le problème persiste, prévenez le formateur. » | Section 7, « Si la page ne s'affiche pas ». |
 
 Dans le journal de l'application, le statut `499` signifie que le client a fermé la connexion avant la réponse. Ce n'est pas une panne.
+
+#### Adresse non reconnue
+
+La page « Adresse non reconnue » (erreur 400) s'affiche quand l'adresse ouverte dans le navigateur n'a ni le nom de domaine (ou l'adresse IP) de `url_publique`, ni celui d'une des `origines_supplementaires` (fichier `emargement.toml`).
+
+- En ligne : ouvrir exactement l'adresse de `url_publique` (par exemple `https://emargement.exemple.fr`). Le nom de domaine du bloc de site du `Caddyfile` doit être celui de `url_publique`. Après une correction de `emargement.toml` : `docker compose up -d` ; après une correction du `Caddyfile` : `docker compose restart caddy`.
+- Sur le Mac (phase de test) : le formateur ouvre `http://localhost:8000`, jamais `http://127.0.0.1:8000` ; les candidats ouvrent l'adresse du QR code, construite à partir de `url_publique`. Si l'adresse IP du Mac a changé, voir section 7, « Si la page ne s'affiche pas sur le téléphone », point 3.
+- Le port compte aussi : avec un autre port que celui de `url_publique` ou de l'origine supplémentaire, les pages s'affichent mais l'envoi des formulaires est refusé (« Erreur 403 »).
 
 ### 10.10 Appareil reconnu et blocage
 
@@ -611,7 +619,7 @@ docker run --rm --user 0:0 --entrypoint tar -v emargement_donnees:/source:ro -v 
 docker compose start application
 ```
 
-Tester la procédure une fois, avant la première mise à jour, en vérifiant que l'archive se relit. L'archive contient des données personnelles : la chiffrer (par exemple `gpg --symmetric --cipher-algo AES256`, puis supprimer le `.tar.gz` en clair), la garder hors du serveur, et la supprimer au plus tard 30 jours après sa création. Inscrire la copie au registre (section 9).
+Tester la procédure une fois, avant la première mise à jour, en vérifiant que l'archive se relit : `gpg --output essai.tar.gz --decrypt donnees-AAAA-MM-JJ.tar.gz.gpg`, puis `tar -tzf essai.tar.gz` doit lister `./emargement.sqlite3` ; supprimer ensuite `essai.tar.gz`. Si la commande `gpg` manque sur le serveur, installer le paquet `gnupg`. L'archive contient des données personnelles : la chiffrer (par exemple `gpg --symmetric --cipher-algo AES256`, puis supprimer le `.tar.gz` en clair), la garder hors du serveur, et la supprimer au plus tard 30 jours après sa création. Inscrire la copie au registre (section 9).
 
 ### 10.12 Changer un réglage
 
