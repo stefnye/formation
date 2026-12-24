@@ -324,8 +324,12 @@ def test_succes_reinitialise_le_compteur_compte_pas_celui_de_l_ip(navigateur, ou
     assert nb(connexion, "compte:%") == 0
     assert nb(connexion, "ip:%") == 4
     # le compteur « compte » repart de zéro : 4 nouveaux échecs ne bloquent pas, le 5e oui
+    # (cookie d'appareil retiré après chaque succès : c'est le compteur du compte qui est visé)
+    navigateur.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
     echouer(navigateur, outils, 4)
+    assert nb(connexion, "compte:%") == 4
     assert outils.se_connecter(navigateur).status_code == 303
+    navigateur.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
     echouer(navigateur, outils, 5)
     assert outils.se_connecter(navigateur).status_code == 429
 
@@ -537,11 +541,26 @@ def test_appareil_reconnu_garde_son_compteur_de_cinq_echecs(connexion, cles, app
         assert limitation.reserver_tentative(connexion, cles, appareil) is not None
     assert limitation.reserver_tentative(connexion, cles, appareil) is None
     assert nb(connexion, "appareil:%") == limitation.SEUIL_COMPTE
-    assert nb(connexion, "compte:%") == limitation.SEUIL_COMPTE  # comptés aussi pour le compte (4.4)
+    assert nb(connexion, "compte:%") == 0  # M9b : jamais comptés pour le compte
+    assert nb(connexion, "ip:%") == limitation.SEUIL_COMPTE  # comptés pour l'IP
+
+
+def test_echecs_de_l_appareil_ne_bloquent_pas_les_autres(connexion, cles, appareil):
+    for _ in range(limitation.SEUIL_COMPTE):
+        limitation.reserver_tentative(connexion, cles, appareil)
+    assert limitation.reserver_tentative(connexion, cles) is not None
+
+
+def test_succes_par_l_appareil_ne_debloque_pas_un_tiers(connexion, cles, appareil):
+    _bloquer_le_compte(connexion, cles)
+    reservation = limitation.reserver_tentative(connexion, cles, appareil)
+    limitation.confirmer_succes(connexion, cles, reservation)
+    assert nb(connexion, "compte:%") == limitation.SEUIL_COMPTE
+    assert limitation.reserver_tentative(connexion, cles) is None
 
 
 def test_blocage_de_l_appareil_independant_du_compte(connexion, cles, appareil):
-    """Compteur du compte remis à zéro : l'appareil bloqué le reste (pas de repli sur le compteur du compte)."""
+    """Compteur du compte vide : l'appareil bloqué le reste (pas de repli sur le compteur du compte)."""
     for _ in range(limitation.SEUIL_COMPTE):
         limitation.reserver_tentative(connexion, cles, appareil)
     limitation.enregistrer_succes(connexion, cles)  # efface le seul compteur « compte »
@@ -557,10 +576,28 @@ def test_les_compteurs_de_deux_appareils_sont_distincts(connexion, cles, apparei
     assert limitation.reserver_tentative(connexion, cles, autre) is not None
 
 
-def test_le_seuil_ip_vaut_aussi_pour_un_appareil_reconnu(connexion, configuration, cles, appareil):
+def _bloquer_l_adresse(connexion, configuration):
+    """Vingt échecs d'autres identifiants depuis l'adresse de la fixture `cles`."""
     for i in range(limitation.SEUIL_IP):
         limitation.enregistrer_echec(connexion, limitation.construire_cles(configuration, f"id{i}", "203.0.113.9"))
-    assert limitation.reserver_tentative(connexion, cles, appareil) is None
+
+
+def test_appareil_reconnu_exempte_du_seuil_ip(connexion, configuration, cles, appareil):
+    _bloquer_l_adresse(connexion, configuration)
+    assert limitation.reserver_tentative(connexion, cles) is None
+    assert limitation.reserver_tentative(connexion, cles, appareil) is not None
+    assert not limitation.est_bloque(connexion, cles, "appareil:jamais-utilise")
+
+
+def test_les_echecs_des_appareils_comptent_pour_l_ip(connexion, configuration, cles, appareil):
+    jetons = [appareil] + [limitation.renouveler_appareil(connexion, 1, None) for _ in range(3)]
+    for jeton in jetons:
+        for _ in range(limitation.SEUIL_COMPTE):
+            assert limitation.reserver_tentative(connexion, cles, jeton) is not None
+    assert nb(connexion, "ip:%") == limitation.SEUIL_IP and nb(connexion, "compte:%") == 0
+    assert limitation.reserver_tentative(connexion, cles) is None
+    ailleurs = limitation.construire_cles(configuration, "formateur-x", "192.0.2.77")
+    assert limitation.reserver_tentative(connexion, ailleurs) is not None
 
 
 def _jeton_expire(connexion, horloge_figee):
@@ -591,14 +628,18 @@ def _jeton_demesure_en_base(connexion, horloge_figee):
     ],
     ids=["absent", "vide", "inconnu", "demesure", "demesure-en-base", "expire"],
 )
-def test_jeton_non_reconnu_traite_comme_absent(connexion, cles, appareil, horloge_figee, fabrique):
+def test_jeton_non_reconnu_traite_comme_absent(connexion, configuration, cles, appareil, horloge_figee, fabrique):
     jeton = fabrique(connexion, horloge_figee)
     reservation = limitation.reserver_tentative(connexion, cles, jeton)  # non-blocage : accepté hors blocage
     assert reservation is not None and reservation.appareil_id is None
+    assert reservation.compte_id is not None
     assert nb(connexion, "appareil:%") == 0
     for _ in range(limitation.SEUIL_COMPTE - 1):
         limitation.reserver_tentative(connexion, cles)
-    assert limitation.reserver_tentative(connexion, cles, jeton) is None  # aucune exemption
+    assert limitation.reserver_tentative(connexion, cles, jeton) is None  # aucune exemption du compte
+    connexion.execute("DELETE FROM tentatives_connexion")
+    _bloquer_l_adresse(connexion, configuration)
+    assert limitation.reserver_tentative(connexion, cles, jeton) is None  # ni de l'IP
 
 
 def test_appareil_reconnu_jusqu_a_quatre_vingt_dix_jours(connexion, appareil, horloge_figee):
@@ -626,18 +667,22 @@ def test_oublier_appareils(connexion, appareil):
 
 
 def test_succes_efface_le_compteur_de_l_appareil_et_la_seule_ligne_ip(connexion, cles, appareil):
+    limitation.reserver_tentative(connexion, cles)  # échec d'un tiers : ligne « compte » et ligne « ip »
     limitation.reserver_tentative(connexion, cles, appareil)
     reservation = limitation.reserver_tentative(connexion, cles, appareil)
     limitation.confirmer_succes(connexion, cles, reservation)
-    assert nb(connexion, "appareil:%") == 0 and nb(connexion, "compte:%") == 0 and nb(connexion, "ip:%") == 1
+    assert nb(connexion, "appareil:%") == 0 and nb(connexion, "compte:%") == 1 and nb(connexion, "ip:%") == 2
 
 
 @pytest.mark.parametrize("fonction", [limitation.annuler_reservation, limitation.abandonner_reservation])
 def test_annulation_retire_aussi_la_ligne_de_l_appareil(connexion, cles, appareil, fonction):
+    limitation.reserver_tentative(connexion, cles)  # tiers : « compte » et « ip »
     limitation.reserver_tentative(connexion, cles, appareil)
     reservation = limitation.reserver_tentative(connexion, cles, appareil)
+    assert reservation.compte_id is None and reservation.appareil_id is not None
     fonction(connexion, reservation)
-    assert nb(connexion, "%") == 3  # la seule autre tentative : compte, ip, appareil
+    # restent la tentative du tiers et la première de l'appareil
+    assert (nb(connexion, "compte:%"), nb(connexion, "appareil:%"), nb(connexion, "ip:%")) == (1, 1, 2)
 
 
 def test_repr_de_reservation_ne_montre_pas_l_empreinte_de_l_appareil(connexion, cles, appareil):
@@ -668,6 +713,7 @@ def test_reservation_simultanee_d_un_appareil_exactement_cinq(configuration, con
     assert len(resultats) == n
     assert sum(r is not None for r in resultats) == limitation.SEUIL_COMPTE
     assert nb(connexion, "appareil:%") == limitation.SEUIL_COMPTE
+    assert nb(connexion, "compte:%") == 0 and nb(connexion, "ip:%") == limitation.SEUIL_COMPTE
 
 
 def test_appareil_reconnu_lu_dans_la_transaction_de_la_reservation(connexion, cles, appareil, monkeypatch):

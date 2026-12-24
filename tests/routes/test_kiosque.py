@@ -74,6 +74,16 @@ def lignes_tentatives(connexion, prefixe: str) -> int:
     return connexion.execute("SELECT COUNT(*) FROM tentatives_connexion WHERE cle LIKE ?", (prefixe + "%",)).fetchone()[0]
 
 
+def oublier_le_cookie_d_appareil(kiosque):
+    """L'appareil n'est plus reconnu : les seuils « compte » et « IP » s'appliquent (la connexion du formateur,
+    à l'entrée, lui avait posé le cookie)."""
+    kiosque.client.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
+
+
+def compteurs(connexion) -> tuple[int, int, int]:
+    return tuple(lignes_tentatives(connexion, prefixe) for prefixe in ("compte:", "appareil:", "ip:"))
+
+
 @pytest.fixture
 def autre_formation(connexion):
     """Une seconde formation, avec un candidat qui ne doit jamais apparaître ni être atteint depuis le kiosque."""
@@ -504,7 +514,7 @@ def test_session_normale_ne_peut_pas_signer_en_kiosque(k, application, client_da
     assert reponse.status_code == 403
     assert emargements_en_base(connexion) == []
     reponse = client.post(SORTIE, data={"csrf": csrf, "mot_de_passe": MDP_INITIAL_TEST}, follow_redirects=False)
-    assert reponse.status_code == 403 and lignes_tentatives(connexion, "compte:") == 0
+    assert reponse.status_code == 403 and lignes_tentatives(connexion, "") == 0
     for chemin in ("/formateur/kiosque", f"/formateur/kiosque/candidats/{k.d.premier.id}", SORTIE):
         reponse = client.get(chemin, follow_redirects=False)
         assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur"), chemin
@@ -574,7 +584,7 @@ def test_post_connexion_en_kiosque_403_sans_verification_ni_tentative(k, applica
     )
     assert reponse.status_code == 403
     assert appels == []  # aucun calcul argon2 (mot de passe jamais vérifié)
-    assert (lignes_tentatives(connexion, "compte:"), lignes_tentatives(connexion, "ip:")) == (0, 0)
+    assert lignes_tentatives(connexion, "") == 0
     assert sessions_en_base(connexion) == avant
     assert avant[0]["kiosque_demi_journee_id"] == k.d.matin.id
     assert not [c for c in reponse.headers.get_list("set-cookie") if c.startswith(sessions.NOM_COOKIE + "=")]
@@ -594,7 +604,7 @@ def test_post_connexion_en_kiosque_refuse_avant_la_limitation(k, application, co
         follow_redirects=False,
     )
     assert reponse.status_code == 403
-    assert lignes_tentatives(connexion, "compte:") == 5
+    assert compteurs(connexion) == (0, 5, 5)
 
 
 def test_post_connexion_en_kiosque_sans_csrf_valide_reste_403(k, connexion):
@@ -604,7 +614,7 @@ def test_post_connexion_en_kiosque_sans_csrf_valide_reste_403(k, connexion):
         data={"identifiant": IDENTIFIANT_TEST, "mot_de_passe": MDP_INITIAL_TEST, "csrf": "x"},
         follow_redirects=False,
     )
-    assert reponse.status_code == 403 and lignes_tentatives(connexion, "compte:") == 0
+    assert reponse.status_code == 403 and lignes_tentatives(connexion, "") == 0
 
 
 def test_apres_la_deconnexion_du_kiosque_la_connexion_normale_est_possible(k, outils):
@@ -617,27 +627,34 @@ def test_apres_la_deconnexion_du_kiosque_la_connexion_normale_est_possible(k, ou
 # --- 4. Sortie du kiosque (E16, M1, M21) ----------------------------------------------------------------
 
 
-def test_mauvais_mot_de_passe_reste_en_kiosque_et_compte_un_echec(k, connexion):
+@pytest.mark.parametrize("reconnu", [True, False], ids=["appareil-reconnu", "sans-cookie-d-appareil"])
+def test_mauvais_mot_de_passe_reste_en_kiosque_et_compte_un_echec(k, connexion, reconnu):
     kiosque = k.demarrer()
+    if not reconnu:
+        oublier_le_cookie_d_appareil(kiosque)
     reponse = k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST)
     assert reponse.status_code == 401 and "Mot de passe incorrect." in reponse.text
     assert MDP_FAUX_KIOSQUE_TEST not in reponse.text
-    assert (lignes_tentatives(connexion, "compte:"), lignes_tentatives(connexion, "ip:")) == (1, 1)
+    assert compteurs(connexion) == ((0, 1, 1) if reconnu else (1, 0, 1))
     assert kiosque.client.cookies.get(sessions.NOM_COOKIE) == kiosque.cookie
     assert kiosque.client.get("/formateur/kiosque").status_code == 200
     (ligne,) = sessions_en_base(connexion)
     assert ligne["kiosque_demi_journee_id"] == k.d.matin.id
 
 
-def test_cinq_echecs_puis_429_meme_avec_le_bon_mot_de_passe(k, connexion):
+@pytest.mark.parametrize("reconnu", [True, False], ids=["appareil-reconnu", "sans-cookie-d-appareil"])
+def test_cinq_echecs_puis_429_meme_avec_le_bon_mot_de_passe(k, connexion, reconnu):
     kiosque = k.demarrer()
+    if not reconnu:
+        oublier_le_cookie_d_appareil(kiosque)
+    attendus = (0, 5, 5) if reconnu else (5, 0, 5)
     for _ in range(5):
         assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
-    assert lignes_tentatives(connexion, "compte:") == 5
+    assert compteurs(connexion) == attendus
     reponse = k.sortir(kiosque, MDP_INITIAL_TEST)  # le bon mot de passe est refusé pendant le blocage
     assert reponse.status_code == 429 and "Trop de tentatives" in reponse.text
     assert 'href="/formateur"' not in reponse.text
-    assert lignes_tentatives(connexion, "compte:") == 5  # une requête bloquée n'est pas enregistrée
+    assert compteurs(connexion) == attendus  # une requête bloquée n'est pas enregistrée
     assert kiosque.client.get("/formateur/kiosque").status_code == 200  # toujours verrouillé
     reponse = kiosque.client.get("/formateur", follow_redirects=False)
     assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque")
@@ -673,9 +690,9 @@ def test_bon_mot_de_passe_nouvelle_session_normale(k, connexion, configuration, 
     # la nouvelle session est normale
     page = kiosque.client.get(f"/formateur/demi-journees/{k.d.matin.id}")
     assert page.status_code == 200 and k.d.premier.nom in page.text
-    # le compteur « compte » est remis à zéro, la ligne « ip » de la tentative réussie est supprimée
-    assert lignes_tentatives(connexion, "compte:") == 0
-    assert lignes_tentatives(connexion, "ip:") == 2  # les deux échecs restent comptés pour l'IP
+    # le compteur de l'appareil reconnu est remis à zéro, la ligne « ip » de la tentative réussie est supprimée ;
+    # les deux échecs restent comptés pour l'IP
+    assert compteurs(connexion) == (0, 0, 2)
 
 
 def test_limitation_reservee_avant_le_calcul_argon2(k, connexion, monkeypatch):
@@ -685,12 +702,12 @@ def test_limitation_reservee_avant_le_calcul_argon2(k, connexion, monkeypatch):
     vraie = mots_de_passe.verifier
 
     def espion(empreinte, mot_de_passe):
-        vues.append((lignes_tentatives(connexion, "compte:"), lignes_tentatives(connexion, "ip:")))
+        vues.append(compteurs(connexion))
         return vraie(empreinte, mot_de_passe)
 
     monkeypatch.setattr(mots_de_passe, "verifier", espion)
     assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
-    assert vues == [(1, 1)]  # l'échec était déjà enregistré quand argon2 a été appelé
+    assert vues == [(0, 1, 1)]  # l'échec était déjà enregistré quand argon2 a été appelé
 
 
 def test_mot_de_passe_hors_bornes_sans_calcul_et_compte_comme_un_echec(k, connexion, monkeypatch):
@@ -699,7 +716,7 @@ def test_mot_de_passe_hors_bornes_sans_calcul_et_compte_comme_un_echec(k, connex
     monkeypatch.setattr(mots_de_passe, "verifier", lambda *args: appels.append(args) or True)
     for valeur in ("", "x" * 257):
         assert k.sortir(kiosque, valeur).status_code == 401
-    assert appels == [] and lignes_tentatives(connexion, "compte:") == 2
+    assert appels == [] and compteurs(connexion) == (0, 2, 2)
 
 
 def test_course_c1_mot_de_passe_change_pendant_la_verification(k, connexion, monkeypatch):
@@ -719,7 +736,7 @@ def test_course_c1_mot_de_passe_change_pendant_la_verification(k, connexion, mon
     (ligne,) = sessions_en_base(connexion)
     assert ligne["kiosque_demi_journee_id"] == k.d.matin.id  # toujours verrouillé, aucune session normale
     assert kiosque.client.cookies.get(sessions.NOM_COOKIE) == kiosque.cookie
-    assert lignes_tentatives(connexion, "compte:") == 1  # la tentative reste comptée comme un échec
+    assert compteurs(connexion) == (0, 1, 1)  # la tentative reste comptée comme un échec
 
 
 def test_deux_sorties_simultanees_une_seule_session_normale(k, connexion, monkeypatch):
@@ -824,7 +841,7 @@ def test_csrf_des_post_du_kiosque(k, application, client_dans_l_etat, connexion)
     autre, csrf_autre = client_dans_l_etat(application, "normal")  # une autre session (formateur normal)
     assert csrf_autre != kiosque.csrf
     cible = f"/formateur/kiosque/candidats/{k.d.premier.id}"
-    avant = (emargements_en_base(connexion), lignes_tentatives(connexion, "compte:"))
+    avant = (emargements_en_base(connexion), lignes_tentatives(connexion, ""))
     for chemin, charge in (
         (cible, {"signature": CHAMP_SIGNATURE_TEST}),
         (SORTIE, {"mot_de_passe": MDP_INITIAL_TEST}),
@@ -839,7 +856,7 @@ def test_csrf_des_post_du_kiosque(k, application, client_dans_l_etat, connexion)
         ):
             reponse = kiosque.client.post(chemin, data={**charge, **envoye}, headers=entetes, follow_redirects=False)
             assert reponse.status_code == 403, (chemin, envoye, entetes)
-            assert (emargements_en_base(connexion), lignes_tentatives(connexion, "compte:")) == avant
+            assert (emargements_en_base(connexion), lignes_tentatives(connexion, "")) == avant
     # la session kiosque est intacte et le POST légitime fonctionne
     assert [l["kiosque_demi_journee_id"] for l in sessions_en_base(connexion)].count(k.d.matin.id) == 1
     assert kiosque.client.post(cible, data={"csrf": kiosque.csrf, "signature": CHAMP_SIGNATURE_TEST}, follow_redirects=False).status_code == 303
@@ -911,7 +928,7 @@ def test_c7_formulaire_obtenu_avant_l_entree_puis_session_expiree_la_connexion_a
     assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
     normales, en_kiosque = _sessions_normales_et_kiosque(connexion)
     assert (len(normales), en_kiosque) == (1, [])
-    assert lignes_tentatives(connexion, "compte:") == 0  # la réussite remet le compteur à zéro
+    assert lignes_tentatives(connexion, "") == 0  # la réussite ne laisse aucun échec
 
 
 @pytest.mark.parametrize("cookie_remplace", ["invalide", "x" * 5000], ids=["invalide", "5000-caracteres"])
@@ -943,7 +960,7 @@ def test_c7_cookie_expire_et_mauvais_mot_de_passe_401_et_un_echec_compte(k, conn
     reponse = outils.se_connecter(kiosque.client, mot_de_passe=MDP_FAUX_KIOSQUE_TEST)
     assert reponse.status_code == 401  # ni 403 (refus kiosque) ni 303
     assert sessions_en_base(connexion) == []
-    assert lignes_tentatives(connexion, "compte:") == 1
+    assert compteurs(connexion) == (0, 1, 1)  # appareil reconnu : compteur de l'appareil et IP
     reponse = outils.se_connecter(kiosque.client)  # puis le bon mot de passe fonctionne
     assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur")
 
@@ -1046,7 +1063,7 @@ def test_sortie_service_occupe_503_sans_calcul_session_conservee(k, connexion, m
     assert 'name="mot_de_passe"' in reponse.text and reponse.headers["retry-after"] == "5"  # chemin de retour
     assert 'autocomplete="new-password"' in reponse.text
     assert appels == []
-    assert lignes_tentatives(connexion, "compte:") == 0 and lignes_tentatives(connexion, "ip:") == 0
+    assert lignes_tentatives(connexion, "") == 0
     assert sessions_en_base(connexion) == avant  # toujours en kiosque, aucune nouvelle session
     assert "set-cookie" not in reponse.headers
 
@@ -1057,7 +1074,7 @@ def test_sortie_six_503_ne_bloquent_pas_puis_la_sortie_aboutit(k, connexion, mon
     with places_prises(monkeypatch):
         for _ in range(6):
             assert vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST)).status_code == 503
-        assert lignes_tentatives(connexion, "compte:") == 0
+        assert lignes_tentatives(connexion, "") == 0
     reponse = k.sortir(kiosque, MDP_INITIAL_TEST)  # charge passée
     assert reponse.status_code == 303 and reponse.headers["location"] == f"/formateur/demi-journees/{k.d.matin.id}"
     assert sessions_en_base(connexion)[0]["kiosque_demi_journee_id"] is None
@@ -1068,7 +1085,7 @@ def test_sortie_503_laisse_les_echecs_reels_comptes(k, connexion, monkeypatch):
     assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
     with places_prises(monkeypatch):
         assert vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST)).status_code == 503
-    assert lignes_tentatives(connexion, "compte:") == 1 and lignes_tentatives(connexion, "ip:") == 1
+    assert compteurs(connexion) == (0, 1, 1)
 
 
 def test_sortie_non_bloquante_sous_charge_sans_session_ou_session_expiree(
@@ -1087,7 +1104,7 @@ def test_sortie_non_bloquante_sous_charge_sans_session_ou_session_expiree(
     with places_prises(monkeypatch):
         reponse = vite(lambda: k.sortir(kiosque, MDP_INITIAL_TEST))
         assert reponse.status_code in (303, 401, 403)
-    assert lignes_tentatives(connexion, "compte:") == 0
+    assert lignes_tentatives(connexion, "") == 0
 
 
 # --- M1b : salle d'attente pleine à la sortie du mode assisté ---
@@ -1098,7 +1115,7 @@ def test_salle_d_attente_pleine_a_la_sortie_reste_en_kiosque_puis_aboutit(k, con
     reponse = k.sortir(kiosque, MDP_INITIAL_TEST)
     assert reponse.status_code == 503 and reponse.headers["retry-after"] == "5"
     assert 'href="/formateur/kiosque/sortie"' in reponse.text and 'href="/connexion"' not in reponse.text
-    assert sessions_en_base(connexion) == avant and lignes_tentatives(connexion, "compte:") == 0
+    assert sessions_en_base(connexion) == avant and lignes_tentatives(connexion, "") == 0
     monkeypatch.undo()
     assert kiosque.client.get("/formateur/kiosque/sortie").status_code == 200  # le lien de retour fonctionne
     assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 303
@@ -1111,6 +1128,7 @@ def _bloquer_le_compte_depuis_ailleurs(client, outils):
     autre = TestClient(client.app, base_url=URL_HTTPS_TEST)
     for _ in range(5):
         assert outils.se_connecter(autre, mot_de_passe=MDP_FAUX_KIOSQUE_TEST).status_code == 401
+    assert outils.se_connecter(TestClient(client.app, base_url=URL_HTTPS_TEST)).status_code == 429
 
 
 def test_sortie_depuis_un_appareil_reconnu_malgre_le_blocage_du_compte(k, outils):
@@ -1125,6 +1143,26 @@ def test_sortie_depuis_un_appareil_reconnu_malgre_le_blocage_du_compte(k, outils
     assert kiosque.client.cookies.get(limitation.NOM_COOKIE_APPAREIL) == jeton
 
 
+def test_sortie_par_l_appareil_reconnu_ne_debloque_pas_le_tiers(k, outils, connexion):
+    """M9b : le succès de l'appareil reconnu ne remet pas à zéro le compteur du compte."""
+    kiosque = k.demarrer()
+    _bloquer_le_compte_depuis_ailleurs(kiosque.client, outils)
+    assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 303
+    tiers = TestClient(kiosque.client.app, base_url=URL_HTTPS_TEST)
+    assert outils.se_connecter(tiers).status_code == 429
+    assert lignes_tentatives(connexion, "compte:") == 5
+
+
+def test_sortie_depuis_un_appareil_reconnu_malgre_le_seuil_ip(k, outils):
+    """M9b : vingt échecs de la même adresse (salle partagée) ne bloquent pas l'appareil reconnu."""
+    kiosque = k.demarrer()
+    voisin = TestClient(kiosque.client.app, base_url=URL_HTTPS_TEST)
+    for i in range(limitation.SEUIL_IP):
+        assert outils.se_connecter(voisin, identifiant=f"inconnu-{i}", mot_de_passe="x" * 14).status_code == 401
+    assert outils.se_connecter(voisin).status_code == 429
+    assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 303
+
+
 def test_sortie_sans_appareil_reconnu_reste_bloquee(k, outils):
     kiosque = k.demarrer()
     kiosque.client.cookies.delete(limitation.NOM_COOKIE_APPAREIL)
@@ -1137,9 +1175,18 @@ def test_sortie_cinq_echecs_de_l_appareil_429_et_kiosque_verrouille(k, connexion
     kiosque = k.demarrer()
     for _ in range(5):
         assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
-    assert lignes_tentatives(connexion, "appareil:") == 5
+    assert compteurs(connexion) == (0, 5, 5)
     assert k.sortir(kiosque, MDP_INITIAL_TEST).status_code == 429
     assert kiosque.client.get("/formateur/kiosque").status_code == 200
+
+
+def test_cinq_echecs_au_kiosque_ne_bloquent_pas_un_autre_appareil(k, outils):
+    """M9b : un candidat qui épuise les essais de l'appareil du formateur ne bloque que cet appareil."""
+    kiosque = k.demarrer()
+    for _ in range(5):
+        assert k.sortir(kiosque, MDP_FAUX_KIOSQUE_TEST).status_code == 401
+    autre = TestClient(kiosque.client.app, base_url=URL_HTTPS_TEST)
+    assert outils.se_connecter(autre).status_code == 303
 
 
 def test_le_cookie_d_appareil_ne_contourne_pas_le_kiosque(k, outils):

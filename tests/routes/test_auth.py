@@ -201,6 +201,7 @@ def test_changement_refuse_sans_modification(navigateur_a_changer, outils, conne
 
 def test_ancien_mot_de_passe_faux_refuse_et_compte_comme_echec(navigateur_a_changer, outils, connexion, mots_de_passe_test):
     c = navigateur_a_changer
+    poser_appareil(c, None)  # appareil non reconnu : compteur du compte (cas reconnu : section M9)
     avant = compte(connexion)
     jeton = outils.jeton_de_page(c, "/formateur/mot-de-passe")
     for _ in range(5):
@@ -777,8 +778,7 @@ def test_appareil_reconnu_se_connecte_malgre_le_blocage_du_compte(navigateur, ou
     assert jeton_appareil(navigateur) != ancien and appareils(connexion) == 1  # renouvelé, ancien retiré
     rejoue = inconnu(navigateur)
     poser_appareil(rejoue, ancien)
-    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
-    assert outils.se_connecter(rejoue).status_code == 429
+    assert outils.se_connecter(rejoue).status_code == 429  # le compte reste bloqué : ancien jeton sans effet
 
 
 def test_cinq_echecs_avec_le_cookie_429_pour_cet_appareil(navigateur, outils, espion_calcul):
@@ -789,11 +789,52 @@ def test_cinq_echecs_avec_le_cookie_429_pour_cet_appareil(navigateur, outils, es
     reponse = outils.se_connecter(navigateur)  # bon mot de passe
     assert reponse.status_code == 429 and cookies_de_session(reponse) == []
     assert espion_calcul == []
+    # M9b : ces échecs ne comptent pas pour le compte, un autre appareil se connecte
+    assert outils.se_connecter(inconnu(navigateur)).status_code == 303
+
+
+def test_succes_par_l_appareil_reconnu_ne_debloque_pas_le_tiers(navigateur, outils, connexion):
+    """M9b : le compteur du compte n'est pas remis à zéro par la connexion d'un appareil reconnu."""
+    assert outils.se_connecter(navigateur).status_code == 303
+    bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert lignes_tentatives(connexion, "compte:") == 5
+    tiers = inconnu(navigateur)
+    assert outils.se_connecter(tiers, mot_de_passe="un-mauvais-mot-de-passe").status_code == 429
+    assert outils.se_connecter(tiers).status_code == 429
+
+
+def bloquer_l_adresse(client, outils):
+    """Vingt échecs d'identifiants inconnus, sans cookie, depuis l'adresse commune des clients de test."""
+    voisin = inconnu(client)
+    for i in range(limitation.SEUIL_IP):
+        assert outils.se_connecter(voisin, identifiant=f"inconnu-{i}", mot_de_passe="x" * 14).status_code == 401
+    assert outils.se_connecter(inconnu(client)).status_code == 429
+
+
+def test_appareil_reconnu_exempte_du_seuil_ip(navigateur, outils):
+    """M9b : adresse partagée bloquée par d'autres ; l'appareil reconnu se connecte, pas les autres."""
+    assert outils.se_connecter(navigateur).status_code == 303
+    bloquer_l_adresse(navigateur, outils)
+    assert outils.se_connecter(navigateur).status_code == 303
+    assert outils.se_connecter(inconnu(navigateur)).status_code == 429  # l'adresse reste bloquée
+
+
+def test_echecs_des_appareils_reconnus_comptes_pour_l_adresse(navigateur, outils, connexion):
+    """Quatre appareils reconnus, cinq échecs chacun : vingt échecs pour l'adresse, aucun pour le compte."""
+    clients = [navigateur] + [inconnu(navigateur) for _ in range(3)]
+    for client in clients:
+        assert outils.se_connecter(client).status_code == 303
+    for client in clients:
+        for _ in range(5):
+            assert outils.se_connecter(client, mot_de_passe="un-mauvais-mot-de-passe").status_code == 401
+    assert lignes_tentatives(connexion, "compte:") == 0 and lignes_tentatives(connexion, "ip:") == 20
+    assert outils.se_connecter(inconnu(navigateur)).status_code == 429
 
 
 @pytest.mark.parametrize("cas", ["absent", "inconnu", "demesure", "expire"])
 def test_cookie_appareil_non_reconnu_traite_comme_absent(navigateur, outils, connexion, horloge_figee, cas):
-    """Hors blocage : connexion normale ; compte bloqué : 429, comme sans cookie."""
+    """Hors blocage : connexion normale ; compte ou adresse bloqués : 429, comme sans cookie."""
     debut = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
     horloge_figee(debut)
     assert outils.se_connecter(navigateur).status_code == 303
@@ -809,6 +850,10 @@ def test_cookie_appareil_non_reconnu_traite_comme_absent(navigateur, outils, con
     poser_appareil(client, jeton)
     assert outils.se_connecter(client).status_code == 303
     bloquer_le_compte_depuis_ailleurs(navigateur, outils)
+    poser_appareil(client, jeton)
+    assert outils.se_connecter(client).status_code == 429
+    connexion.execute("DELETE FROM tentatives_connexion")
+    bloquer_l_adresse(navigateur, outils)
     poser_appareil(client, jeton)
     assert outils.se_connecter(client).status_code == 429
 
@@ -838,15 +883,22 @@ def test_changement_de_mot_de_passe_depuis_un_appareil_reconnu_malgre_le_blocage
     bloquer_le_compte_depuis_ailleurs(c, outils)
     reponse = c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test))
     assert reponse.status_code == 200 and "Mot de passe modifié." in reponse.text
+    assert outils.se_connecter(inconnu(c), mot_de_passe=mots_de_passe_test.nouveau).status_code == 429  # tiers bloqué
 
 
-def test_changement_de_mot_de_passe_cinq_echecs_de_l_appareil_429(navigateur_a_changer, outils, mots_de_passe_test):
+def test_changement_de_mot_de_passe_cinq_echecs_de_l_appareil_429(
+    navigateur_a_changer, outils, connexion, mots_de_passe_test
+):
     c = navigateur_a_changer
     jeton_page = outils.jeton_de_page(c, "/formateur/mot-de-passe")
     donnees = donnees_changement(jeton_page, mots_de_passe_test, actuel="mauvais-mot-de-passe-1")
     for _ in range(5):
         assert c.post("/formateur/mot-de-passe", data=donnees).status_code == 400
     assert c.post("/formateur/mot-de-passe", data=donnees_changement(jeton_page, mots_de_passe_test)).status_code == 429
+    # un seul compteur pour les portes d'un même appareil ; les autres appareils ne sont pas touchés
+    assert outils.se_connecter(c).status_code == 429
+    assert lignes_tentatives(connexion, "compte:") == 0
+    assert outils.se_connecter(inconnu(c)).status_code == 303
 
 
 def test_changement_de_mot_de_passe_oublie_les_autres_appareils_et_renouvelle_le_courant(

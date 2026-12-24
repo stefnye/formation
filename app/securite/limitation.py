@@ -7,9 +7,11 @@ requête refusée pour blocage n'est pas enregistrée (le blocage ne se prolonge
 
 Appareil reconnu (M9, conception 15.3 I2) : après une connexion réussie, l'appareil reçoit un jeton
 aléatoire (cookie `__Host-appareil`) dont la base ne garde que le SHA-256. Un jeton reconnu (en base,
-non expiré) exempte cet appareil du blocage « compte » (un tiers ne peut pas le bloquer) ; l'appareil a
-son propre compteur, au même seuil. Ses échecs comptent aussi pour le compte. Le seuil « IP » reste
-appliqué. Le jeton n'ouvre aucun accès.
+non expiré) soumet cet appareil à son seul compteur (5 échecs, comme le compte), et à aucun autre seuil :
+il est exempté des blocages « compte » et « IP » (un tiers ne peut pas le bloquer). Compteurs séparés
+(M9b, conception 15.20) : ni ses échecs ni ses succès ne modifient le compteur du compte ; ses échecs
+comptent aussi pour l'IP. Jeton absent, inconnu, expiré ou démesuré : seuils « compte » et « IP ».
+Le jeton n'ouvre aucun accès.
 """
 
 from __future__ import annotations
@@ -120,11 +122,13 @@ def _nombre_echecs(connexion: sqlite3.Connection, cle: str, maintenant: int) -> 
 def est_bloque(connexion: sqlite3.Connection, cles: Cles, cle_appareil: str | None = None) -> bool:
     """Vrai si le compte ou l'IP a atteint son seuil d'échecs dans la fenêtre.
 
-    Pour un appareil reconnu (`cle_appareil`), son compteur remplace celui du compte.
+    Pour un appareil reconnu (`cle_appareil`), son seul compteur décide (ni compte, ni IP).
     """
     maintenant = horloge.horodatage()
+    if cle_appareil is not None:
+        return _nombre_echecs(connexion, cle_appareil, maintenant) >= SEUIL_COMPTE
     return (
-        _nombre_echecs(connexion, cle_appareil or cles.compte, maintenant) >= SEUIL_COMPTE
+        _nombre_echecs(connexion, cles.compte, maintenant) >= SEUIL_COMPTE
         or _nombre_echecs(connexion, cles.ip, maintenant) >= SEUIL_IP
     )
 
@@ -195,9 +199,10 @@ def poser_cookie_appareil(reponse, jeton: str) -> None:
 
 @dataclass(frozen=True)
 class Reservation:
-    """Lignes d'échec insérées d'avance par une tentative (« compte », « ip », et « appareil » s'il est reconnu)."""
+    """Lignes d'échec insérées d'avance par une tentative : « ip », et soit « compte », soit « appareil »
+    (appareil reconnu : aucune ligne « compte »)."""
 
-    compte_id: int
+    compte_id: int | None
     ip_id: int
     appareil_id: int | None = None
     cle_appareil: str | None = field(default=None, repr=False)
@@ -212,7 +217,7 @@ def reserver_tentative(
     en lançant N tentatives en parallèle. Renvoie None si bloqué (rien n'est enregistré). Le calcul
     argon2 se fait APRÈS, hors transaction. Le succès supprime ensuite les lignes réservées
     (`confirmer_succes`, `annuler_reservation`). La reconnaissance de l'appareil est lue dans la même
-    transaction ; reconnu, son compteur remplace celui du compte pour décider du blocage.
+    transaction ; reconnu, seul son compteur décide du blocage et aucune ligne « compte » n'est écrite.
     """
     with db.transaction(connexion):
         cle_appareil = None
@@ -222,13 +227,14 @@ def reserver_tentative(
             return None
         maintenant = horloge.horodatage()
         connexion.execute("DELETE FROM tentatives_connexion WHERE instant <= ?", (maintenant - CONSERVATION_SECONDES,))
-        compte_id = connexion.execute(
-            "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.compte, maintenant)
-        ).lastrowid
+        compte_id = appareil_id = None
+        if cle_appareil is None:
+            compte_id = connexion.execute(
+                "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.compte, maintenant)
+            ).lastrowid
         ip_id = connexion.execute(
             "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cles.ip, maintenant)
         ).lastrowid
-        appareil_id = None
         if cle_appareil is not None:
             appareil_id = connexion.execute(
                 "INSERT INTO tentatives_connexion (cle, instant) VALUES (?, ?)", (cle_appareil, maintenant)
@@ -237,15 +243,18 @@ def reserver_tentative(
 
 
 def confirmer_succes(connexion: sqlite3.Connection, cles: Cles, reservation: Reservation) -> None:
-    """Connexion réussie : efface les échecs « compte » et « appareil » et la seule ligne « ip » réservée."""
-    connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cles.compte,))
-    if reservation.cle_appareil is not None:
-        connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (reservation.cle_appareil,))
+    """Connexion réussie : efface la seule ligne « ip » réservée, et les échecs « appareil » (appareil
+    reconnu : le compteur du compte n'est jamais touché) ou « compte » (sinon)."""
+    cle = cles.compte if reservation.cle_appareil is None else reservation.cle_appareil
+    connexion.execute("DELETE FROM tentatives_connexion WHERE cle = ?", (cle,))
     connexion.execute("DELETE FROM tentatives_connexion WHERE id = ?", (reservation.ip_id,))
 
 
 def annuler_reservation(connexion: sqlite3.Connection, reservation: Reservation) -> None:
-    """Vérification réussie sans connexion (ex. ancien mot de passe correct) : supprime les lignes réservées."""
+    """Vérification réussie sans connexion (ex. ancien mot de passe correct) : supprime les lignes réservées.
+
+    Un identifiant absent (`None`) ne désigne aucune ligne (`id IN (NULL, …)`).
+    """
     connexion.execute(
         "DELETE FROM tentatives_connexion WHERE id IN (?, ?, ?)",
         (reservation.compte_id, reservation.ip_id, reservation.appareil_id),
@@ -253,7 +262,7 @@ def annuler_reservation(connexion: sqlite3.Connection, reservation: Reservation)
 
 
 def abandonner_reservation(connexion: sqlite3.Connection, reservation: Reservation) -> None:
-    """Aucune vérification n'a eu lieu (service occupé, 503) : supprime les deux lignes, atomiquement.
+    """Aucune vérification n'a eu lieu (service occupé, 503) : supprime les lignes réservées, atomiquement.
 
     Le 503 ne compte donc ni comme un échec ni comme une tentative. Transaction `BEGIN IMMEDIATE` propre.
     """
