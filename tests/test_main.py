@@ -639,7 +639,6 @@ def test_tache_de_purge_terminee_des_la_sortie_du_lifespan_sans_avertissement(ap
     del tache
     gc.collect()  # « Task was destroyed but it is pending » est émis à la destruction de la tâche
     assert [r for r in enregistrements_du_test(caplog) if r.levelno >= logging.WARNING] == []
-    assert capsys.readouterr().err == ""
 
 
 def test_la_tache_quotidienne_tourne_dans_l_application(

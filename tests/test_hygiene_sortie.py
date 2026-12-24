@@ -2,7 +2,8 @@
 
 Le conftest du projet est rejoué tel quel dans un dossier pytester ; chaque cas « fuite » doit produire une
 erreur, chaque témoin doit passer. Ajoute une garde (analyse du source) : aucun test ne restreint le niveau
-de journalisation au-dessus de DEBUG (la fixture deviendrait aveugle aux enregistrements filtrés).
+de journalisation au-dessus de DEBUG (la fixture deviendrait aveugle aux enregistrements filtrés). Et aucun
+test n'efface les journaux ni ne consomme la sortie console (L7) : la garde passerait à vide.
 """
 
 import ast
@@ -162,4 +163,79 @@ def test_aucun_test_ne_restreint_le_niveau_des_journaux():
         trouves = niveaux_restreints(fichier.read_text(encoding="utf-8"))
         if trouves:
             fautifs[str(fichier.relative_to(RACINE_TESTS))] = trouves
+    assert fautifs == {}
+
+
+# Seuls fichiers qui définissent ou éprouvent les gardes (chemins relatifs à tests/, exacts).
+EXEMPTES_EFFACEMENT = frozenset({"conftest.py", "e2e/conftest.py", "test_hygiene_sortie.py"})
+
+
+def effacements(source: str) -> list[str]:
+    """Appels qui neutralisent une garde : `readouterr` (tout objet) et `clear` / `reset` partant de `caplog`."""
+    trouves = []
+    for noeud in ast.walk(ast.parse(source)):
+        if not (isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Attribute)):
+            continue
+        consomme = noeud.func.attr == "readouterr"
+        efface = noeud.func.attr in {"clear", "reset"} and any(
+            isinstance(n, ast.Name) and n.id == "caplog" for n in ast.walk(noeud.func.value)
+        )
+        if consomme or efface:
+            trouves.append(ast.unparse(noeud))
+    return trouves
+
+
+def fichiers_effacant(racine: Path) -> tuple[list[str], dict[str, list[str]]]:
+    """(fichiers contrôlés, fichiers fautifs) sous `racine`, hors exemptions."""
+    controles, fautifs = [], {}
+    for fichier in sorted(racine.rglob("*.py")):
+        relatif = fichier.relative_to(racine).as_posix()
+        if relatif in EXEMPTES_EFFACEMENT:
+            continue
+        controles.append(relatif)
+        trouves = effacements(fichier.read_text(encoding="utf-8"))
+        if trouves:
+            fautifs[relatif] = trouves
+    return controles, fautifs
+
+
+@pytest.mark.parametrize(
+    "appel",
+    [
+        "caplog.clear()",
+        "caplog.records.clear()",
+        'caplog.get_records("call").clear()',
+        "caplog.handler.reset()",
+        "capsys.readouterr()",
+        "capfd.readouterr().err",
+    ],
+)
+def test_la_garde_d_effacement_reconnait_chaque_appel(appel):
+    assert effacements(f"def test_x(caplog, capsys, capfd):\n    {appel}\n") != []
+
+
+@pytest.mark.parametrize(
+    "appel",
+    ["liste.clear()", "client.cookies.clear()", "espion.reset()", "caplog.records[n:]", "caplog.set_level(10)"],
+)
+def test_la_garde_d_effacement_accepte_les_temoins(appel):
+    assert effacements(f"def test_x(caplog):\n    {appel}\n") == []
+
+
+def test_la_garde_d_effacement_n_exempte_que_les_trois_fichiers_des_gardes(tmp_path):
+    fautif = "def test_x(caplog):\n    caplog.clear()\n"
+    exemptes = ["conftest.py", "e2e/conftest.py", "test_hygiene_sortie.py"]
+    controles_attendus = ["securite/conftest.py", "securite/test_x.py", "e2e/test_hygiene_sortie.py"]
+    for relatif in exemptes + controles_attendus:
+        (tmp_path / relatif).parent.mkdir(exist_ok=True)
+        (tmp_path / relatif).write_text(fautif, encoding="utf-8")
+    controles, fautifs = fichiers_effacant(tmp_path)
+    assert controles == sorted(controles_attendus)
+    assert sorted(fautifs) == sorted(controles_attendus)
+
+
+def test_aucun_test_n_efface_les_journaux_ni_la_sortie():
+    controles, fautifs = fichiers_effacant(RACINE_TESTS)
+    assert len(controles) > 10
+    assert "securite/test_compte_initial.py" in controles
     assert fautifs == {}

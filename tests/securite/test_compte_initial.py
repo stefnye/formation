@@ -46,6 +46,11 @@ def ajouter_donnees(connexion):
     )
 
 
+def messages_depuis(caplog, debut):
+    """Messages journalisés à partir de l'indice `debut` : les journaux ne sont jamais effacés (L7)."""
+    return "\n".join(r.getMessage() for r in caplog.records[debut:])
+
+
 def nb(connexion, requete):
     return connexion.execute(requete).fetchone()[0]
 
@@ -53,15 +58,6 @@ def nb(connexion, requete):
 @pytest.fixture(autouse=True)
 def _niveau(caplog):
     caplog.set_level(logging.DEBUG)
-
-
-@pytest.fixture(autouse=True)
-def _aucune_sortie(capsys):
-    """Aucune sortie standard ni d'erreur pendant le test (ni secret, ni autre texte)."""
-    yield
-    sortie = capsys.readouterr()
-    assert sortie.out == ""
-    assert sortie.err == ""
 
 
 # --- n°2 : démarrage ---
@@ -102,19 +98,21 @@ def test_creation_refusee(connexion, e, variable, caplog):
 def test_compte_existant_variables_differentes_ignorees(connexion, caplog):
     demarrer(connexion, env(MDP1))
     avant = formateur.lire(connexion)
-    caplog.clear()
+    debut = len(caplog.records)
     demarrer(connexion, env(MDP2, ident="autre-identifiant"))
     demarrer(connexion, env(MDP3, ident="autre-identifiant", reinit="0"))
     assert formateur.lire(connexion) == avant
-    assert ci.VAR_MOT_DE_PASSE in caplog.text and "toujours définie" in caplog.text
+    nouveaux = messages_depuis(caplog, debut)
+    assert ci.VAR_MOT_DE_PASSE in nouveaux and "toujours définie" in nouveaux
     sans_secret(caplog, "autre-identifiant")
 
 
 def test_compte_existant_sans_variables_aucun_avertissement(connexion, caplog):
     demarrer(connexion, env(MDP1))
-    caplog.clear()
+    debut = len(caplog.records)
     demarrer(connexion, {})
-    assert caplog.text == ""
+    assert caplog.records[debut:] == []
+    sans_secret(caplog)
 
 
 # --- n°3 : réinitialisation ---
@@ -122,7 +120,7 @@ def test_reinitialisation_appliquee(connexion, caplog):
     demarrer(connexion, env(MDP1))
     formateur.mettre_a_jour_mot_de_passe(connexion, mdp.hacher("mot-de-passe-du-formateur"), False)
     ajouter_donnees(connexion)
-    caplog.clear()
+    debut = len(caplog.records)
     demarrer(connexion, env(MDP2, reinit="1"))
     f = formateur.lire(connexion)
     assert f.identifiant == IDENT
@@ -134,7 +132,7 @@ def test_reinitialisation_appliquee(connexion, caplog):
     assert nb(connexion, "SELECT COUNT(*) FROM sessions") == 0
     cles = [r[0] for r in connexion.execute("SELECT cle FROM tentatives_connexion")]
     assert cles == ["ip:def"]
-    assert "réinitialisé depuis l'environnement" in caplog.text
+    assert "réinitialisé depuis l'environnement" in messages_depuis(caplog, debut)
     sans_secret(caplog)
 
 
@@ -169,7 +167,7 @@ def test_reinitialisation_une_seule_fois(connexion, caplog):
         "INSERT INTO sessions (jeton_hash, formateur_id, csrf, cree_le, derniere_activite, expire_le) "
         "VALUES ('apres', 1, 'c', 1, 1, 9999999999)"
     )
-    caplog.clear()
+    debut = len(caplog.records)
     demarrer(connexion, env(MDP2, reinit="1"))
     assert formateur.lire(connexion) == avant
     assert nb(connexion, "SELECT COUNT(*) FROM sessions WHERE jeton_hash = 'apres'") == 1
@@ -177,7 +175,7 @@ def test_reinitialisation_une_seule_fois(connexion, caplog):
         "Réinitialisation déjà appliquée : retirez FORMATEUR_REINITIALISER et "
         "FORMATEUR_MOT_DE_PASSE_INITIAL de la configuration. Pour une nouvelle réinitialisation, "
         "utilisez un nouveau mot de passe jamais employé."
-    ) in caplog.text
+    ) in messages_depuis(caplog, debut)
     sans_secret(caplog)
 
 
@@ -377,13 +375,13 @@ def test_reinitialisation_concurrente_rien_ecrase(connexion, caplog, monkeypatch
         return resultat
 
     monkeypatch.setattr(mdp, "hacher", hacher_puis_concurrent)
-    caplog.clear()
+    debut = len(caplog.records)
     demarrer(connexion, env(MDP2, reinit="1"))
     f = formateur.lire(connexion)
     assert f.mot_de_passe_hash == autre_hash and f.mdp_env_hash == autre_hash
     assert nb(connexion, "SELECT COUNT(*) FROM sessions") == 1
     assert nb(connexion, "SELECT COUNT(*) FROM tentatives_connexion") == 2
-    assert "déjà appliquée" in caplog.text
+    assert "déjà appliquée" in messages_depuis(caplog, debut)
     assert not connexion.in_transaction
     sans_secret(caplog)
 
