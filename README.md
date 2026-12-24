@@ -8,16 +8,16 @@ Interface en français. Les données sont stockées dans un fichier SQLite local
 
 ## 1. Prérequis
 
-- Un Mac sous macOS.
-- Python 3.11 ou plus récent. Pour vérifier la version installée :
+- Un Mac sous macOS pour l'usage local (sections 2 à 9). Pour la mise en ligne, un serveur avec Docker (section 10).
+- Python 3.13 : c'est la version avec laquelle l'ensemble des dépendances figées (`contraintes.txt`) a été installé et testé. Pour vérifier la version installée :
 
   ```
   python3 --version
   ```
 
-  Si la version est inférieure à 3.11, installer Python depuis python.org ou avec Homebrew (`brew install python`).
+  Si la version n'est pas 3.13, installer Python depuis python.org ou avec Homebrew (`brew install python@3.13`).
 
-Aucune autre dépendance système n'est à installer.
+Aucune autre dépendance système n'est à installer en usage local.
 
 ---
 
@@ -36,15 +36,33 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Installer l'application et ses dépendances :
+Installer les dépendances figées, puis l'application elle-même. Les versions et les empreintes de chaque paquet sont dans `contraintes.txt` ; l'installation refuse tout paquet qui ne correspond pas à son empreinte :
 
 ```
-python3 -m pip install -e .
+python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r contraintes.txt
+python3 -m pip install --no-deps -e .
+python3 -m pip check
 ```
 
-Les bibliothèques installées (dont ReportLab, qui fabrique les PDF) sont en Python pur ou livrées en version précompilée pour macOS, y compris avec Python 3.14 : aucune bibliothèque système et aucun paquet Homebrew à ajouter.
+La commande `pip check` doit afficher « No broken requirements found ». N'utiliser ni `pip install -e .` seul, ni `pip install` sans `-r contraintes.txt` : les versions ne seraient plus celles qui ont été testées.
+
+Les bibliothèques installées (dont ReportLab, qui fabrique les PDF) ne demandent aucune bibliothèque système ni paquet Homebrew à ajouter.
 
 L'environnement virtuel doit être activé (`source .venv/bin/activate`) à chaque nouvelle session de Terminal.
+
+### Recherche des failles connues
+
+`pip-audit` n'est pas une dépendance du projet. Il s'installe à part, dans un environnement distinct, puis examine les deux fichiers de versions (exécution et tests) :
+
+```
+python3 -m venv ~/audit-emargement
+~/audit-emargement/bin/pip install pip-audit
+~/audit-emargement/bin/pip-audit --require-hashes --disable-pip -r contraintes.txt -r contraintes-test.txt --ignore-vuln CVE-2026-137940
+```
+
+Les deux fichiers doivent être nommés : `pip-audit` ne suit pas la ligne `-r contraintes.txt` contenue dans `contraintes-test.txt`.
+
+La faille `CVE-2026-137940` (bibliothèque Pillow, version 13.0.0, sans correctif à la date de la version) est acceptée pour la v1 : la fonction en cause n'est utilisée ni par l'application, ni par ReportLab, ni par qrcode. Elle est notée dans `contraintes.txt` et ignorée seulement par son identifiant. Toute autre faille signalée bloque la mise en ligne : ne pas l'ignorer sans avis de la personne qui relit la sécurité. Revoir cette exception à chaque mise à jour (section 11).
 
 ---
 
@@ -71,6 +89,24 @@ Dans `emargement.toml` :
    ```
    origines_supplementaires = ["http://localhost:8000"]
    ```
+
+Réglages du fichier (noms exacts de `emargement.exemple.toml`, sections entre crochets) :
+
+| Réglage | Rôle |
+|---|---|
+| `[application]` `url_publique` | Adresse des QR codes (`{url}/e/{jeton}`) et origine principale acceptée |
+| `[application]` `origines_supplementaires` | Autres origines acceptées pour les formulaires (par exemple `http://localhost:8000`) |
+| `[application]` `en_ligne` | `false` en usage local ; `true` en mise en ligne (section 10) |
+| `[application]` `adresses_proxy` | Adresses ou réseaux des proxys de confiance (section 10) |
+| `[application]` `hsts` | En-tête HSTS ; `true` seulement une fois HTTPS en place |
+| `[base]` `chemin` | Fichier SQLite (`data/emargement.sqlite3` par défaut) |
+| `[emargement]` `tolerance_qr_minutes` | Minutes ajoutées aux 60 minutes de validité du QR code (0 à 30) |
+| `[sessions]` `inactivite_minutes` | Expiration par inactivité, en minutes (5 à 120) |
+| `[sessions]` `duree_max_heures` | Expiration absolue, en heures (1 à 12) |
+| `[sessions]` `kiosque_inactivite_minutes` | Inactivité en mode assisté, en minutes (2 à 30) |
+| `[purge]` `rappel_jours` | Nombre de jours avant la suppression où le bandeau s'affiche (1 à 180) |
+
+Une clé inconnue ou une valeur hors bornes empêche le démarrage.
 
 Le fichier `emargement.toml` est ignoré par git. Il ne doit contenir aucun mot de passe ni aucune clé : les secrets se placent uniquement dans les variables d'environnement (section 3.2).
 
@@ -124,7 +160,7 @@ Le compte formateur est créé au premier démarrage, à partir de `FORMATEUR_ID
 Lancer l'application (voir section 7 pour le détail des options) :
 
 ```
-uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000 --no-access-log --workers 1
+python -m app --host 127.0.0.1 --port 8000
 ```
 
 Ouvrir ensuite `http://localhost:8000/connexion`, puis :
@@ -298,14 +334,16 @@ Chaque feuille indique la date et l'heure d'édition (« édité le … à … (
 Depuis le dossier du projet, environnement virtuel activé et variables chargées (section 3.2) :
 
 ```
-uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000 --no-access-log --workers 1
+python -m app --host 127.0.0.1 --port 8000
 ```
 
-- `--factory app.main:create_app` : l'application est construite par la fabrique `create_app`.
-- `--host 0.0.0.0` : l'application écoute sur le réseau local, pour que les candidats puissent scanner le QR code et signer depuis leur appareil. Tout appareil connecté au même Wi-Fi peut alors l'atteindre, y compris la page de connexion : n'utiliser que sur un réseau privé (voir « Phase de test ») et arrêter l'application en dehors des séances.
-- `--port 8000` : port utilisé dans `url_publique` et `origines_supplementaires`. Garder ces trois valeurs identiques.
-- `--no-access-log` : désactive le journal d'accès d'uvicorn, qui écrirait les adresses des QR codes, donc leur jeton. L'application écrit son propre journal, masqué (section « Journal d'accès dans le Terminal »).
-- `--workers 1` : un seul processus. Ne pas modifier cette valeur.
+Seul ce lanceur est admis, en local comme en ligne. Ne pas lancer `uvicorn` directement : c'est `python -m app` qui fixe les réglages de sécurité (journal d'accès d'uvicorn désactivé, adresse du client non remplacée par un en-tête, un seul processus). Options acceptées (toute autre option est refusée avec « Lancement refusé ») :
+
+- `--host <adresse>` : adresse d'écoute, `127.0.0.1` par défaut. `127.0.0.1` suffit pour un essai sur le Mac seul. `--host 0.0.0.0` écoute sur le réseau local, pour que les candidats puissent scanner le QR code et signer depuis leur appareil. Tout appareil connecté au même Wi-Fi peut alors atteindre l'application, y compris la page de connexion : n'utiliser `0.0.0.0` que sur un réseau privé (voir « Phase de test ») et arrêter l'application en dehors des séances.
+- `--port <1 à 65535>` : `8000` par défaut. Garder identiques le port de cette option, celui de `url_publique` et celui de `origines_supplementaires`.
+- `--exiger-en-ligne` (sans valeur) : réservé à l'image Docker (section 10). Il fait refuser le démarrage si `en_ligne` est `false`. Ne pas l'utiliser en phase de test.
+
+Le nombre de processus est fixé à un : il n'existe pas d'option pour le changer.
 
 Arrêter l'application avec `Ctrl+C`.
 
@@ -356,7 +394,7 @@ Vérifier dans l'ordre :
 2. **Pas de Wi-Fi invités.** Un Wi-Fi « invités », ou une option « isolation des clients » de la box, empêche les appareils de se joindre. Utiliser le Wi-Fi principal.
 3. **Adresse IP du Mac changée.** Elle peut changer après un redémarrage de la box ou un changement de réseau. Relever la nouvelle adresse avec la commande ci-dessus, corriger `url_publique` dans `emargement.toml`, puis redémarrer l'application. Le QR code affiché ensuite contient la nouvelle adresse. Un QR code imprimé avant le changement ne fonctionne plus : le réimprimer.
 4. **Coupe-feu macOS.** Dans Réglages Système, Réseau, Coupe-feu : s'il est activé, cliquer sur « Options… » et vérifier que les connexions entrantes sont autorisées pour Python. Si macOS demande d'autoriser Python au lancement, accepter.
-5. **Option `--host 0.0.0.0`.** Sans cette option, l'application n'écoute que sur le Mac lui-même et le téléphone ne la trouve pas. La commande de la section « Lancer l'application » la contient.
+5. **Option `--host 0.0.0.0`.** Avec `--host 127.0.0.1` (valeur par défaut), l'application n'écoute que sur le Mac lui-même et le téléphone ne la trouve pas. Pour les essais avec des téléphones, lancer `python -m app --host 0.0.0.0 --port 8000`.
 
 Si le téléphone affiche la page « Erreur 403 » avec la phrase « Accès refusé. Si le problème persiste, prévenez le formateur. », l'adresse ouverte sur le téléphone ne correspond probablement pas à `url_publique` : c'est la cause la plus probable. Le plus souvent, le QR code a été imprimé avant un changement d'adresse IP (point 3 ci-dessus). Ce message n'est pas celui de la connexion en `http` décrite dans « Qui utilise quelle adresse ». Le diagnostic à suivre est celui du point 3 et la section « Journal d'accès dans le Terminal ».
 
@@ -380,30 +418,33 @@ Pour vérifier qu'une requête du téléphone arrive bien :
   - « L'émargement par QR code est fermé pour cette demi-journée. Adressez-vous au formateur. » : l'émargement par QR code n'est plus accepté pour cette demi-journée ;
   - « Accès refusé. » seul : autre cas, prévenez le formateur.
 
-Garder `--no-access-log` dans la commande de lancement : cette option évite un second journal, qui écrirait le chemin complet avec le jeton.
+Il n'y a rien à ajouter à la commande de lancement pour ce journal : `python -m app` désactive le journal d'accès d'uvicorn, qui écrirait le chemin complet avec le jeton.
 
 ---
 
 ## 8. Tests
 
-Installer les dépendances de test, puis lancer la suite :
+Installer les dépendances de test figées (`contraintes-test.txt`, qui inclut `contraintes.txt`), puis lancer la suite dans l'environnement virtuel du projet, sans `-q` ajouté (le résumé final doit afficher les tests passés et sautés) :
 
 ```
-python3 -m pip install -e ".[test]"
-python3 -m pytest
+.venv/bin/python -m pip install --require-hashes --no-deps --only-binary=:all: -r contraintes-test.txt
+.venv/bin/python -m pip install --no-deps -e .
+.venv/bin/python -m pip check
+.venv/bin/python -m pytest -rs
 ```
+
+Ne pas lancer les tests avec le `python3` du système : la collecte échoue. Un test sauté n'est pas un test réussi : le compte à rendre est « N passés, M sautés ».
 
 ### Tests en navigateur (facultatif)
 
 Ces tests lancent le vrai serveur et pilotent Chromium (connexion, en-tête `Origin`, politique de référent). Ils sont ignorés si Playwright ou Chromium est absent.
 
 ```
-python3 -m pip install -e ".[navigateur]"
-python3 -m playwright install chromium
-python3 -m pytest -m navigateur
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m pytest -m navigateur -rs
 ```
 
-Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dépôt. L'extra `test` installe aussi `pypdf`, qui relit les PDF produits par l'application dans les tests.
+Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dépôt. Le module `pypdf` (fixé dans `contraintes-test.txt`) relit les PDF produits par l'application dans les tests.
 
 ---
 
@@ -429,7 +470,13 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
 - Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles. Y indiquer aussi la durée des copies : sauvegardes de l'hébergeur, données effacées des sauvegardes au plus tard 30 jours après leur suppression ; copie faite avant une mise à jour, supprimée dès que la nouvelle version fonctionne ; feuilles PDF, supprimées au plus tard à la date de suppression de leur formation.
 - Police des feuilles PDF : DejaVu Sans 2.37, fournie dans `app/polices/DejaVuSans.ttf`, avec sa licence dans `app/polices/LICENCE-DejaVu.txt` (licence libre : Bitstream Vera, DejaVu en domaine public). Elle couvre les lettres accentuées et les noms étrangers (par exemple « Łukasz »). Rien à installer.
-- Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager.
+- Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager. L'application le crée en droits 700 et ramène le fichier de base en 600.
+- Rappel du registre, pour chaque copie ou trace (hors code) :
+  - journal de l'application : affiché dans le Terminal seulement, ni fichier ni base ;
+  - journaux Docker (en ligne) : rotation à 3 × 10 Mio par service ; le frontal Caddy n'écrit aucun journal d'accès ;
+  - journaux et sauvegardes de l'hébergeur : durée à reporter d'après le contrat ; sauvegardes gardées 30 jours au plus ;
+  - cookie d'appareil `__Host-appareil` : seul le SHA-256 du jeton est gardé en base, pendant 90 jours ;
+  - copies hors application : feuilles PDF (supprimées au plus tard à la date de suppression de la formation), copies de `data/` ou du volume (30 jours au plus, section 10.11), copie avant mise à jour (supprimée dès que la nouvelle version fonctionne, section 11).
 - Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique ne les supprime pas. Les ranger dans un seul dossier, hors des dossiers partagés ou synchronisés avec un espace public, et supprimer les feuilles d'une formation au plus tard à sa date de suppression automatique (affichée sur la page de la formation).
 - Copies que la purge n'atteint pas :
   - L'application ne fait elle-même aucune sauvegarde (version 1).
@@ -439,20 +486,148 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 
 ---
 
-## 10. Avant toute mise en ligne
+## 10. Mise en ligne sur Internet (Docker, Caddy, HTTPS)
 
-- Servir l'application uniquement en HTTPS, avec `url_publique` en `https://`.
-- Activer `hsts = true` dans `emargement.toml` seulement une fois HTTPS en place.
-- Faire relire la configuration et les routes par une revue de sécurité avant mise en ligne.
-- Vérifier que `.env`, `emargement.toml` et `data/` ne sont jamais versionnés.
-- Régler les sauvegardes et instantanés de l'hébergeur sur 30 jours au plus, et l'inscrire au registre (section 9).
-- Vérifier que l'horloge du serveur est synchronisée automatiquement (NTP) : la purge et la validité des QR codes en dépendent.
+L'application n'est mise en ligne qu'avec Docker Compose, derrière Caddy, qui fournit le HTTPS. Ne jamais l'exposer sur Internet autrement, ni lancer `uvicorn` ou `python -m app` directement sur un port public.
+
+### 10.1 Avant de commencer
+
+- Un serveur avec Docker. Docker avec les privilèges habituels (pas le mode « rootless » sans vérification) : sans cela, l'adresse réelle des visiteurs est perdue et tous les visiteurs partagent un seul compteur.
+- Compose 2.30 au moins (`format: raw` est utilisé pour `.env`). Vérifier : `docker compose version`.
+- Un nom de domaine dont l'enregistrement DNS est de type « A » seulement, vers l'adresse IPv4 du serveur. Ne pas créer d'enregistrement « AAAA » : en IPv6, Docker présente tous les visiteurs sous une même adresse.
+- Ports 80 et 443 ouverts vers Internet (Caddy obtient et renouvelle le certificat automatiquement).
+- Horloge du serveur synchronisée automatiquement (NTP) : la purge et la validité des QR codes en dépendent.
+- Une revue de sécurité de la configuration et des routes avant la première mise en ligne.
+- `.env`, `emargement.toml`, `Caddyfile` et `data/` ne sont jamais versionnés (ils sont dans `.gitignore`).
+- Sauvegardes et instantanés de l'hébergeur gardés 30 jours au plus, à inscrire au registre (section 9).
+
+### 10.2 Préparer les fichiers
+
+Dans le dossier du projet, sur le serveur. Ces trois fichiers restent hors dépôt :
+
+```
+cp .env.exemple .env
+chmod 600 .env
+cp emargement.exemple.toml emargement.toml
+chmod 644 emargement.toml
+cp Caddyfile.exemple Caddyfile
+```
+
+Dans `.env` : renseigner `EMARGEMENT_CLE_SECRETE`, `FORMATEUR_IDENTIFIANT` et `FORMATEUR_MOT_DE_PASSE_INITIAL` (section 3.2). Écrire les valeurs sans guillemets, et éviter le caractère `$` dans les mots de passe : Compose en cite des morceaux dans ses avertissements. `EMARGEMENT_CONFIG` n'est pas à renseigner (le fichier est déjà fixé par `compose.yaml`). `FORMATEUR_REINITIALISER=0` ou ligne supprimée : une valeur vide empêche le démarrage (section 3.2).
+
+Dans `emargement.toml`, quatre réglages à changer (noms de `emargement.exemple.toml`) :
+
+```
+[application]
+url_publique = "https://emargement.exemple.fr"
+origines_supplementaires = []
+en_ligne = true
+adresses_proxy = ["172.30.0.2/32"]
+hsts = true
+```
+
+- `url_publique` : l'adresse exacte du site, en `https://`, sans barre oblique finale.
+- `en_ligne = true` : l'application refuse de démarrer si `url_publique` ou une origine supplémentaire n'est pas en `https` (ni `localhost` ni adresse privée), si `hsts` est faux ou si `adresses_proxy` est vide.
+- `adresses_proxy = ["172.30.0.2/32"]` : adresse fixe de Caddy dans `compose.yaml`. L'exemple `["172.30.0.0/24"]` de `emargement.exemple.toml` est aussi accepté, mais la valeur `/32` est recommandée.
+- `hsts = true` : seulement une fois HTTPS en place (ce qui est le cas avec Caddy).
+
+Dans `Caddyfile` : remplacer `emargement.exemple.fr` (deux occurrences : le commentaire et le bloc du site) par le nom de domaine réel.
+
+### 10.3 Lancer
+
+```
+docker compose up -d --build
+docker compose ps
+```
+
+`docker compose ps` doit afficher les deux services, `application` et `caddy`. `application` passe à « healthy » au bout d'une à deux minutes environ. Les services ont les noms de `compose.yaml` : `application` (l'application, sans port publié) et `caddy` (ports 80 et 443). Le réseau interne n'a pas d'accès à Internet.
+
+Pour arrêter sans effacer les données : `docker compose down` (sans `-v`). Pour relancer après une modification de `.env` ou de `emargement.toml` : `docker compose up -d` (le service est recréé si sa configuration a changé).
+
+**Ne jamais lancer `docker compose down -v` sauf intention de tout effacer** : l'option `-v` supprime le volume `emargement_donnees`, donc toute la base et ses signatures.
+
+### 10.4 Le lancement de l'image refuse une configuration de test
+
+L'image lance l'application avec `--exiger-en-ligne` (`CMD` du `Dockerfile`). Si `application.en_ligne` vaut `false` dans `emargement.toml`, l'application refuse de démarrer. Le conteneur redémarre alors en boucle (« Restarting » dans `docker compose ps`). Le message est la dernière ligne de `docker compose logs application`, après une trace Python :
+
+> Démarrage refusé : ce lancement (« --exiger-en-ligne », celui de l'image) exige « application.en_ligne = true » dans le fichier de configuration (voir emargement.exemple.toml).
+
+Corriger `emargement.toml`, puis `docker compose up -d`. Aucune base n'est créée avant ce refus.
+
+### 10.5 Premier lancement en ligne
+
+1. Ouvrir `https://emargement.exemple.fr/connexion` (avec le nom de domaine réel).
+2. Se connecter avec `FORMATEUR_IDENTIFIANT` et `FORMATEUR_MOT_DE_PASSE_INITIAL`, puis choisir un nouveau mot de passe, long et aléatoire.
+3. Supprimer la ligne `FORMATEUR_MOT_DE_PASSE_INITIAL` de `.env`, puis `docker compose up -d`. Le mot de passe initial n'est plus lu après la création du compte.
+
+La réinitialisation (section 5) se fait de la même façon, dans `.env` sur le serveur, suivie de `docker compose up -d`. Supprimer ensuite `FORMATEUR_REINITIALISER` et `FORMATEUR_MOT_DE_PASSE_INITIAL`, puis `docker compose up -d`.
+
+Ne pas publier l'identifiant. Le compte de l'hébergeur doit avoir une authentification forte (section 5).
+
+### 10.6 Réseau et adresses
+
+- Le QR code pointe vers `url_publique`. Les candidats scannent avec leur téléphone en HTTPS : aucune adresse en `http` ni en IP.
+- Les écrans du formateur et la signature assistée se font à l'adresse `https://emargement.exemple.fr` (ou `http://localhost:8000` en local, section 7).
+- Aucun port n'est publié pour l'application elle-même : seul Caddy écoute sur 80 et 443.
+
+### 10.7 Surveillance
+
+- `docker compose ps` : `application` doit être « healthy ». `application` et `caddy` sont relancés automatiquement après un redémarrage du serveur (`restart: unless-stopped`).
+- `https://emargement.exemple.fr/sante` doit répondre `ok`. C'est aussi le contrôle de santé du conteneur.
+- Les réponses 502 du frontal (application arrêtée) n'apparaissent pas dans les journaux de Caddy : Caddy n'écrit pas les journaux qui portent l'adresse du visiteur et le jeton du QR code. En cas de doute, lire l'état (`docker compose ps`) et le journal de l'application (`docker compose logs application`).
+- Les journaux Docker sont bornés à 3 fichiers de 10 Mio par service.
+
+### 10.8 Limitation de débit
+
+Caddy ne limite pas le nombre de requêtes. C'est l'application qui limite elle-même les tentatives de connexion (5 échecs par compte, 20 par adresse, dans une fenêtre de 15 minutes), la salle d'attente des vérifications de mot de passe (places de calcul bornées).
+
+### 10.9 Messages et que faire
+
+| Code | Page affichée (texte exact) | Que faire |
+|---|---|---|
+| 400 | Titre « Adresse non reconnue » : « Cette adresse ne correspond pas à celle de l'application d'émargement. » | Candidat : prévenir le formateur. Formateur : vérifier `url_publique` et `origines_supplementaires`. |
+| 503 | Titre « Service occupé » : « Service momentanément occupé : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez dans quelques secondes. » ; sur les autres pages : « Service momentanément occupé : réessayez dans un instant. » | Attendre et réessayer. |
+| 408 | Titre « Délai dépassé » : « La demande n'est pas arrivée en entier à temps : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez. » | Réessayer, de préférence sur une meilleure connexion. |
+| 413 | « Demande trop volumineuse pour ce formulaire : rien n'a été vérifié et cette tentative n'est pas comptée. » ; sur les pages d'images : « Requête trop volumineuse. » | Pour une image, la réduire (section 6.8). Sinon, réessayer. |
+| 429 | « Trop de tentatives. Veuillez réessayer plus tard. » | Se connecter depuis un autre appareil, ou attendre que les échecs sortent de la fenêtre de 15 minutes. |
+| 403 | « Accès refusé. Si le problème persiste, prévenez le formateur. » | Section 7, « Si la page ne s'affiche pas ». |
+
+Dans le journal de l'application, le statut `499` signifie que le client a fermé la connexion avant la réponse. Ce n'est pas une panne.
+
+### 10.10 Appareil reconnu et blocage
+
+- Après une connexion réussie, l'application pose le cookie `__Host-appareil`, valable 90 jours. Il ne sert qu'à la sécurité de la connexion : il reconnaît un appareil déjà utilisé pour ne pas le bloquer à tort. Sa base légale et son exemption de consentement sont à confirmer par le formateur et à inscrire au registre (section 9).
+- Un appareil est bloqué après 5 échecs de connexion (par exemple au mode assisté). Le blocage cesse seul quand les échecs sortent de la fenêtre de 15 minutes : se connecter depuis un autre appareil, ou attendre.
+- Révoquer tous les appareils reconnus : changer le mot de passe (section 5). À faire aussi si un ordinateur qui a servi de kiosque est resté sans surveillance.
+
+### 10.11 Sauvegarde du volume
+
+Le volume `emargement_donnees` contient la base et les signatures : c'est le seul endroit où les données vivent en ligne. L'application ne fait pas de sauvegarde elle-même (version 1). Une copie se fait application arrêtée, pour éviter une base copiée en cours d'écriture :
+
+```
+docker compose stop application
+mkdir -p "$HOME/sauvegardes-emargement" && chmod 700 "$HOME/sauvegardes-emargement"
+docker run --rm --user 0:0 --entrypoint tar -v emargement_donnees:/source:ro -v "$HOME/sauvegardes-emargement:/sauvegarde" emargement:local -czf /sauvegarde/donnees-AAAA-MM-JJ.tar.gz -C /source .
+docker compose start application
+```
+
+Tester la procédure une fois, avant la première mise à jour, en vérifiant que l'archive se relit. L'archive contient des données personnelles : la chiffrer (par exemple `gpg --symmetric --cipher-algo AES256`, puis supprimer le `.tar.gz` en clair), la garder hors du serveur, et la supprimer au plus tard 30 jours après sa création. Inscrire la copie au registre (section 9).
+
+### 10.12 Changer un réglage
+
+- `.env` ou `emargement.toml` modifié : `docker compose up -d` recrée le service `application` avec la nouvelle configuration.
+- `Caddyfile` modifié : `docker compose restart caddy`.
+- Ces fichiers restent sur le serveur, hors de l'image.
 
 ---
 
 ## 11. Mise à jour de l'application
 
-La version de l'étape 5 modifie la base (schéma n° 2 : champs de l'en-tête des feuilles, contact, images du logo et du cachet). Avant de lancer une nouvelle version qui modifie la base :
+Une nouvelle version peut modifier la base : la mise à jour de la base est alors automatique au démarrage. Deux procédures : sur le Mac (11.1), et en ligne (11.2).
+
+### 11.1 Sur le Mac
+
+Avant de lancer une nouvelle version qui modifie la base :
 
 1. Arrêter l'application avec `Ctrl+C`.
 2. Copier le dossier `data/` dans un autre dossier. Il contient `emargement.sqlite3` et, s'ils existent, les fichiers `emargement.sqlite3-wal` et `emargement.sqlite3-shm` : la base est ouverte en mode WAL, il faut donc copier le dossier entier alors que l'application est arrêtée.
@@ -461,3 +636,23 @@ La version de l'étape 5 modifie la base (schéma n° 2 : champs de l'en-tête d
 La copie contient des données personnelles : la supprimer dès que la nouvelle version fonctionne (section 9).
 
 L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes de l'hébergeur sont gardées 30 jours au plus (sections 9 et 10).
+
+### 11.2 En ligne (Docker)
+
+1. Sauvegarder le volume (section 10.11). La commande arrête puis relance l'application.
+2. Mettre à jour les fichiers du projet : copie des nouveaux fichiers, ou `git pull` si le dossier est un clone. `.env`, `emargement.toml` et `Caddyfile` ne sont pas dans git : ils restent en place.
+3. Lancer : `docker compose up -d --build`.
+4. Vérifier : `docker compose ps` affiche `application` « healthy ».
+5. Supprimer la copie du volume dès que la nouvelle version fonctionne, et au plus tard 30 jours après sa création (section 9).
+
+Ne pas utiliser `docker compose down -v` pendant une mise à jour (section 10.3).
+
+### 11.3 Après une mise à jour, l'application ne démarre plus
+
+- `docker compose ps` affiche « Restarting » : lire la dernière ligne de `docker compose logs application`. Si c'est le message « Démarrage refusé » (section 10.4), corriger `emargement.toml` puis `docker compose up -d`.
+- Pour toute autre erreur, ne pas relancer en boucle : noter la dernière ligne du journal et prévenir la personne qui maintient l'application.
+- Si la base est en cause, la restauration de la copie faite avant la mise à jour est à préparer avec le formateur avant la première mise à jour : elle n'est pas décrite ici.
+
+### 11.4 Revue trimestrielle
+
+Au moins une fois par trimestre : relancer `pip-audit` (section 2), mettre à jour `contraintes.txt` et `contraintes-test.txt` (versions et empreintes), puis les empreintes des images de base (`Dockerfile`) et de Caddy (`compose.yaml`), et relancer les tests (section 8). Une faille nouvelle n'est jamais ignorée sans décision écrite du formateur.
