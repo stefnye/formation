@@ -1,19 +1,32 @@
+import asyncio
+import logging
 import re
+import socket
+import threading
+import time
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
+import anyio
 import pytest
+import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
 
+from app import horloge
 from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.main import create_app
+from app.securite import attente, csrf, entetes, sessions
 from app.securite.entetes import CSP, TAILLE_MAX_REQUETE, EntetesSecuriteMiddleware
 from app.securite.journal_acces import masquer_chemin
 from tests.conftest import (
+    CHAMP_SIGNATURE_TEST,
     FORMATION_JOURNAL_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
+    PNG_TEST,
     URL_HTTPS_TEST,
+    URL_PUBLIQUE_TEST,
     enregistrements_du_test,
 )
 
@@ -550,3 +563,270 @@ def test_depassement_apres_le_debut_de_la_reponse_reste_une_exception_sans_secon
         client.portal.call(jouer)
     assert [m["type"] for m in envoyes] == ["http.response.start"]
     assert envoyes[0]["status"] == 200
+
+
+# --- M17 : délai total de lecture du corps ----------------------------------------------------------------------
+
+PAGE_408_REFERENCE = (
+    DEBUT_PAGE + "<title>Délai dépassé</title></head><body><h1>Délai dépassé</h1>"
+    "<p>La demande n'est pas arrivée en entier à temps : rien n'a été enregistré. "
+    "Revenez à la page précédente et réessayez, de préférence avec une meilleure connexion.</p></body></html>"
+)
+PAGE_408_IMAGE_REFERENCE = PAGE_408_REFERENCE.replace(
+    "</body>", '<p><a href="/formateur/parametres">Retour aux paramètres</a></p></body>'
+)
+HOTE_SERVI = URL_PUBLIQUE_TEST.split("//")[1]
+CIBLES_M17 = ["signature", "formations", "deconnexion", "logo"]
+
+
+@pytest.fixture
+def serveur_reel(application, horloge_figee):
+    """Vrai uvicorn dans un fil (port libre de la boucle locale) ; rend le port."""
+    horloge_figee(datetime(2027, 1, 11, 8, 5, tzinfo=timezone.utc))  # QR du matin ouvert (09:05 à Paris)
+    acces = logging.getLogger("uvicorn.access")
+    etat = (acces.disabled, list(acces.handlers), acces.propagate)
+    prise = socket.socket()
+    prise.bind(("127.0.0.1", 0))
+    port = prise.getsockname()[1]
+    serveur = uvicorn.Server(
+        uvicorn.Config(application, log_config=None, access_log=False, lifespan="on", timeout_graceful_shutdown=2)
+    )
+    acces.disabled = True
+    fil = threading.Thread(target=serveur.run, kwargs={"sockets": [prise]}, daemon=True)
+    fil.start()
+    try:
+        limite = time.monotonic() + 10
+        while not serveur.started:
+            assert time.monotonic() < limite, "serveur de test non démarré"
+            time.sleep(0.02)
+        yield port
+    finally:
+        serveur.should_exit = True
+        fil.join(10)
+        prise.close()
+        acces.disabled, acces.handlers, acces.propagate = etat
+
+
+def _requete_valide(cible, configuration, connexion, donnees) -> tuple[str, list[str], bytes]:
+    """(chemin, en-têtes, corps complet) d'une requête qui écrit en base si son corps arrive."""
+    if cible == "signature":
+        jeton = connexion.execute(
+            "SELECT jeton FROM jetons_qr WHERE demi_journee_id = ?", (donnees.matin.id,)
+        ).fetchone()[0]
+        expiration = int(horloge.maintenant().timestamp()) + 600
+        champ = csrf.champ_emargement(configuration.cle_secrete, jeton, donnees.premier.id, expiration)
+        corps = urlencode({"csrf": champ, "signature": CHAMP_SIGNATURE_TEST}).encode()
+        type_contenu = "application/x-www-form-urlencoded"
+        return f"/e/{jeton}/candidats/{donnees.premier.id}", [f"Content-Type: {type_contenu}"], corps
+    connexion.execute("UPDATE formateur SET doit_changer_mdp = 0")
+    jeton_session, session = sessions.creer(connexion, configuration, 1)
+    champs = {"csrf": session.csrf}
+    if cible == "formations":
+        chemin = "/formateur/formations"
+        champs |= {"nom": FORMATION_JOURNAL_TEST, "date_debut": "2027-01-11", "date_fin": "2027-01-12"}
+    if cible == "deconnexion":
+        chemin = "/deconnexion"
+    if cible == "logo":
+        chemin = "/formateur/parametres/images/logo"
+        debut = "".join(
+            f'--{FRONTIERE}\r\nContent-Disposition: form-data; name="{nom}"\r\n\r\n{valeur}\r\n'
+            for nom, valeur in champs.items()
+        )
+        debut += f'--{FRONTIERE}\r\nContent-Disposition: form-data; name="fichier"; filename="a.png"\r\n\r\n'
+        corps = debut.encode() + PNG_TEST + f"\r\n--{FRONTIERE}--\r\n".encode()
+        type_contenu = f"multipart/form-data; boundary={FRONTIERE}"
+    else:
+        corps = urlencode(champs).encode()
+        type_contenu = "application/x-www-form-urlencoded"
+    cookie = f"Cookie: {sessions.NOM_COOKIE}={jeton_session}"
+    return chemin, [f"Content-Type: {type_contenu}", cookie], corps
+
+
+def _echanger(port, chemin, entetes, corps, *, morceau=None, pas=0.25, delai_max=20.0):
+    """Envoie les en-têtes, puis le corps par `morceau` octets toutes les `pas` secondes (None : jamais).
+
+    Lit jusqu'à la fin de la réponse (fermeture par le serveur ou `Content-Length` atteint).
+    Rend (statut, en-têtes, corps, secondes avant le premier octet reçu, fermée par le serveur).
+    """
+    lignes = [f"POST {chemin} HTTP/1.1", f"Host: {HOTE_SERVI}", f"Content-Length: {len(corps)}", *entetes]
+    recu, envoye, premier, fermee = b"", 0, None, False
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as prise:
+        debut = time.monotonic()
+        prise.sendall(("\r\n".join(lignes) + "\r\n\r\n").encode())
+        # Octets à mi-intervalle de l'échéance attendue : un envoi au moment exact de la fermeture provoquerait
+        # un RST, qui jette la réponse déjà reçue par le client.
+        prochain = debut + pas / 2
+        while True:
+            maintenant = time.monotonic()
+            assert maintenant - debut < delai_max, "aucune réponse complète : la connexion n'est pas coupée"
+            if morceau and premier is None and envoye < len(corps) and maintenant >= prochain:
+                prise.sendall(corps[envoye : envoye + morceau])
+                envoye += morceau
+                prochain += pas
+            prise.settimeout(0.05)
+            try:
+                lu = prise.recv(65536)
+            except TimeoutError:
+                lu = None
+            if lu == b"":
+                fermee = True
+                break
+            if lu:
+                premier = premier if premier is not None else time.monotonic() - debut
+                recu += lu
+            if b"\r\n\r\n" in recu:
+                tete, _, reste = recu.partition(b"\r\n\r\n")
+                longueur = re.search(rb"(?i)content-length: (\d+)", tete)
+                complet = longueur is None or len(reste) >= int(longueur.group(1))
+                if complet and b"connection: close" not in tete.lower():
+                    break
+    tete, _, reste = recu.partition(b"\r\n\r\n")
+    premiere, *autres = tete.decode("latin-1").split("\r\n")
+    entetes_recus = {nom.lower(): valeur.strip() for nom, _, valeur in (ligne.partition(":") for ligne in autres)}
+    return int(premiere.split()[1]), entetes_recus, reste, premier, fermee
+
+
+def _toute_la_base(connexion) -> dict[str, list]:
+    tables = [t[0] for t in connexion.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    assert {"emargements", "formations", "images_entete", "sessions"} <= set(tables)
+    return {t: [tuple(ligne) for ligne in connexion.execute(f"SELECT * FROM {t}")] for t in tables}
+
+
+def _lignes_d_acces(caplog) -> list[str]:
+    return [e.getMessage() for e in enregistrements_du_test(caplog) if e.name == "emargement.acces"]
+
+
+@pytest.mark.parametrize("morceau", [None, 1], ids=["jamais_envoye", "goutte_a_goutte"])
+@pytest.mark.parametrize("cible", CIBLES_M17)
+def test_corps_trop_lent_408_rien_d_ecrit_puis_la_meme_demande_aboutit(
+    serveur_reel, configuration, connexion, donnees, caplog, monkeypatch, cible, morceau
+):
+    monkeypatch.setattr(entetes, "DELAI_LECTURE_CORPS_S", 1.0)
+    chemin, en_tetes, corps = _requete_valide(cible, configuration, connexion, donnees)
+    avant = _toute_la_base(connexion)
+
+    # Un octet toutes les 0,25 s, plus court que le délai : un délai « par morceau » ne couperait jamais.
+    statut, recus, page, duree, fermee = _echanger(serveur_reel, chemin, en_tetes, corps, morceau=morceau, delai_max=5)
+
+    assert statut == 408
+    assert page == (PAGE_408_IMAGE_REFERENCE if cible == "logo" else PAGE_408_REFERENCE).encode()
+    assert 0.9 <= duree < 3
+    assert recus["connection"] == "close" and fermee
+    assert recus["content-security-policy"] == CSP and recus["x-frame-options"] == "DENY"
+    assert recus["x-content-type-options"] == "nosniff" and recus["referrer-policy"] == "same-origin"
+    assert recus.get("cache-control") == (None if cible == "deconnexion" else "no-store")
+    assert _toute_la_base(connexion) == avant
+    assert _lignes_d_acces(caplog)[-1].startswith(f"POST {masquer_chemin(chemin)} 408 ")
+
+    # Non-blocage, et témoin de « rien d'écrit » : la même demande, envoyée en plusieurs morceaux à temps, aboutit.
+    statut, _, _, _, _ = _echanger(
+        serveur_reel, chemin, en_tetes, corps, morceau=len(corps) // 3 + 1, pas=0.1, delai_max=8
+    )
+    assert statut == 303
+    assert _toute_la_base(connexion) != avant
+
+
+def test_delai_reel_sans_remplacement_signature_goutte_a_goutte(serveur_reel, configuration, connexion, donnees):
+    chemin, en_tetes, corps = _requete_valide("signature", configuration, connexion, donnees)
+    avant = _toute_la_base(connexion)
+    statut, _, page, duree, fermee = _echanger(serveur_reel, chemin, en_tetes, corps, morceau=1, pas=1.0)
+    assert statut == 408 and page == PAGE_408_REFERENCE.encode() and fermee
+    assert 11.5 <= duree < 14
+    assert _toute_la_base(connexion) == avant
+
+
+def test_connexion_goutte_a_goutte_page_de_la_salle_aux_valeurs_reelles(serveur_reel):
+    """Sans remplacement : la salle d'attente (10 s) répond avant le délai général, avec sa page et son lien."""
+    statut, recus, page, duree, _ = _echanger(
+        serveur_reel,
+        "/connexion",
+        ["Content-Type: application/x-www-form-urlencoded"],
+        b"a" * 100,
+        morceau=1,
+        pas=1.0,
+    )
+    assert statut == 408 and page == attente.PAGES_DELAI["/connexion"]
+    assert b"Retour \xc3\xa0 la connexion" in page
+    assert 9.5 <= duree < 11.5 and recus["connection"] == "close"
+
+
+def test_valeur_reelle_du_delai_et_ordre_avec_la_salle_d_attente():
+    assert entetes.DELAI_LECTURE_CORPS_S == 12.0
+    assert attente.DELAI_CORPS_S < entetes.DELAI_LECTURE_CORPS_S
+
+
+def _jouer_le_middleware(configuration, application_essai, messages, chemin="/formateur/ecrire") -> list:
+    """Le seul middleware ; `receive` rend `messages` sans attendre, puis ne rend plus jamais rien."""
+    restants = list(messages)
+    envoyes = []
+
+    async def receive():
+        if restants:
+            return restants.pop(0)
+        await asyncio.Event().wait()
+
+    async def send(message):
+        envoyes.append(message)
+
+    async def jouer():
+        scope = {"type": "http", "method": "POST", "path": chemin, "headers": []}
+        with anyio.fail_after(5):
+            await EntetesSecuriteMiddleware(application_essai, configuration)(scope, receive, send)
+
+    with TestClient(FastAPI()) as client:
+        client.portal.call(jouer)
+    return envoyes
+
+
+def _morceau(corps: bytes, suite: bool) -> dict:
+    return {"type": "http.request", "body": corps, "more_body": suite}
+
+
+@pytest.mark.parametrize("reponse_commencee", [False, True], ids=["avant_la_reponse", "pendant_le_flux"])
+def test_corps_complet_la_suite_de_receive_n_est_plus_bornee(configuration, monkeypatch, reponse_commencee):
+    """Attente de `http.disconnect` par une réponse en flux (export PDF) plus longue que le délai."""
+    monkeypatch.setattr(entetes, "DELAI_LECTURE_CORPS_S", 0.1)
+    attentes = []
+
+    async def application_essai(scope, receive, send):
+        assert (await receive())["more_body"] and not (await receive())["more_body"]
+        if reponse_commencee:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        with anyio.move_on_after(0.4) as attente_longue:
+            await receive()
+        attentes.append(attente_longue.cancelled_caught)
+        if not reponse_commencee:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"fin"})
+
+    envoyes = _jouer_le_middleware(configuration, application_essai, [_morceau(b"a", True), _morceau(b"b", False)])
+    assert attentes == [True]  # `receive` attendait toujours au bout de 0,4 s
+    assert [m.get("status") for m in envoyes] == [200, None] and envoyes[1]["body"] == b"fin"
+
+
+def test_corps_deja_arrive_mais_lu_apres_l_echeance_accepte(configuration, monkeypatch):
+    """Une application lente à lire un corps déjà là n'est pas un client lent."""
+    monkeypatch.setattr(entetes, "DELAI_LECTURE_CORPS_S", 0.05)
+
+    async def application_essai(scope, receive, send):
+        await anyio.sleep(0.2)
+        await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    envoyes = _jouer_le_middleware(configuration, application_essai, [_morceau(b"a", False)])
+    assert [m["status"] for m in envoyes] == [200]
+
+
+def test_delai_apres_le_debut_de_la_reponse_reste_une_exception_sans_seconde_reponse(configuration, monkeypatch):
+    monkeypatch.setattr(entetes, "DELAI_LECTURE_CORPS_S", 0.05)
+    statuts = []
+
+    async def application_essai(scope, receive, send):
+        statuts.append(200)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await receive()
+
+    # `raises(Exception)` : le journal d'accès n'attrape que les `Exception` (ligne 500).
+    with pytest.raises(Exception, match="corps trop lent après le début de la réponse"):
+        _jouer_le_middleware(configuration, application_essai, [])
+    assert statuts == [200]
