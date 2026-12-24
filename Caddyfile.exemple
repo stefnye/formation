@@ -1,0 +1,32 @@
+# Frontal HTTPS (Caddy 2.11). Copier vers Caddyfile et remplacer emargement.exemple.fr par le nom de domaine.
+# Le certificat est obtenu et renouvelé automatiquement (ports 80 et 443 ouverts, DNS « A » vers ce serveur).
+{
+	# Interface d'administration coupée (modification : docker compose restart caddy).
+	admin off
+	# Aucun journal d'accès, et aucun journal qui porte une requête (adresse IP, jeton du QR code).
+	log {
+		exclude http.log http.handlers http.stdlog
+	}
+	servers {
+		protocols h1 h2
+		# Borne les envois lents. read_body reste au-dessus des 10 s de l'application : à durée égale, Caddy
+		# couperait avant elle et le visiteur n'aurait pas sa page « demande incomplète ».
+		timeouts {
+			read_header 10s
+			read_body 15s
+		}
+	}
+}
+
+# Les en-têtes de sécurité (HSTS compris) sont posés par l'application : ne rien ajouter ici.
+emargement.exemple.fr {
+	# Simple garde-fou : l'application refuse au-delà de 512 Kio avec une page qui dit quoi faire. Une limite
+	# plus basse ici remplacerait cette page par une réponse vide.
+	request_body {
+		max_size 10MiB
+	}
+	# L'en-tête reçu du visiteur est remplacé par son adresse réelle, jamais complété.
+	reverse_proxy application:8000 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}

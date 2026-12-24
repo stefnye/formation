@@ -1,0 +1,102 @@
+# Application d'émargement derrière Caddy (HTTPS automatique). Voir le README, « Mise en ligne ».
+#
+# Avant le premier lancement, dans ce dossier (aucun de ces fichiers n'est versionné ni copié dans l'image) :
+#   .env             copie de .env.exemple : les secrets. Valeurs lues telles quelles, sans guillemets.
+#   emargement.toml  copie de emargement.exemple.toml, lisible par tous (chmod 644), avec :
+#                      url_publique = "https://votre-nom-de-domaine"
+#                      en_ligne = true
+#                      hsts = true
+#                      adresses_proxy = ["172.30.0.2/32"]   (adresse fixe de Caddy ci-dessous)
+#   Caddyfile        copie de Caddyfile.exemple, avec votre nom de domaine.
+# Puis (Docker Compose 2.30 au moins, pour « format: raw ») : docker compose up -d --build
+
+name: emargement
+
+services:
+  application:
+    build: .
+    image: emargement:local
+    restart: unless-stopped
+    # Aucun port publié : seul Caddy atteint l'application, par le réseau interne.
+    env_file:
+      - path: .env
+        format: raw
+    environment:
+      EMARGEMENT_CONFIG: /emargement.toml
+    volumes:
+      - donnees:/data
+      - type: bind
+        source: ./emargement.toml
+        target: /emargement.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    # Adresse fixe elle aussi : sans elle, l'application, démarrée la première, peut prendre celle de Caddy.
+    networks:
+      interne:
+        ipv4_address: 172.30.0.3
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    depends_on:
+      - application
+    # IPv4 seulement : en IPv6, Docker présenterait tous les visiteurs sous une même adresse et la limitation
+    # des tentatives les confondrait. Ne pas créer d'enregistrement DNS « AAAA ».
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - certificats:/data
+      - configuration_caddy:/config
+    networks:
+      interne:
+        ipv4_address: 172.30.0.2
+      public: {}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # Sans accès à Internet : l'application n'en a pas besoin.
+  interne:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  public: {}
+
+volumes:
+  donnees: {}
+  certificats: {}
+  configuration_caddy: {}

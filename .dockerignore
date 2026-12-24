@@ -1,0 +1,12 @@
+# Liste blanche : tout est exclu du contexte de construction, sauf ce que le Dockerfile copie.
+# Ainsi .git, .venv, data/, .env, emargement.toml, les tests et les brouillons n'y entrent jamais.
+*
+!contraintes.txt
+!app
+
+# Même dans app/.
+**/__pycache__
+**/*.py[cod]
+**/.env*
+**/*.db
+**/*.sqlite3*
