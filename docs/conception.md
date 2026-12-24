@@ -3685,3 +3685,7 @@ Constats sans règle nouvelle (`docs/retours.md`) : J1 (statut 400 de FastAPI su
 | E | **M11** | opus-architecte avec le formateur | `docs/conception.md` | — | critères C1 à C7 |
 
 Pourquoi cet ordre : la vague A a des fichiers deux à deux disjoints (M9b est seul sur `tests/routes/test_auth.py`, G1 seul sur `tests/test_main.py`, sonnet-testeur seul sur `tests/e2e/`) ; M13c attend M9b et G1 parce qu'il touche leurs fichiers ; M12 ne partage aucun fichier et n'a plus besoin d'attendre `/sante` asynchrone (le contrôle de santé fonctionne dans les deux cas) ; M7 décrit le comportement final de M9b ; M10 rejoue tout sur l'arbre complet. `tests/conftest.py` n'est touché par aucune tâche de la vague A ; un agent qui ajoute une donnée de test aux interdits s'arrête et le signale (L6). Mise en ligne seulement après M11 sans bloquant ouvert.
+
+### 15.21 Accord du formateur sur R7d (2026-12-24)
+
+Réponse du formateur : « Oui pour tout ». M9b accordée (sécurité) ; règles L11 et L12 ajoutées à CLAUDE.md ; lancement de la vague A (15.20.10) : M9c, M9b, G1, LINT-2c, T12 puis LINT-2f, en parallèle ; vague B (M13c, M12) ensuite.
