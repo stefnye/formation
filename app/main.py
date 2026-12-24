@@ -128,8 +128,10 @@ def create_app(
 
     # Contrôle de santé (M13, Q52) : réponse constante, aucune session, aucune lecture ni écriture de données ;
     # exempté du contrôle d'hôte (app/securite/hotes.py). GET seulement : HEAD et POST répondent 405.
+    # `async` (M13c) : le pool de fils est partagé avec l'émargement et argon2 ; saturé, il ferait échouer le contrôle
+    # de santé et redémarrer l'application en pleine charge. Le corps reste un seul `return` : rien de bloquant ici.
     @app.get(CHEMIN_SANTE)
-    def sante() -> PlainTextResponse:
+    async def sante() -> PlainTextResponse:
         return PlainTextResponse("ok", headers={"Cache-Control": "no-store"})
 
     routes.enregistrer(app)

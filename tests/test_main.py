@@ -1,13 +1,20 @@
 """Application complète : liste des routes et de leur protection, pages d'erreur, démarrage."""
 
+import ast
+import asyncio
 import dataclasses
 import inspect
 import logging
 import sqlite3
+import textwrap
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
+from fastapi import Depends, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app import db
@@ -255,11 +262,148 @@ def test_fichiers_statiques_publics(navigateur):
     assert navigateur.get("/static/css/style.css").status_code == 200
 
 
+def routes_asynchrones_interdites(routes):
+    """Routes `async def`, hors la seule exemption : `GET /sante`, chemin ET méthodes exacts (M13c).
+
+    Partagée avec la garde des routes d'authentification (tests/routes/test_auth.py)."""
+    return [
+        (route.path, sorted(route.methods))
+        for route in routes
+        if inspect.iscoroutinefunction(route.endpoint) and (route.path, route.methods) != ("/sante", {"GET"})
+    ]
+
+
 def test_aucune_route_asynchrone_dans_les_routes_applicatives(application, outils):
     routes = outils.routes(application)
     assert routes
-    for route in routes:
-        assert not inspect.iscoroutinefunction(route.endpoint), route.path
+    assert routes_asynchrones_interdites(routes) == []
+
+
+async def _asynchrone():
+    return None
+
+
+def _synchrone():
+    return None
+
+
+@pytest.mark.parametrize(
+    "chemin,methodes,fonction,refusee",
+    [
+        ("/sante", ["GET"], _asynchrone, False),
+        ("/sante", ["POST"], _asynchrone, True),
+        ("/sante", ["HEAD"], _asynchrone, True),
+        ("/sante", ["GET", "HEAD"], _asynchrone, True),
+        ("/deconnexion", ["GET"], _asynchrone, True),
+        ("/sante/detail", ["GET"], _asynchrone, True),
+        ("/deconnexion", ["POST"], _synchrone, False),
+    ],
+)
+def test_la_garde_des_routes_asynchrones_n_exempte_que_get_sante(chemin, methodes, fonction, refusee):
+    route = APIRoute(chemin, fonction, methods=methodes)
+    assert bool(routes_asynchrones_interdites([route])) is refusee
+
+
+def defauts_de_la_route_exemptee(route):
+    """Ce qui permettrait à la route `async` exemptée de bloquer la boucle d'événements (15.20.3, A3)."""
+    defauts = []
+    if route.dependant.dependencies:
+        defauts.append("dépendance")
+    if inspect.signature(route.endpoint).parameters:
+        defauts.append("paramètre")
+    [fonction] = ast.parse(textwrap.dedent(inspect.getsource(route.endpoint))).body
+    if not isinstance(fonction, ast.AsyncFunctionDef):
+        defauts.append("non asynchrone")
+    if len(fonction.body) != 1:
+        return [*defauts, "plusieurs instructions"]
+    [instruction] = fonction.body
+    if not isinstance(instruction, ast.Return):
+        return [*defauts, "pas un return"]
+    reponse = instruction.value
+    if not isinstance(reponse, ast.Call):
+        return [*defauts, "pas un appel"]
+    if not (isinstance(reponse.func, ast.Name) and reponse.func.id == "PlainTextResponse"):
+        defauts.append("autre réponse")
+    internes = [n for argument in [*reponse.args, *reponse.keywords] for n in ast.walk(argument)]
+    if any(isinstance(n, ast.Call) for n in internes):
+        defauts.append("appel imbriqué")
+    if any(isinstance(n, ast.Await) for n in internes):
+        defauts.append("await")
+    return defauts
+
+
+def test_sante_est_asynchrone(application, outils):
+    """Structurel (M13c) : `/sante` ne passe pas par le pool de fils partagé, et rien ne peut y bloquer la boucle."""
+    routes = [r for r in outils.routes(application) if r.path == "/sante"]
+    assert len(routes) == 1
+    assert routes[0].methods == {"GET"}
+    assert defauts_de_la_route_exemptee(routes[0]) == []
+
+
+# Témoins du détecteur : un par branche, chacun ne s'écartant de la forme admise que sur un point.
+ATTENTE_FICTIVE = None  # jamais attendue : les témoins sont analysés, pas exécutés
+
+
+async def _conforme() -> PlainTextResponse:
+    return PlainTextResponse("ok", headers={"Cache-Control": "no-store"})
+
+
+async def _avec_parametre(request: Request):
+    return PlainTextResponse("ok")
+
+
+def _sans_async():
+    return PlainTextResponse("ok")
+
+
+async def _bloquante():
+    time.sleep(0)  # noqa: ASYNC251 - témoin fautif voulu : appel bloquant que le détecteur doit voir
+    return PlainTextResponse("ok")
+
+
+async def _sans_return():
+    raise RuntimeError
+
+
+async def _return_sans_appel():
+    return "ok"
+
+
+async def _autre_reponse():
+    return JSONResponse("ok")
+
+
+async def _appel_en_argument():
+    return PlainTextResponse(str(1))
+
+
+async def _appel_en_en_tete():
+    return PlainTextResponse("ok", headers={"X-T": str(1)})
+
+
+async def _await_en_argument():
+    return PlainTextResponse(await ATTENTE_FICTIVE)
+
+
+@pytest.mark.parametrize(
+    "fonction,dependances,attendus",
+    [
+        (_conforme, [], []),
+        (_conforme, [Depends(_synchrone)], ["dépendance"]),
+        (_avec_parametre, [], ["paramètre"]),
+        (_sans_async, [], ["non asynchrone"]),
+        (_bloquante, [], ["plusieurs instructions"]),
+        (_sans_return, [], ["pas un return"]),
+        (_return_sans_appel, [], ["pas un appel"]),
+        (_autre_reponse, [], ["autre réponse"]),
+        (_appel_en_argument, [], ["appel imbriqué"]),
+        (_appel_en_en_tete, [], ["appel imbriqué"]),
+        (_await_en_argument, [], ["await"]),
+    ],
+)
+def test_le_detecteur_de_la_route_exemptee_voit_chaque_defaut(fonction, dependances, attendus):
+    route = APIRoute("/sante", fonction, methods=["GET"], dependencies=dependances)
+    assert defauts_de_la_route_exemptee(route) == attendus
 
 
 def test_demarrage_cree_le_compte_via_le_lifespan(configuration, env_formateur, connexion):
@@ -621,9 +765,8 @@ def test_create_app_n_accepte_aucun_parametre_de_purge():
     assert parametres == ["configuration", "env"]  # G9 : aucun drapeau, aucune option
 
 
-def test_tache_de_purge_terminee_des_la_sortie_du_lifespan_sans_avertissement(application, caplog, capsys):
+def test_tache_de_purge_terminee_des_la_sortie_du_lifespan_sans_avertissement(application, caplog):
     """Le cycle de vie est joué sans `TestClient` : sa fermeture annulerait toute tâche restante et masquerait l'oubli."""
-    import asyncio
     import gc
 
     async def parcours():
@@ -645,7 +788,6 @@ def test_la_tache_quotidienne_tourne_dans_l_application(
     configuration, env_formateur, connexion, horloge_figee, monkeypatch
 ):
     """Vraie boucle de l'application (réveil raccourci) : une formation devenue échue après le démarrage disparaît."""
-    import time
     from datetime import datetime, timezone
 
     from app import tache_purge

@@ -14,6 +14,7 @@ from app.main import create_app
 from app.modeles import formateur as modele_formateur
 from app.securite import attente, limitation, mots_de_passe, sessions
 from tests.conftest import JETON_APPAREIL_FAUX_TEST
+from tests.test_main import routes_asynchrones_interdites
 
 HASH_CONCURRENT = "$argon2id$v=19$m=19456,t=2,p=1$concurrent$concurrent"
 
@@ -110,13 +111,10 @@ def test_identifiant_sensible_a_la_casse_et_aucun_reflet(navigateur, outils):
 
 
 def test_routes_d_authentification_ne_sont_pas_asynchrones(application, outils):
-    """`verifier` est bloquant : jamais appelé depuis une fonction `async def`."""
-    import inspect
-
+    """`verifier` est bloquant : jamais appelé depuis une fonction `async def` (seule exemption : `GET /sante`)."""
     routes = outils.routes(application)
     assert routes
-    for route in routes:
-        assert not inspect.iscoroutinefunction(route.endpoint), route.path
+    assert routes_asynchrones_interdites(routes) == []
 
 
 # --- connexion réussie ---
