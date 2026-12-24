@@ -486,7 +486,9 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - [x] **Constat** (opus-architecte, R7h, 2026-12-24, gardes) : `caplog.get_records(phase)` rend la liste vivante de la phase, celle que lit `hygiene_sortie` ; la garde G1c ne suivait pas la liaison de ce résultat d'appel (mutation s3 survivante : fuite effacée, suite verte).
   - **Traité** (opus-architecte, R7h) : tâche G1d. Consigne pour toute garde de liaison : vérifier dans le source de la bibliothèque si une méthode rend un objet interne (et non une copie), et le citer dans la fiche. Pas de règle nouvelle (L7 et la règle des branches de détecteur suffisent).
 
-**Propositions de règles pour CLAUDE.md (R7h, 2026-12-24), en attente de l'accord du formateur — non ajoutées :**
+**Règles proposées par R7h (2026-12-24) : acceptées par le formateur et ajoutées à CLAUDE.md (faebb75) :**
 
 - **L16** (section « Conventions de code ») : « Une commande du README qui applique un réglage est rejouée sur un service déjà en marche, après une modification réelle du fichier (en place et par remplacement), avec un effet observable (statut, page) ; un service neuf ne prouve rien. → M10 (D1) : `docker compose up -d` ne relit pas `emargement.toml` ; la consigne venait d'une fiche d'Opus et de M7. »
 - **Précision de L14** : ajouter « Une limite que seul le frontal pose (délai de lecture du corps sur une route sans salle d'attente) est un écart : l'application pose la sienne, plus courte, et un essai à travers le frontal le vérifie route par route. → M10 (P3) : signature envoyée en plus de 15 s, réponse 499 vide de Caddy, que `handle_errors` n'attrape pas. »
+
+- **M17 (sonnet-developpeur, 7eb7bcf)** — Constat : un client qui envoie encore un octet au moment où le serveur ferme après sa page 408 (`Connection: close`) reçoit un RST et peut perdre la page déjà reçue. Conséquence : test goutte à goutte instable au premier passage (corrigé en plaçant les envois à mi-intervalle) ; risque qu'un candidat à l'envoi lent ne voie pas la page. Suggestion : M10b vérifie à travers Caddy, avec un envoi lent mais continu, que la page 408 s'affiche ; arbitrage R7i.
