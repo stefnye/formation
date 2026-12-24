@@ -4031,3 +4031,7 @@ Critère d'acceptation : `git diff` ne touche que ces passages ; aucune autre se
 #### 15.25.6 Question au formateur
 
 - **Q74 — Votre Mac a-t-il une puce Apple (M1, M2, M3…) ou un processeur Intel ?** (Menu Pomme, « À propos de ce Mac » : ligne « Puce » ou « Processeur ».) Avec une puce Apple, rien à faire. Avec un processeur Intel, l'installation figée échoue (une bibliothèque de chiffrement des mots de passe n'est plus publiée pour Intel dans sa dernière version) : il faudrait revenir à la version précédente de cette bibliothèque (`argon2-cffi-bindings` 25.1.0, tâche de dépendances relue par Opus, avec `pip-audit`). **Recommandation** : vérifier avant toute installation ; si Intel, accepter le retour à la 25.1.0 plutôt que l'installation sans empreintes.
+
+### 15.26 Accord du formateur sur R7f et R7g (2026-12-24)
+
+Réponse du formateur : « Puce Apple, oui pour tout sauf M12c ». Q74 : Mac à puce Apple (la plateforme d'installation locale annoncée est macOS arm64). Règle L15 et précision de la règle des copies de mutation ajoutées à CLAUDE.md. Accordées : M7b, CM1, CM2, G1c, puis M10. M12c refusée (la trace Python avant le message de refus de l'image reste acceptée pour la v1). M7c écrite en M11 avec le formateur ; M9e après M11.
