@@ -1,6 +1,7 @@
 # Secrets et configuration locale
 .env
 emargement.toml
+Caddyfile
 
 # Données (base SQLite et fichiers WAL)
 data/

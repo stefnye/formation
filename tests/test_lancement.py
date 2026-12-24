@@ -29,12 +29,22 @@ pytestmark = pytest.mark.usefixtures("hygiene_sortie")
 RACINE = Path(__file__).resolve().parents[1]
 MESSAGE_REFUS_EN_LIGNE = "« application.en_ligne » exige le lancement par « python -m app »."
 LIGNES_EN_LIGNE = 'en_ligne = true\nhsts = true\nadresses_proxy = ["172.30.0.0/24"]\n'
+MESSAGE_REFUS_EXIGE = (
+    "Démarrage refusé : ce lancement (« --exiger-en-ligne », celui de l'image) exige "
+    "« application.en_ligne = true » dans le fichier de configuration (voir emargement.exemple.toml)."
+)
+CAS_HORS_LIGNE = pytest.mark.parametrize(
+    ("url", "lignes"),
+    [("http://127.0.0.1:8000", ""), ("https://emargement.exemple.fr", "hsts = true\n")],
+    ids=["local", "https_hors_ligne"],
+)
 
 
 @pytest.fixture(autouse=True)
 def drapeau_neutre(monkeypatch):
-    """Chaque test part sans le drapeau ; celui que `principal` pose est retiré à la fin."""
+    """Chaque test part sans les drapeaux ; ceux que `principal` pose sont retirés à la fin."""
     monkeypatch.setattr(lancement, "PAR_LE_LANCEUR", False)
+    monkeypatch.setattr(lancement, "EN_LIGNE_EXIGE", False)
 
 
 @pytest.fixture
@@ -129,6 +139,12 @@ def test_bornes_du_port_acceptees(appels_uvicorn, port):
         ["--port", "+80"],
         ["--port", "8_000"],
         ["--port", "abc"],
+        ["--exiger"],
+        ["--exiger-en-lign"],
+        ["--exiger-en-ligne=non"],
+        ["--exiger-en-ligne="],
+        ["--exiger-en-ligne", "oui"],
+        ["--exiger-en-ligne", "--reload"],
     ],
     ids=repr,
 )
@@ -136,7 +152,22 @@ def test_toute_autre_option_refusee_message_constant(appels_uvicorn, argv):
     with pytest.raises(SystemExit) as refus:
         lancement.principal(argv)
     assert refus.value.code == lancement.MESSAGE_ARGUMENTS
-    assert appels_uvicorn == [] and lancement.PAR_LE_LANCEUR is False
+    assert appels_uvicorn == [] and lancement.PAR_LE_LANCEUR is False and lancement.EN_LIGNE_EXIGE is False
+
+
+@pytest.mark.parametrize(("argv", "exige"), [([], False), (["--exiger-en-ligne"], True)], ids=["sans", "avec"])
+def test_exigence_en_ligne_posee_avant_uvicorn(monkeypatch, argv, exige):
+    vus = []
+    monkeypatch.setattr(lancement.uvicorn, "run", lambda *a, **k: vus.append(lancement.EN_LIGNE_EXIGE))
+    lancement.principal(argv)
+    assert vus == [exige]
+
+
+def test_exigence_en_ligne_combinee_a_hote_et_port(appels_uvicorn):
+    lancement.principal(["--host", "0.0.0.0", "--exiger-en-ligne", "--port", "8001"])
+    [(_, kwargs, _)] = appels_uvicorn
+    assert (kwargs["host"], kwargs["port"]) == ("0.0.0.0", 8001)
+    assert lancement.EN_LIGNE_EXIGE is True
 
 
 # --- (b) refus du mode en ligne sans le lanceur -------------------------------------------------
@@ -156,13 +187,27 @@ def test_en_ligne_avec_lanceur_demarre(tmp_path, monkeypatch):
     assert create_app(configuration).state.configuration is configuration
 
 
-@pytest.mark.parametrize(
-    ("url", "lignes"),
-    [("http://127.0.0.1:8000", ""), ("https://emargement.exemple.fr", "hsts = true\n")],
-    ids=["local", "https_hors_ligne"],
-)
+@CAS_HORS_LIGNE
 def test_hors_ligne_sans_lanceur_demarre(tmp_path, url, lignes):
     configuration = _configuration(tmp_path, url, lignes)
+    assert create_app(configuration).state.configuration is configuration
+
+
+@CAS_HORS_LIGNE
+def test_en_ligne_exige_et_absent_refuse_sans_creer_la_base(tmp_path, monkeypatch, url, lignes):
+    configuration = _configuration(tmp_path, url, lignes)
+    monkeypatch.setattr(lancement, "PAR_LE_LANCEUR", True)  # seul le refus de l'exigence reste en cause
+    monkeypatch.setattr(lancement, "EN_LIGNE_EXIGE", True)
+    with pytest.raises(ErreurConfiguration) as refus:
+        create_app(configuration)
+    assert str(refus.value) == MESSAGE_REFUS_EXIGE  # message constant : aucune valeur lue n'est reprise
+    assert not configuration.chemin_base.exists()
+
+
+def test_en_ligne_exige_et_present_demarre(tmp_path, monkeypatch):
+    configuration = _configuration(tmp_path, "https://emargement.exemple.fr", LIGNES_EN_LIGNE)
+    monkeypatch.setattr(lancement, "PAR_LE_LANCEUR", True)
+    monkeypatch.setattr(lancement, "EN_LIGNE_EXIGE", True)
     assert create_app(configuration).state.configuration is configuration
 
 
@@ -175,9 +220,9 @@ def _port_libre() -> int:
         return prise.getsockname()[1]
 
 
-def _commande(avec_lanceur: bool, port: int) -> list[str]:
+def _commande(avec_lanceur: bool, port: int, options: tuple[str, ...] = ()) -> list[str]:
     if avec_lanceur:
-        return [sys.executable, "-m", "app", "--port", str(port)]
+        return [sys.executable, "-m", "app", "--port", str(port), *options]
     return [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory", "--port", str(port)]
 
 
@@ -204,14 +249,16 @@ def _requete(port: int, methode: str, chemin: str, corps: str | None = None, ent
 
 
 @contextmanager
-def _serveur(dossier: Path, avec_lanceur: bool, lignes: str = "", url: str | None = None):
+def _serveur(
+    dossier: Path, avec_lanceur: bool, lignes: str = "", url: str | None = None, options: tuple[str, ...] = ()
+):
     """Démarre le serveur en sous-processus, attend `/sante`, puis l'arrête ; rend le port et le fichier de sortie."""
     port = _port_libre()
     fichier = _ecrire_toml(dossier, url or f"http://127.0.0.1:{port}", lignes)
     sortie = dossier / "serveur.log"
     with sortie.open("wb") as flux:
         processus = subprocess.Popen(  # noqa: S603 - interpréteur courant et arguments fixés par le test
-            _commande(avec_lanceur, port), cwd=RACINE, env=_environnement(fichier), stdout=flux, stderr=flux
+            _commande(avec_lanceur, port, options), cwd=RACINE, env=_environnement(fichier), stdout=flux, stderr=flux
         )
         try:
             limite = time.monotonic() + 30
@@ -299,3 +346,36 @@ def test_vrai_serveur_en_ligne_refuse_par_uvicorn_direct(tmp_path):
     assert resultat.returncode != 0
     assert MESSAGE_REFUS_EN_LIGNE in resultat.stderr
     assert CLE_DE_TEST not in resultat.stderr
+
+
+@pytest.mark.parametrize(
+    ("options", "lignes", "url"),
+    [
+        (("--exiger-en-ligne",), LIGNES_EN_LIGNE, "https://emargement.exemple.fr"),
+        ((), "", None),
+    ],
+    ids=["option_et_en_ligne", "temoin_sans_option_hors_ligne"],
+)
+def test_vrai_serveur_exigence_en_ligne_demarre(tmp_path, options, lignes, url):
+    with _serveur(tmp_path, True, lignes, url, options) as (port, _):
+        statut, _, corps = _requete(port, "GET", "/sante")
+    assert (statut, corps) == (200, "ok")
+
+
+def test_vrai_serveur_exigence_en_ligne_refuse_hors_ligne(tmp_path):
+    """Dans le processus réel : l'option de l'image fait sortir le lanceur, sans créer la base."""
+    port = _port_libre()
+    fichier = _ecrire_toml(tmp_path, f"http://127.0.0.1:{port}")
+    resultat = subprocess.run(  # noqa: S603 - interpréteur courant et arguments fixés par le test
+        _commande(True, port, ("--exiger-en-ligne",)),
+        cwd=RACINE,
+        env=_environnement(fichier),
+        capture_output=True,
+        text=True,
+        timeout=30,  # un serveur qui démarre quand même fait échouer le test ici
+        check=False,  # l'échec est attendu
+    )
+    assert resultat.returncode != 0
+    assert MESSAGE_REFUS_EXIGE in resultat.stderr
+    assert CLE_DE_TEST not in resultat.stderr and MDP_INITIAL_TEST not in resultat.stderr
+    assert not (tmp_path / "lancement.sqlite3").exists()

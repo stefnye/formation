@@ -360,7 +360,7 @@ def test_mode_local_inchange_avec_une_configuration_de_test(tmp_path):
 
 def test_gitignore_exclut_les_fichiers_sensibles():
     lignes = (RACINE / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for motif in (".venv/", ".env", "emargement.toml", "*.db", "data/"):
+    for motif in (".venv/", ".env", "emargement.toml", "Caddyfile", "*.db", "data/"):
         assert motif in lignes
 
 

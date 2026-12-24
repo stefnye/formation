@@ -65,7 +65,7 @@ CODES_DOCKERFILE = frozenset({
 BASE = re.compile(r"python:3\.(1[1-9]|[2-9][0-9])\.[0-9]+-slim[a-z-]*@sha256:[0-9a-f]{64}")
 PIP_ATTENDU = ["pip", "install", "--require-hashes", "--no-deps", "--only-binary=:all:", "-r", "contraintes.txt"]
 NOM_SECRET = re.compile(r"(?i)(cle|secret|mot_de_passe|password|passwd|token|jeton|api_key|FORMATEUR_|EMARGEMENT_CLE)")
-CMD_ATTENDUE = ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000"]
+CMD_ATTENDUE = ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000", "--exiger-en-ligne"]
 OPTIONS_SANTE = ["--interval=30s", "--timeout=5s", "--start-period=20s", "--retries=3"]
 
 
@@ -178,10 +178,13 @@ TEMOINS_DOCKERFILE = [
     ("data-root", "donnees", "chown 10001:10001 /data", "chown 0:0 /data"),
     ("data-absent", "donnees", "&& mkdir /data", "&& true"),
     ("uvicorn-direct", "commande", '"-m", "app"', '"-m", "uvicorn"'),
-    ("forme-shell", "commande", 'CMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000"]',
-     "CMD python -m app --host 0.0.0.0 --port 8000"),
+    ("forme-shell", "commande",
+     'CMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000", "--exiger-en-ligne"]',
+     "CMD python -m app --host 0.0.0.0 --port 8000 --exiger-en-ligne"),
+    ("en-ligne-non-exige", "commande", ', "--exiger-en-ligne"', ""),
     ("boucle-locale", "commande", '"0.0.0.0"', '"127.0.0.1"'),
-    ("deux-cmd", "commande", "EXPOSE 8000", 'EXPOSE 8000\nCMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000"]'),
+    ("deux-cmd", "commande", "EXPOSE 8000",
+     'EXPOSE 8000\nCMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000", "--exiger-en-ligne"]'),
     ("sante-forme-shell", "sante-commande", 'CMD ["python", "-c",', "CMD python -c"),
     ("entrypoint", "point-d-entree", "EXPOSE 8000", 'ENTRYPOINT ["sh", "-c"]\nEXPOSE 8000'),
     ("intervalle", "sante-options", "--interval=30s", "--interval=5m"),
@@ -208,10 +211,12 @@ def test_chaque_ecart_du_dockerfile_a_un_temoin():
 def test_cmd_acceptee_telle_quelle_par_le_lanceur(monkeypatch):
     appels = []
     monkeypatch.setattr(lancement, "PAR_LE_LANCEUR", False)
+    monkeypatch.setattr(lancement, "EN_LIGNE_EXIGE", False)
     monkeypatch.setattr(lancement.uvicorn, "run", lambda *a, **k: appels.append(k))
     cmd = next(json.loads(a) for n, a in lire_dockerfile(DF) if n == "CMD")
     lancement.principal(cmd[3:])
     assert (appels[0]["host"], appels[0]["port"]) == ("0.0.0.0", 8000)
+    assert lancement.EN_LIGNE_EXIGE is True
 
 
 # --- Contrôle de santé, exécuté -----------------------------------------------------------------------------------

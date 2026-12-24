@@ -56,6 +56,13 @@ def create_app(
     # ligne de commande : seul le lanceur les garantit (15.15.5, décision 3). Refus avant toute écriture en base.
     if configuration.en_ligne and not lancement.PAR_LE_LANCEUR:
         raise ErreurConfiguration("« application.en_ligne » exige le lancement par « python -m app ».")
+    # L'image lance avec « --exiger-en-ligne » : sans « en_ligne », l'adresse des visiteurs serait celle du frontal
+    # (un seul compteur « IP » pour tous) et HSTS pourrait manquer (15.22.4). Refus avant toute écriture en base.
+    if lancement.EN_LIGNE_EXIGE and not configuration.en_ligne:
+        raise ErreurConfiguration(
+            "Démarrage refusé : ce lancement (« --exiger-en-ligne », celui de l'image) exige "
+            "« application.en_ligne = true » dans le fichier de configuration (voir emargement.exemple.toml)."
+        )
 
     db.preparer_base(configuration.chemin_base)
 

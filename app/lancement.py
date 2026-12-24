@@ -5,7 +5,11 @@ client (variable `FORWARDED_ALLOW_IPS`), ce qui contourne la limitation par adre
 d'accès. La réécriture ne laisse aucune trace détectable par l'application : `create_app` refuse donc le mode
 `en_ligne` quand le processus n'a pas été lancé par ce module (`PAR_LE_LANCEUR`).
 
-Seuls `--host` et `--port` sont lus ; toute autre option est refusée.
+`--exiger-en-ligne` (sans valeur), porté par le `CMD` de l'image (15.22.4, décision 2), fait refuser le démarrage
+par `create_app` si `application.en_ligne` est faux (`EN_LIGNE_EXIGE`) : derrière le frontal, un oubli donnerait à
+tous les visiteurs la même adresse et un seul compteur « IP ».
+
+Seuls `--host`, `--port` et `--exiger-en-ligne` sont lus ; toute autre option est refusée.
 """
 
 from __future__ import annotations
@@ -20,11 +24,13 @@ import uvicorn
 HOTE_PAR_DEFAUT = "127.0.0.1"
 PORT_PAR_DEFAUT = 8000
 MESSAGE_ARGUMENTS = (
-    "Lancement refusé : seules les options « --host <adresse> » et « --port <1 à 65535> » sont acceptées."
+    "Lancement refusé : seules les options « --host <adresse> », « --port <1 à 65535> » "
+    "et « --exiger-en-ligne » (sans valeur) sont acceptées."
 )
 
 # Posé par `principal` avant `uvicorn.run` (un seul processus : `workers=1`, pas de rechargement), lu par `create_app`.
 PAR_LE_LANCEUR = False
+EN_LIGNE_EXIGE = False
 
 
 class _Analyseur(argparse.ArgumentParser):
@@ -46,13 +52,15 @@ def _port(valeur: str) -> int:
 
 def principal(argv: Sequence[str] | None = None) -> None:
     """Démarre le serveur ; `argv` vaut par défaut les arguments de la ligne de commande."""
-    global PAR_LE_LANCEUR
+    global PAR_LE_LANCEUR, EN_LIGNE_EXIGE
     analyseur = _Analyseur(add_help=False, allow_abbrev=False)
     analyseur.add_argument("--host", type=_hote, default=HOTE_PAR_DEFAUT)
     analyseur.add_argument("--port", type=_port, default=PORT_PAR_DEFAUT)
+    analyseur.add_argument("--exiger-en-ligne", action="store_true")
     options = analyseur.parse_args(argv)
 
     PAR_LE_LANCEUR = True
+    EN_LIGNE_EXIGE = options.exiger_en_ligne
     uvicorn.run(
         "app.main:create_app",
         factory=True,

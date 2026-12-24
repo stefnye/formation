@@ -36,4 +36,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import sys, urllib.request as u; r = u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8000/sante', timeout=4); sys.exit(0 if r.read() == b'ok' else 1)"]
 
 # Lanceur obligatoire en ligne : les options de sécurité d'uvicorn sont fixées dans app/lancement.py.
-CMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000"]
+# « --exiger-en-ligne » : l'image refuse de démarrer sans « application.en_ligne = true ».
+CMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000", "--exiger-en-ligne"]
