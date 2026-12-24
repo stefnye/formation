@@ -187,7 +187,8 @@ def _serveur(
     serveur = uvicorn.Server(
         uvicorn.Config(application, log_config=None, log_level="info", access_log=False, lifespan="on")
     )
-    # Le serveur est lancé comme en production avec `--no-access-log` (README). Sous pytest, le gestionnaire de
+    # Le serveur est lancé sans journal d'accès d'uvicorn, comme par le lanceur `python -m app` (`app/lancement.py` :
+    # `access_log=False` ; `app/main.py` appelle `neutraliser_journal_uvicorn`). Sous pytest, le gestionnaire de
     # capture s'attache aussi à `uvicorn.access` (propagate désactivé), ce qui fait croire à uvicorn qu'il a un
     # gestionnaire : le journal d'accès du serveur, qui écrit le jeton `/e/{jeton}`, serait alors actif. On le
     # désactive donc explicitement (le journal applicatif `emargement.acces` masque le jeton).
