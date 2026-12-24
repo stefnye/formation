@@ -183,7 +183,7 @@ def test_origine_publique_acceptee(navigateur_normal, outils, configuration):
 
 
 # --- jeton signé public de l'émargement (E8) ---
-from datetime import datetime, timedelta, timezone  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402 - import propre à la section E8, gardé avec ses tests
 
 JETON_QR = "Q" * 43
 MAINTENANT = datetime(2027, 1, 11, 8, 30, tzinfo=timezone.utc)

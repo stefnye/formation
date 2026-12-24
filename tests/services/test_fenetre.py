@@ -15,7 +15,7 @@ def test_bornes_hiver(tolerance):
     assert debut == datetime(2027, 1, 11, 8, 0, tzinfo=UTC)  # Paris = UTC+1
     assert fin == debut + timedelta(minutes=60 + tolerance)
     seconde = timedelta(seconds=1)
-    ouvert = lambda t: fenetre.qr_ouvert(date(2027, 1, 11), "09:00", tolerance, t)  # noqa: E731
+    ouvert = lambda t: fenetre.qr_ouvert(date(2027, 1, 11), "09:00", tolerance, t)  # noqa: E731 - raccourci local, seul l'instant varie entre les assertions
     assert not ouvert(debut - seconde)
     assert ouvert(debut)
     assert ouvert(fin - seconde)
@@ -93,7 +93,7 @@ def test_plage_assistee_un_jour_ulterieur_de_la_formation():
 
 def test_plage_assistee_date_fin_23h59m59_ouverte_lendemain_00h00_fermee():
     # Hiver : 12/01 23:59:59 Paris = 22:59:59 UTC ; minuit Paris le 13/01 = 23:00 UTC.
-    ouverte = lambda t: _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), t)  # noqa: E731
+    ouverte = lambda t: _plage_ouverte(date(2027, 1, 11), "09:00", date(2027, 1, 12), t)  # noqa: E731 - raccourci local, seul l'instant varie entre les assertions
     assert ouverte(datetime(2027, 1, 12, 22, 59, 59, tzinfo=UTC))
     assert not ouverte(datetime(2027, 1, 12, 23, 0, 0, tzinfo=UTC))
     assert not ouverte(datetime(2027, 1, 13, 10, 0, tzinfo=UTC))

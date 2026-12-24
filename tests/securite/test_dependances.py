@@ -209,7 +209,7 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
     def formateur_sans_csrf(contexte: Contexte = Depends(formateur_requis)):
         return {"ok": True}
 
-    cle_reelle = lambda request: request.app.state.configuration.cle_secrete  # noqa: E731
+    cle_reelle = lambda request: request.app.state.configuration.cle_secrete  # noqa: E731 - fournisseur de clé d'une ligne, local au test
     cas = {
         "/e/ sans CSRF": ("/e/{jeton}/essai-nu", sans_rien),
         "/e/ résultat ignoré": ("/e/{jeton}/essai-ignore/{candidat_id}", ignore_le_resultat),

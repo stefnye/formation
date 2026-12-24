@@ -239,8 +239,8 @@ def test_page_403_feuille_autorisee_par_sa_propre_csp(c):
 
 # --- C9 : page 413 des envois d'image (logo, cachet) : message et lien de retour ---
 
-from app.securite.entetes import CHEMINS_ENVOI_IMAGE, MESSAGE_IMAGE_TROP_LOURDE  # noqa: E402
-from app.services import images_entete  # noqa: E402
+from app.securite.entetes import CHEMINS_ENVOI_IMAGE, MESSAGE_IMAGE_TROP_LOURDE  # noqa: E402 - import propre à la section C9, gardé avec ses tests
+from app.services import images_entete  # noqa: E402 - import propre à la section C9, gardé avec ses tests
 
 DEBUT_PAGE = (
     '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'

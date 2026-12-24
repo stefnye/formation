@@ -657,7 +657,7 @@ def test_seul_le_premier_app1_exif_fournit_l_orientation():
     def app1(charge: bytes) -> bytes:
         return b"\xff\xe1" + struct.pack(">H", len(charge) + 2) + charge
 
-    tiff = lambda v: (b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00" + struct.pack("<H", v) + b"\x00\x00\x00\x00\x00\x00")  # noqa: E731
+    tiff = lambda v: (b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00" + struct.pack("<H", v) + b"\x00\x00\x00\x00\x00\x00")  # noqa: E731 - fabrique locale d'un TIFF où seule l'orientation varie
     base = jpeg((64, 48))
     xmp = app1(b"http://ns.adobe.com/xap/1.0/\x00<x/>")
     deux = base[:2] + xmp + app1(b"Exif\x00\x00" + tiff(3)) + app1(b"Exif\x00\x00" + tiff(8)) + base[2:]
