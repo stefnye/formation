@@ -4291,3 +4291,7 @@ Ce que le formateur prépare : le serveur (dans l'UE, architecture connue ; amd6
 
 - **Précision de la règle des rapports de tests** : ajouter « … `-rs` au minimum ; un script de mutation ou un rapport qui doit nommer les échecs emploie `-rfEs` (un `-r` remplace le `fE` par défaut de pytest : `-rs` seul n'affiche plus les lignes `FAILED` ni `ERROR`). → M16, R7i. »
 - **L17** (section « Conventions de code ») : « Un tableau de messages du README (code, texte, que faire) nomme pour chaque texte la condition qui le produit et le composant qui répond (middleware, route, frontal), relevés dans le code, ordre des middlewares compris ; un essai rejoue chaque ligne. → M10b (E2, E3) : un 413 au-delà de 512 Kio servi par le middleware extérieur avant la salle d'attente, un 403 du jeton de formulaire distinct de celui de l'origine ; R7i : la ligne M15 du §7 restée aux valeurs d'avant la vague C. »
+
+### 15.30 Accord du formateur sur R7i (2026-12-25)
+
+Réponse du formateur : « Oui pour tout ». Règle L17 et précision de la règle des rapports (`-rfEs` pour les scripts de mutation) ajoutées à CLAUDE.md. M7c-2 accordée (README seul, textes du §15.29.3, relecture du diff seul par Opus), puis M11 avec le formateur.
