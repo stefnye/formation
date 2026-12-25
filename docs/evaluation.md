@@ -449,3 +449,111 @@ Jeton : `secrets.token_urlsafe(32)` (43 caractères) ; identifiant de réponse :
 ### 8.8 Réponses du formateur à EV0 (2026-12-25)
 
 Réponse du formateur : « Oui ». E1, E2 et E3 (§8.2) appliqués à `CLAUDE.md` par la session principale, datés du 2026-12-25. Bouton « Clore et voir les résultats » en fin de fenêtre sans clôture (D3) : accepté. Reprise de M11 sur la v1 : étiquette Git `v1` posée sur 445b53b dans le dépôt local de la session ; l'envoi de l'étiquette sur GitHub est refusé (HTTP 403 : seule la branche de travail est accessible en écriture). La référence de la v1 est donc le commit 445b53b, cité ici ; le formateur peut poser l'étiquette lui-même (`git tag -a v1 445b53b` puis `git push origin v1`). Lancement d'EV1 et H15 en parallèle (consignes du §8.6). Rappel D6 au formateur à la livraison d'EV1 (copie de la base du Mac avant le premier lancement, supprimée à la fin du sprint).
+
+---
+
+## 9. Relecture R8a (opus-architecte, 2026-12-25 ; EV1 = f3a7c70, H15 = 86b3ad1, HEAD 9a9b335, arbre propre)
+
+### 9.1 Méthode
+
+- Copie `cp -a` du dépôt dans le scratchpad (`r8a/copie`), vérifiée **par la commande qui joue les tests** : un fichier témoin `verif_copie_test.py` (hors `tests/`, dans la copie seulement) est passé en tête de chaque `python -m pytest -rfEs` et affirme que `app.__file__` est dans la copie ; le script s'arrête s'il échoue ou n'a pas écrit son marqueur. Remise à zéro par `git checkout -- .` **dans la copie** avant chaque mutation ; chaque chaîne remplacée est comptée (le script s'arrête si elle n'apparaît pas exactement le nombre de fois prévu). → Règles « Les mutations de contrôle se rejouent uniquement sur une copie hors dépôt » et « Tout commit se fait par chemins explicites » (partie copie de mutation).
+- Témoin non muté joué d'abord à chaque lot : 110 passés (lots EV1), 193 passés (lot H15), et, avec `test_limitation.py`, 1 échec attendu (le blocage, §9.5). Dernier commit vérifié : **9a9b335**.
+- Suite complète sur l'arbre (`.venv/bin/python -m pytest -rs`) : **3089 passés, 13 sautés, 1 échec** (`tests/securite/test_limitation.py:760`, `assert 4 == 3`), identique au rapport d'EV1. Sautés : 12 tests navigateur WebKit et Firefox (« NON VÉRIFIÉ : … indisponible », les tests Chromium ont tourné), 1 `tests/test_docker.py:764` (ni Caddy ni son image) ; aucun n'est compté comme vert.
+
+### 9.2 EV1 au regard de la fiche (§8.3 à §8.6)
+
+| Point | Constat | Verdict |
+|---|---|---|
+| Schéma n° 4 (§2.2, §8.3) | `MIGRATIONS[4]` sans `IF NOT EXISTS`, mêmes tables en fin de `schema.sql` avec `IF NOT EXISTS`, en-tête « version 4 », textes identiques au §2.2 (commentaires mis à part) ; `VERSION_SCHEMA = 4` et son test de valeur | conforme |
+| Trois chemins | base neuve, 1 → 4, 3 → 4 par `tests/donnees/schema_v3.sql` ; `_structure` **et** texte SQL complet des tables d'évaluation (les `CHECK`, que les `PRAGMA` ne montrent pas) comparés ; insertions invalides et valides rejouées sur les trois bases, témoins d'abord ; migration 3 → 4 qui conserve formation, candidat, émargement, appareil reconnu, déclencheur actif ; échec de la migration n° 4 → tout annulé, version restée 3 | conforme ; `schema_v3.sql` identique à `git show 445b53b:app/schema.sql` (`diff` rejoué par R8a ; contenu contrôlé par `test_le_fichier_de_reference_v3_est_bien_la_version_3`) |
+| Modèle (§8.4, D4) | une seule `db.transaction()` (`BEGIN IMMEDIATE`) : relecture par jeton, `close_le IS NULL`, appartenance du candidat, participation puis réponse ; `IntegrityError` de la participation → `DEJA_REPONDU`, instruction annulée par SQLite, transaction vide validée (rien d'écrit, tables entières comparées) ; `CHECK` violé par la réponse → exception, tout annulé ; SQL paramétré seulement | conforme. M37 dit « conflit → `ROLLBACK` » : l'effet (rien d'écrit) est le même, la forme n'a pas à changer |
+| Non-rattachement (M39) | aucune colonne de candidat ni de date, aucune clé vers `candidats`, `WITHOUT ROWID` sur les deux tables, clé de 16 octets aléatoires, `lister_reponses` en `ORDER BY id` (espion), garde AST | conforme |
+| `repr` | jeton, `suite_precision`, `remarques`, `id` masqués (`field(repr=False)`) | conforme (règle « Tout objet portant un secret, une empreinte ou une donnée personnelle masque ces champs ») |
+| `TABLES_SURVEILLEES` (D11) | trois tables ajoutées ; `TABLES_NON_SURVEILLEES` avec une raison par table ; test « toute table déclarée, aucune déclaration périmée » et témoin fautif en fonction pure | conforme |
+| Routeurs vides (D7) | deux `APIRouter()` sans route, inclus une fois ; `ROUTES_ATTENDUES` reste à 45 | conforme |
+| Constantes de test (D13) | `REMARQUE_TEST`, `PRECISION_TEST` (accents compris) dans `INTERDITS_DANS_LES_JOURNAUX` | conforme |
+
+Écarts signalés par l'agent :
+- **Tailles de jeton en dur (`token_urlsafe(32)`, `token_bytes(16)`)** : **acceptées**. → La garde `tests/securite/test_aleatoire.py` n'admet qu'un littéral (un nom de constante serait refusé comme taille inconnue) ; c'est la forme de `app/services/qr.py` et `app/securite/sessions.py`, et le `CHECK (length(jeton) = 43)` et `length(id) = 16` de la base tuent toute autre taille.
+- **Docstring du modèle sans les noms des deux tables** : **acceptée, limite écrite ici**. → La garde « aucune requête ne nomme les deux tables » lit toute chaîne du source, docstrings comprises ; une phrase qui les nomme ensemble serait refusée. Cette fausse alarme est sans risque (la documentation vit dans `docs/`) ; la garde n'a pas à apprendre à distinguer une docstring d'une requête.
+
+### 9.3 Mutations (copie `r8a/copie`, `python -m pytest -rfEs`, cibles : `tests/test_db.py`, `tests/modeles/test_evaluations.py`, `tests/securite/test_evaluation_garde.py`, les deux tests de `TABLES_SURVEILLEES` de `tests/test_main.py`)
+
+| Mutation | Résultat | Tuée par (exemples) |
+|---|---|---|
+| m1a participation insérée après la réponse | tuée (2) | `test_second_envoi_refuse_table_entiere_inchangee_et_temoin_second_candidat`, `test_vingt_envois_simultanes_du_meme_candidat` |
+| m1b participation validée dans une transaction séparée | tuée (3) | `test_reponse_refusee_par_la_base_aucune_participation[*]` |
+| m2 clé primaire de la participation retirée (deux chemins) | tuée (8) | `test_aucun_rowid[*-participations]`, `test_vingt_envois…`, `test_les_deux_chemins…` |
+| m3 `candidat_id` ajoutée aux réponses (deux chemins) | tuée (3) | `test_colonnes_des_reponses_et_des_participations_sans_candidat_ni_date[*]` |
+| m4 `WITHOUT ROWID` retiré des réponses ; m4b des participations | tuées (3 et 3) | `test_aucun_rowid[*]` |
+| m5 `CHECK` de `note_h` changé dans `schema.sql` seul ; m5b dans `MIGRATIONS[4]` seul | tuées (13 et 1) | `test_les_deux_chemins_aboutissent_au_meme_schema_et_aux_memes_contraintes` |
+| m6 `close_le` lu avant la transaction ; m6b non contrôlé | tuées (2 et 2) | `test_cloture_entre_le_controle_de_la_route_et_l_insertion`, `test_regeneration_entre_le_controle_et_l_insertion`, `test_jeton_inconnu_et_evaluation_close` |
+| m7a à m7d `repr` non masqué (remarques, jeton, id, précision) | tuées (1 chacune) | `test_repr_sans_jeton_ni_texte_libre_ni_identifiant` |
+| m9 une table retirée de `TABLES_SURVEILLEES` | tuée | `test_toute_table_est_surveillee_ou_exemptee_avec_une_raison` |
+| m10 clé composite remplacée par `REFERENCES candidats(id)` ; m10b appartenance non vérifiée par le modèle | tuées (1 et 2) | `test_les_deux_chemins…` (participation `(101, 202)`) ; `test_candidat_etranger_a_la_formation[*]` |
+| o1 `ORDER BY id` retiré | tuée | `test_les_reponses_sortent_dans_l_ordre_des_cles_pas_d_insertion` (espion) |
+| o2 suppression sans filtre de formation ; o3 régénération après clôture ; o4 clôture qui remplace la date ; o5 `preparer` qui remplace le jeton | tuées | `test_nombre_liste_et_suppression_filtres_par_formation`, `test_regenerer_refuse_une_evaluation_absente_ou_close`, `test_clore_garde_la_premiere_date`, `test_preparer_cree_un_jeton…` |
+| o6 cascade évaluation → réponses retirée ; o7 cascade candidat → participation retirée | tuées (3 et 3) | `test_cascade_formation_vers_evaluation_participations_et_reponses[*]`, `test_suppression_d_un_candidat_retire_la_participation_pas_la_reponse[*]` |
+| o8 index absent de la seule migration ; o9 `CHECK` « au moins une réponse » retiré ; o10 `note_j` oubliée du `coalesce` ; o12 `MIGRATIONS[4]` vide (tables en n° 5) | tuées | `test_les_deux_chemins…`, `test_valeur_de_la_version_du_schema_et_migrations_continues` |
+| **o11** `except sqlite3.IntegrityError` élargi à `sqlite3.Error` | **survivante, acceptée** | → Sous `BEGIN IMMEDIATE`, le verrou est déjà pris : l'`INSERT` de la participation ne peut plus échouer pour verrou ; seules restent des erreurs d'entrée-sortie (disque plein), qui afficheraient « déjà répondu » au lieu d'une erreur 500, sans rien écrire. Aucun effet de sécurité ; non gardée |
+| a1 un autre module de `app/` écrit dans `reponses_evaluation` ; a3 le même par f-chaîne d'une constante | tuées | `test_seul_le_modele_ecrit_dans_les_trois_tables` |
+| a2 requête du modèle qui joint participations et réponses | tuée | `test_aucune_requete_ne_nomme_participations_et_reponses` |
+| a4 insertion de réponse dont le texte nomme une date (`recu_le`) | tuée | `test_l_insertion_d_une_reponse_ne_designe_ni_candidat_ni_date` |
+| m8 garde AST, une branche à la fois (g1 à g18 : `REPLACE`, `UPDATE OR`, `INSERT OR`, préfixe `main.`, crochet, branches `Name`, `BinOp`, `JoinedStr`, `format`, arguments nommés, `candidat`, `_le`, `date`, `instant`, `REPLACE` de l'insertion, `IGNORECASE`, découpage sur `;`, protection circulaire) | **18 tuées sur 18**, chacune par le test de témoins de sa branche | `test_chaque_verbe…`, `test_chaque_construction_fixe…`, `test_l_insertion_rattachable…`, `test_la_requete_croisee…` |
+| g20 repère `?` d'une f-chaîne remplacé par une chaîne vide (survivante signalée par l'agent) | **survivante, équivalente en pratique** | → Les deux formes ne diffèrent que pour un nom de table collé à une valeur inconnue (`f"DELETE FROM evaluations{x}_y"`), c'est-à-dire du SQL construit, que la garde M6 (`tests/securite/test_sql_parametre.py`) refuse déjà |
+| g19 assertion du parcours restreinte au modèle | survivante, **non pertinente** | → Mutation de l'assertion elle-même ; le parcours est gardé par `len(fichiers) >= 20` et par a1, a3 (un vrai module fautif est vu) |
+
+### 9.4 Menaces (`docs/conception.md` §7, colonne « Test(s) associé(s) »)
+
+Parties d'EV1 retrouvées dans la suite : **M37** (`tests/modeles/test_evaluations.py` : second envoi, 20 fils, atomicité `CHECK`, insertion directe, témoin deux candidats) ; **M39** (`tests/test_db.py` : colonnes, aucune clé vers `candidats`, `SELECT rowid` refusé ; `tests/modeles/test_evaluations.py` : ordre des clés ; `tests/securite/test_evaluation_garde.py`) ; **M43** (`tests/modeles/test_evaluations.py` : clôture entre le contrôle et l'insertion). Les autres tests de M37 à M47 appartiennent à EV2 à EV6 et T13 (fichiers pas encore créés : attendus, non manquants). Menace M6 : aucune requête nouvelle construite (le modèle n'a que des littéraux), garde M6 verte. **Aucune menace ne change : §7 non modifié.**
+
+### 9.5 Blocage d'EV1 (`tests/securite/test_limitation.py:759-763`) : tâche EV1b
+
+Décision : **la proposition de l'agent est retenue**, étendue à la ligne de même nature de `tests/test_db.py`. → Le test vise « la migration n° 3 d'une base existante (v2) » : c'est le `_forme` (table, clés, déclencheur) comparé à la base neuve et l'appareil reconnu qui le gardent, pas le numéro de la version courante, déjà fixé par `test_valeur_de_la_version_du_schema_et_migrations_continues`. Vérifié sur copie : correction seule → vert (b0) ; correction + déclencheur retiré de `MIGRATIONS[3]` → `test_migration_3_d_une_base_existante` échoue encore (b1), comme sans la correction (b2).
+
+**Tâche EV1b — sonnet-developpeur** (fichiers de tests de sécurité : pas Haiku) ; **fichiers** : `tests/securite/test_limitation.py`, `tests/test_db.py`, et seulement eux.
+1. `tests/securite/test_limitation.py`, `test_migration_3_d_une_base_existante` : supprimer `assert db.VERSION_SCHEMA == 3` (ligne 760) ; ligne 763 : `== db.VERSION_SCHEMA`. Rien d'autre (la ligne 779, `== 2` après une migration annulée, reste : elle ne dépend pas de la version courante).
+2. `tests/test_db.py`, `test_migration_v3_vers_4_conserve_les_donnees_et_le_declencheur` : `assert … user_version … == 4` → `== db.VERSION_SCHEMA` (même raison : la migration n° 5 le casserait) ; `test_echec_de_la_migration_4_annule_tout` garde son `== 3` (la base reste en n° 3).
+3. Critère : suite complète `-rs` **sans échec** (citer exécutés, sautés) ; dans `tests/`, `grep -rnE "VERSION_SCHEMA == [0-9]|user_version\"\)\.fetchone\(\)\[0\] == [0-9]"` ne renvoie que le test de valeur et des versions de bases restées en arrière (lister chaque ligne et sa raison dans le rapport) ; mutation sur copie (`-rfEs`, témoin d'abord) : déclencheur retiré de `MIGRATIONS[3]` → `test_migration_3_d_une_base_existante` échoue.
+4. Commit : `git add tests/securite/test_limitation.py tests/test_db.py` puis `git commit -m "EV1b : version courante du schéma suivie par les tests de migration" -- tests/securite/test_limitation.py tests/test_db.py`.
+
+### 9.6 H15 (86b3ad1)
+
+- Texte du premier paragraphe **identique au §3.5** (comparé par programme) ; deux lignes d'identité **identiques** à celles de `_mention_information.html` (mêmes variables, mêmes libellés, autoescape) ; ni lien, ni script, ni image, ni formulaire. Conforme aux règles RGPD « Une mention d'information propre à l'évaluation est affichée en tête du questionnaire » et « Le nom du formateur, l'organisme et le contact … sont aussi affichés aux candidats sous la mention ». Le partiel n'est inclus nulle part (EV3 l'inclura).
+- Tests : texte exact, une occurrence, balises Jinja dans l'ordre, interdits, rendu échappé, identité absente ; garde à témoins h1 à h3. Mutations rejouées sur le gabarit (copie, `-rfEs`, témoin : 193 passés) : h1 (« 5 ans » → « 3 ans »), h1b (virgule retirée), h2 (lien), h2b (script), h3 et h3b (chaque ligne d'identité), h4 (`|safe`), h5 (libellé d'identité changé) : **toutes tuées**.
+- CSS : classes sobres, cibles de 44 px, `flex-wrap`, `overflow-wrap: anywhere`, sens porté par le texte du bandeau. **Rendu à 320 px renvoyé à T13** → ces classes ne sont employées par aucune page avant EV3 et EV4 ; une page fabriquée pour l'essai ne prouverait rien sur les vraies. Précision du critère de T13 : sur le questionnaire, la synthèse et une fiche, à 320 px, `document.documentElement.scrollWidth <= 320` et chaque libellé de `.echelle` d'au moins 44 × 44 px. **H15 acceptée.**
+
+### 9.7 Feu vert
+
+- **EV1 acceptée** (sous réserve d'EV1b, qui ne touche que des tests). **H15 acceptée.**
+- Ordonnancement (§6.3, étape 4 révisée) : **EV1b d'abord, puis EV2 ∥ EV7**. → EV1b est courte ; partir d'une suite verte évite qu'un échec nouveau d'EV2 ou d'EV7 se cache derrière l'échec connu. EV1b ne partage aucun fichier avec EV2 ni EV7 ; EV2 et EV7 restent disjoints entre eux (`app/services/evaluation.py`, `app/services/fenetre.py`, `tests/services/test_evaluation.py`, `tests/services/test_fenetre.py` contre `tests/services/test_purge.py`).
+- Rappel **D6** au formateur (inchangé) : copie de la base du Mac avant le premier lancement d'un commit qui contient EV1, supprimée à la fin du sprint.
+
+**Consigne EV2 (sonnet-developpeur), à lancer après EV1b**
+
+> Tâche EV2 du sprint Évaluation (projet `/home/user/formation`, branche `claude/eloquent-hypatia-dcynbl`). Lis `CLAUDE.md`, `docs/organisation.md`, puis `docs/evaluation.md` §1.2 à §1.4, §6.2 (ligne EV2), §8.4, §8.5 (e1 à e8) et §9, et le §7 de `docs/conception.md` (M40, M43). EV7 travaille en même temps sur `tests/services/test_purge.py` ; ne touche pas à ce fichier.
+>
+> **Fichiers (et seulement eux)** : `app/services/evaluation.py` (nouveau), `app/services/fenetre.py`, `tests/services/test_evaluation.py` (nouveau), `tests/services/test_fenetre.py`. Tout autre fichier : arrêt et signalement dans `docs/blocages.md` avant.
+>
+> **À faire** :
+> 1. `QUESTIONNAIRE_V1` : seule source des codes, libellés et ordres du §1.4 (blocs, questions, échelles, « Sans objet » pour H à J seulement), employée ensuite par la page, la synthèse, le PDF et le CSV.
+> 2. `valider(champs: list[tuple[str, str]]) -> Validation` (paires de `form.multi_items()` ; la route retirera ses propres champs, candidat et jeton de formulaire, avant l'appel). `Validation` (dataclass figée) : `reponse: ReponseEvaluation | None`, `erreurs: dict[str, str]` (message par champ, qui dit quoi corriger), `valeurs: dict[str, str]` (saisie conservée, `field(repr=False)`). Champ inconnu ou répété → erreur générale, `reponse` à `None`. Valeurs : absent ou vide = sans réponse ; `suite` ∈ {`oui`, `non`} ; `satisfaction`, `note_a` à `note_g` ∈ « 1 » à « 5 » ; `note_h` à `note_j` ∈ « 0 » (Sans objet) à « 5 » ; toute autre valeur → erreur du champ. Textes : NFC, puis `\r\n` → `\n`, puis longueur (500, 2 000), puis refus des caractères C0 et C1 sauf `\n` et des caractères de direction U+202A à U+202E et U+2066 à U+2069 ; précision sans `suite` → erreur (« Choisissez Oui ou Non avant de préciser ») ; aucune réponse → erreur générale. Aucune exception sur une entrée arbitraire (jeu de chaînes hostiles : octets nuls, substituts isolés, 1 Mio, U+202E, `\r` seul).
+> 3. `synthese(reponses: list[ReponseEnregistree]) -> Synthese` : répartition par valeur de chaque question, nombre de réponses exprimées, taux de satisfaction = réponses 4 et 5 sur les réponses exprimées (« Sans objet » et sans réponse exclus), moyenne en indication (mêmes exclusions), textes de `suite_precision` et `remarques` triés par `(casefold(), texte)`, indépendants de l'ordre reçu.
+> 4. `app/services/fenetre.py` : `evaluation_ouverte(evaluation, formation, derniere_demi_journee, maintenant) -> bool` : `False` si `evaluation` est `None` ou close, ou s'il n'y a aucune demi-journée ; sinon `debut <= maintenant < fin` avec `debut` = `_debut_utc` de la dernière demi-journée et `fin` = lendemain de `formation.date_fin` à 00:00 (Paris), comme `plage_assistee` ; `maintenant` sans fuseau → `ValueError`. Ajoute `derniere_demi_journee(demi_journees)` (début le plus tardif, `_debut_utc`) si la route en a besoin. Ne modifie aucune fonction existante.
+> 5. Tests : bornes de M43 (1 s avant le début → fermé ; début → ouvert ; `date_fin` 23:59:59 Paris → ouvert ; lendemain 00:00 → fermé ; close → fermé ; aucune demi-journée → fermé ; changement d'heure de mars et d'octobre) ; M40 (chaque caractère refusé seul, 500/501 et 2 000/2 001, 2 000 caractères avec des `\r\n` acceptés, valeurs conservées et non normalisées dans `valeurs`) ; synthèse (taux sans « Sans objet » ni niveau 3, moyenne, tri, ordre d'entrée inversé → même synthèse).
+>
+> **Contrôles avant de rendre** : suite complète `.venv/bin/python -m pytest -rs` (citer exécutés, réussis, sautés) ; mutations e1 à e8 sur copie hors dépôt (`cp -a` dans le scratchpad, vérification de `app.__file__` par la commande même qui joue les tests, témoin non muté d'abord, `python -m pytest -rfEs`) : citer tuées et survivantes. Commit : `git add <tes 4 fichiers>` puis `git commit -m "EV2 : questionnaire, validation, fenêtre et synthèse de l'évaluation" -- <tes 4 fichiers>`.
+
+**Consigne EV7 (sonnet-developpeur), à lancer après EV1b, en parallèle d'EV2**
+
+> Tâche EV7 du sprint Évaluation (projet `/home/user/formation`, branche `claude/eloquent-hypatia-dcynbl`). Lis `CLAUDE.md`, `docs/organisation.md`, puis `docs/evaluation.md` §2.3, §6.2 (ligne EV7), §8.5 (p1, p2) et §9, le §7 de `docs/conception.md` (M19, M33 à M35, M41) et `tests/services/test_purge.py` en entier. EV2 travaille en même temps sur `app/services/` et deux autres fichiers de `tests/services/` ; ne touche pas aux siens.
+>
+> **Fichier (et seulement lui)** : `tests/services/test_purge.py`. Si `app/services/purge.py`, la garde de purge (`tests/securite/test_purge_garde.py`) ou une fixture partagée doit changer : arrêt et signalement dans `docs/blocages.md` avant.
+>
+> **À faire** : pour une formation échue avec évaluation préparée, une participation et une réponse dont `remarques` et `suite_precision` portent des marqueurs distinctifs (écrits par `app.modeles.evaluations`, pas par SQL direct) : (1) après `purger`, lignes absentes des trois tables (tables entières) ; (2) marqueurs absents du fichier principal **et** du WAL, avec une **connexion voisine ouverte** pendant la purge (règle « Un test qui vise un effet différé … se place dans la condition où rien d'autre ne le produit ») ; (3) témoin : une formation non échue garde son évaluation, sa participation, sa réponse et leurs octets ; (4) une réponse restée après la suppression de son candidat part aussi avec la formation.
+>
+> **Contrôles avant de rendre** : suite complète `-rs` (citer exécutés, réussis, sautés) ; sur copie hors dépôt (vérifiée comme ci-dessus, témoin d'abord, `-rfEs`) : p1 (`ON DELETE CASCADE` retiré de `reponses_evaluation` dans les deux chemins) et p2 (point de contrôle de la purge retiré) doivent faire échouer au moins un test nommé ; citer aussi l'essai sans connexion voisine (attendu : p2 survit, ce qui justifie la voisine). Commit : `git add tests/services/test_purge.py` puis `git commit -m "EV7 : purge de l'évaluation avec la formation" -- tests/services/test_purge.py`.
+
+### 9.8 Règle proposée (pour accord du formateur, **non ajoutée** à `CLAUDE.md`)
+
+**L18** (`docs/retours.md`, R8a) : « Une fiche qui change une valeur figée par des tests (version du schéma, nombre de routes, constante de sécurité) liste tous les fichiers de tests qui la nomment, relevés par recherche dans `tests/` (pour une migration : `VERSION_SCHEMA` et `user_version`) ; hors du test de valeur, un test suit la constante au lieu de recopier sa valeur. → M9 puis EV1 : version du schéma figée hors de la liste de la tâche, suite rouge à la livraison. »
