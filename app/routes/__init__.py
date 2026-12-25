@@ -29,6 +29,8 @@ def enregistrer(app: FastAPI) -> None:
         candidats,
         demi_journees,
         emargements,
+        evaluation_formateur,
+        evaluation_publique,
         exports,
         formations,
         kiosque,
@@ -47,3 +49,5 @@ def enregistrer(app: FastAPI) -> None:
     app.include_router(exports.routeur)
     app.include_router(parametres.routeur)
     app.include_router(public.routeur)
+    app.include_router(evaluation_formateur.routeur)
+    app.include_router(evaluation_publique.routeur)

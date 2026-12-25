@@ -104,6 +104,9 @@ PRENOM_PURGE_TEST = "Prenom-Purge-Test"
 FORMATION_RAPPEL_TEST = "Formation-Rappel-Test"  # noms des formations du bandeau de rappel (P3b)
 MARQUEUR_PURGE_OCTETS = "MARQUEUR-PURGE-OCTETS"
 JETON_APPAREIL_FAUX_TEST = "jeton-appareil-inconnu-test"
+# Évaluation (version 2) : textes libres distinctifs, avec accents, jamais journalisés.
+REMARQUE_TEST = "Remarque-distinctive-évaluation : très bien, à refaire"
+PRECISION_TEST = "Précision-distinctive-évaluation : un module avancé"
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -152,6 +155,8 @@ INTERDITS_DANS_LES_JOURNAUX = (
     # caractères, sont détectés par MOTIF_JETON_43).
     JETON_APPAREIL_FAUX_TEST,
     "appareil:",  # préfixe des compteurs d'appareil (empreintes)
+    REMARQUE_TEST,
+    PRECISION_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

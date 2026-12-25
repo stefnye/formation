@@ -139,8 +139,39 @@ IDS_QUELCONQUES = {
 }
 IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
 TABLES_SURVEILLEES = (
-    "formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres", "images_entete"
+    "formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres", "images_entete",
+    "evaluations", "participations_evaluation", "reponses_evaluation",
 )
+# Toute autre table du schéma, avec la raison de son absence (D11) : les parcours la modifient légitimement.
+TABLES_NON_SURVEILLEES = {
+    "sessions": "l'ouverture d'une session et l'activité (dernière activité) l'écrivent à chaque requête",
+    "tentatives_connexion": "la limitation des tentatives y enregistre les essais de connexion",
+    "formateur": "compte unique, créé au démarrage et modifié par le changement de mot de passe",
+    "appareils_reconnus": "la connexion enregistre l'appareil reconnu du formateur",
+}
+
+
+def tables_non_declarees(tables, surveillees, non_surveillees) -> list[str]:
+    """Tables du schéma ni surveillées ni exemptées avec une raison écrite."""
+    return sorted(
+        t for t in tables
+        if t not in surveillees and not non_surveillees.get(t, "").strip()
+    )
+
+
+def test_toute_table_est_surveillee_ou_exemptee_avec_une_raison(connexion):
+    tables = [r[0] for r in connexion.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_'")]
+    assert "formations" in tables and "reponses_evaluation" in tables  # le parcours ne passe pas à vide
+    assert tables_non_declarees(tables, TABLES_SURVEILLEES, TABLES_NON_SURVEILLEES) == []
+    assert set(TABLES_SURVEILLEES).isdisjoint(TABLES_NON_SURVEILLEES)
+    assert set(TABLES_SURVEILLEES) | set(TABLES_NON_SURVEILLEES) == set(tables)  # aucune déclaration périmée
+
+
+def test_la_garde_des_tables_surveillees_voit_chaque_defaut():
+    assert tables_non_declarees(["a", "b"], ("a",), {"b": "raison"}) == []  # témoin
+    assert tables_non_declarees(["a", "nouvelle"], ("a",), {}) == ["nouvelle"]  # table non déclarée
+    assert tables_non_declarees(["a", "b"], ("a",), {"b": "  "}) == ["b"]  # exemption sans raison
 ACCES = {
     formateur_requis: "F",
     formateur_ou_changement_mdp: "M",

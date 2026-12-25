@@ -174,3 +174,11 @@ Format d'une entrée :
 - **Erreur exacte** : sans objet (documentation).
 - **Question précise** : quelle tâche corrige le §10.7 (et le lien du 408 des images, absent du §10.9) ?
 - **Résolu par** : Opus (R7i, 2026-12-25, sur 65208d9). Résolu par Opus : tâche **M7c-2** (haiku-assistant, `README.md` seul, avant M11), voir `docs/conception.md` §15.29.3 : §10.7 « Les réponses 503 du frontal (application arrêtée ou injoignable : page « Application momentanément indisponible », section 10.9) » ; §10.9 lignes 408 (lien « Retour aux paramètres » des images, cas des 3 formulaires argon2), 413 (condition exacte : la page de la salle de 64 à 512 Kio, la page générique au-delà, servie par `EntetesSecuriteMiddleware`, extérieur à la salle) et 403 (contrôle d'origine et jeton de formulaire). L'agent a eu raison de laisser le passage (L6) ; il devait aussi l'écrire ici avant de terminer.
+
+---
+
+- **Tâche** : EV1 (`docs/evaluation.md` §8.6), point hors liste : `tests/securite/test_limitation.py`, `test_migration_3_d_une_base_existante`, fige la version du schéma à 3 (lignes 760 et 763).
+- **Agent** : sonnet-developpeur (EV1) ; fichier non touché (hors liste) ; le reste de la tâche est livré. La suite complète porte donc un échec connu, ce seul test.
+- **Essais** : suite complète sur l'arbre (échec) ; sur copie hors dépôt, les deux `== 3` remplacés par `== 4` : le test passe, aucune autre assertion à changer.
+- **Erreur exacte** : `tests/securite/test_limitation.py:760: assert db.VERSION_SCHEMA == 3` puis `E  assert 4 == 3`.
+- **Question précise** : quelle tâche remplace ces deux valeurs (proposition : ligne 760 supprimée, la valeur étant déjà fixée par `tests/test_db.py`, et ligne 763 comparée à `db.VERSION_SCHEMA`) ?

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import Request
 
-VERSION_SCHEMA = 3
+VERSION_SCHEMA = 4
 SQLITE_MINIMALE = (3, 37, 0)  # tables STRICT
 _FICHIER_SCHEMA = Path(__file__).with_name("schema.sql")
 journal = logging.getLogger("emargement.db")
@@ -91,6 +91,46 @@ AFTER UPDATE OF mdp_env_hash ON formateur
 BEGIN
     DELETE FROM appareils_reconnus;
 END;
+""",
+    4: """
+CREATE TABLE evaluations (
+    formation_id          INTEGER PRIMARY KEY REFERENCES formations(id) ON DELETE CASCADE,
+    jeton                 TEXT NOT NULL UNIQUE CHECK (length(jeton) = 43),
+    version_questionnaire INTEGER NOT NULL CHECK (version_questionnaire = 1),
+    close_le              INTEGER CHECK (close_le IS NULL OR close_le > 0)
+) STRICT;
+CREATE TABLE participations_evaluation (
+    formation_id INTEGER NOT NULL REFERENCES evaluations(formation_id) ON DELETE CASCADE,
+    candidat_id  INTEGER NOT NULL,
+    PRIMARY KEY (formation_id, candidat_id),
+    FOREIGN KEY (formation_id, candidat_id)
+        REFERENCES candidats(formation_id, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TABLE reponses_evaluation (
+    id                    BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
+    formation_id          INTEGER NOT NULL REFERENCES evaluations(formation_id) ON DELETE CASCADE,
+    version_questionnaire INTEGER NOT NULL CHECK (version_questionnaire = 1),
+    suite                 TEXT CHECK (suite IN ('oui', 'non')),
+    suite_precision       TEXT NOT NULL DEFAULT '' CHECK (length(suite_precision) <= 500),
+    satisfaction          INTEGER CHECK (satisfaction BETWEEN 1 AND 5),
+    note_a INTEGER CHECK (note_a BETWEEN 1 AND 5),
+    note_b INTEGER CHECK (note_b BETWEEN 1 AND 5),
+    note_c INTEGER CHECK (note_c BETWEEN 1 AND 5),
+    note_d INTEGER CHECK (note_d BETWEEN 1 AND 5),
+    note_e INTEGER CHECK (note_e BETWEEN 1 AND 5),
+    note_f INTEGER CHECK (note_f BETWEEN 1 AND 5),
+    note_g INTEGER CHECK (note_g BETWEEN 1 AND 5),
+    note_h INTEGER CHECK (note_h BETWEEN 0 AND 5),
+    note_i INTEGER CHECK (note_i BETWEEN 0 AND 5),
+    note_j INTEGER CHECK (note_j BETWEEN 0 AND 5),
+    remarques             TEXT NOT NULL DEFAULT '' CHECK (length(remarques) <= 2000),
+    CHECK (suite_precision = '' OR suite IS NOT NULL),
+    CHECK (suite IS NOT NULL OR suite_precision <> '' OR satisfaction IS NOT NULL
+           OR coalesce(note_a, note_b, note_c, note_d, note_e, note_f, note_g,
+                       note_h, note_i, note_j) IS NOT NULL
+           OR remarques <> '')
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_reponses_evaluation_formation ON reponses_evaluation(formation_id, id);
 """,
 }
 

@@ -58,7 +58,7 @@ def test_user_version(connexion):
 
 def test_valeur_de_la_version_du_schema_et_migrations_continues():
     # Valeur fixée ici : les autres tests suivent `db.VERSION_SCHEMA` et ne verraient pas un changement seul.
-    assert db.VERSION_SCHEMA == 3
+    assert db.VERSION_SCHEMA == 4
     assert sorted(db.MIGRATIONS) == list(range(2, db.VERSION_SCHEMA + 1))
 
 
@@ -348,7 +348,7 @@ def _insertions_invalides():
         (ins, ("logo", _png_stocke(), 0, 10)),
         (ins, ("logo", _png_stocke(), 10, 0)),
         (ins, ("logo", None, 10, 10)),
-    ]
+    ] + _evaluations_invalides()
 
 
 def _insertions_valides():
@@ -364,7 +364,113 @@ def _insertions_valides():
         ("UPDATE parametres SET cachet_sur_feuilles = ?", (1,)),
         (ins, ("logo", _png_stocke(8), 1, 1)),
         (ins, ("cachet", _png_stocke(1_200_000), 600, 600)),
+    ] + _evaluations_valides()
+
+
+# Évaluation (n° 4) : formations 101 et 102, candidats 201 (formation 101) et 202 (formation 102), évaluation
+# préparée pour la 101 seulement. Chaque cas refusé ne viole qu'une contrainte (le témoin voisin est admis).
+NOTES_1_5 = ("note_a", "note_b", "note_c", "note_d", "note_e", "note_f", "note_g")
+NOTES_0_5 = ("note_h", "note_i", "note_j")
+SQL_PARTICIPATION = "INSERT INTO participations_evaluation (formation_id, candidat_id) VALUES (?, ?)"
+SQL_EVALUATION = "INSERT INTO evaluations (formation_id, jeton, version_questionnaire, close_le) VALUES (?, ?, ?, ?)"
+
+
+def _preparer_evaluation(c):
+    for f, cand in ((101, 201), (102, 202)):
+        c.execute("INSERT INTO formations (id, nom, date_debut, date_fin) VALUES (?, 'E', '2026-01-05', '2026-01-09')", (f,))
+        c.execute("INSERT INTO candidats (id, formation_id, nom, prenom) VALUES (?, ?, 'N', 'P')", (cand, f))
+    c.execute(SQL_EVALUATION, (101, "j" * 43, 1, None))
+
+
+def _reponse(numero, **colonnes):
+    """INSERT d'une réponse : identifiant unique, `satisfaction` renseignée sauf si le cas dit autre chose."""
+    valeurs = {"id": numero.to_bytes(16, "big"), "formation_id": 101, "version_questionnaire": 1,
+               "satisfaction": 3} | colonnes
+    noms = ", ".join(valeurs)
+    marques = ", ".join("?" * len(valeurs))
+    return (f"INSERT INTO reponses_evaluation ({noms}) VALUES ({marques})", tuple(valeurs.values()))
+
+
+def _evaluations_invalides():
+    cas = [
+        _reponse(1001, id=b"x" * 15),
+        _reponse(1002, id=b"x" * 17),
+        _reponse(1003, id="x" * 16),  # TEXT
+        _reponse(1004, id=None),
+        _reponse(1005, formation_id=102),  # aucune évaluation pour la formation 102
+        _reponse(1006, version_questionnaire=2),
+        _reponse(1007, suite="peut-être"),
+        _reponse(1008, suite_precision="sans suite"),
+        _reponse(1009, satisfaction=None),  # aucune réponse
+        _reponse(1010, suite="oui", suite_precision="é" * 501),
+        _reponse(1011, remarques="é" * 2001),
+        _reponse(1012, satisfaction=0),
+        _reponse(1013, satisfaction=6),
+        (SQL_EVALUATION, (102, "k" * 42, 1, None)),
+        (SQL_EVALUATION, (102, "k" * 44, 1, None)),
+        (SQL_EVALUATION, (102, "k" * 43, 2, None)),
+        (SQL_EVALUATION, (102, "k" * 43, 1, 0)),
+        (SQL_EVALUATION, (102, "j" * 43, 1, None)),  # jeton déjà pris
+        (SQL_EVALUATION, (101, "m" * 43, 1, None)),  # seconde évaluation de la formation
+        (SQL_PARTICIPATION, (101, 202)),  # candidat d'une autre formation
+        (SQL_PARTICIPATION, (102, 202)),  # formation sans évaluation
+        (SQL_PARTICIPATION, (101, 999)),
+        (SQL_PARTICIPATION, (101, 201)),  # seconde participation (la première est dans les valides)
     ]
+    cas += [_reponse(1100 + i * 2 + j, **{n: v}) for i, n in enumerate(NOTES_1_5) for j, v in enumerate((0, 6))]
+    cas += [_reponse(1200 + i * 2 + j, **{n: v}) for i, n in enumerate(NOTES_0_5) for j, v in enumerate((-1, 6))]
+    return cas
+
+
+def _evaluations_valides():
+    cas = [
+        (SQL_PARTICIPATION, (101, 201)),
+        _reponse(1, suite="oui", suite_precision="é" * 500),
+        _reponse(2, suite="non", satisfaction=None),
+        _reponse(3, satisfaction=None, remarques="é" * 2000),
+        _reponse(4, satisfaction=1),
+        _reponse(5, satisfaction=5),
+        _reponse(6, satisfaction=None, note_j=0),  # « Sans objet » seul : une réponse
+    ]
+    cas += [_reponse(100 + i * 2 + j, satisfaction=None, **{n: v})
+            for i, n in enumerate(NOTES_1_5) for j, v in enumerate((1, 5))]
+    cas += [_reponse(200 + i * 2 + j, satisfaction=None, **{n: v})
+            for i, n in enumerate(NOTES_0_5) for j, v in enumerate((0, 5))]
+    return cas
+
+
+SCHEMA_V3 = Path(__file__).parent / "donnees" / "schema_v3.sql"  # copie exacte de `git show 445b53b:app/schema.sql`
+TABLES_EVALUATION = ("evaluations", "participations_evaluation", "reponses_evaluation")
+
+
+def _base_v3(chemin):
+    """Base telle que la version 1 en service l'a créée (`user_version = 3`)."""
+    c = db.connecter(chemin)
+    c.executescript(SCHEMA_V3.read_text(encoding="utf-8"))
+    c.execute("PRAGMA user_version = 3")
+    return c
+
+
+def _trois_bases(tmp_path):
+    neuve = db.connecter(tmp_path / "neuve.sqlite3")
+    db.initialiser_schema(neuve)
+    depuis_v1 = _base_v1(tmp_path / "v1.sqlite3")
+    db.initialiser_schema(depuis_v1)
+    depuis_v3 = _base_v3(tmp_path / "v3.sqlite3")
+    db.initialiser_schema(depuis_v3)
+    return {"neuve": neuve, "depuis_v1": depuis_v1, "depuis_v3": depuis_v3}
+
+
+def _sql_des_tables_d_evaluation(c):
+    """Texte complet (contraintes `CHECK` comprises, que les `PRAGMA` ne montrent pas)."""
+    objets = [
+        (r[0], _sql_normalise(r[1])) for r in c.execute(
+            "SELECT name, sql FROM sqlite_master WHERE tbl_name IN (?, ?, ?) AND sql IS NOT NULL ORDER BY name",
+            TABLES_EVALUATION,
+        )
+    ]
+    assert len(objets) == 4  # trois tables et un index
+    return objets
 
 
 def _refus(c, cas):
@@ -437,17 +543,19 @@ def test_migration_idempotente_et_donnees_des_autres_tables_conservees(tmp_path)
 
 
 def test_les_deux_chemins_aboutissent_au_meme_schema_et_aux_memes_contraintes(tmp_path):
-    neuve = db.connecter(tmp_path / "neuve.sqlite3")
-    db.initialiser_schema(neuve)
-    migree = _base_v1(tmp_path / "migree.sqlite3")
-    db.initialiser_schema(migree)
-    assert _structure(neuve) == _structure(migree)
-    cas = _insertions_invalides()
-    assert _refus(neuve, cas) == [True] * len(cas)
-    assert _refus(migree, cas) == [True] * len(cas)
-    valides = _insertions_valides()
-    assert _refus(neuve, valides) == [False] * len(valides)
-    assert _refus(migree, valides) == [False] * len(valides)
+    bases = _trois_bases(tmp_path)
+    neuve = bases["neuve"]
+    for c in bases.values():
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
+        assert _structure(c) == _structure(neuve)
+        assert _sql_des_tables_d_evaluation(c) == _sql_des_tables_d_evaluation(neuve)
+        _preparer_evaluation(c)
+    cas, valides = _insertions_invalides(), _insertions_valides()
+    for nom, c in bases.items():
+        # Témoins d'abord : sans eux, un refus pourrait venir d'une préparation ratée.
+        assert _refus(c, valides) == [False] * len(valides), nom
+        refus = _refus(c, cas)
+        assert [cas[i] for i, refuse in enumerate(refus) if not refuse] == [], nom
 
 
 def test_colonnes_de_parametres_dans_le_meme_ordre_par_les_deux_chemins(tmp_path):
@@ -652,3 +760,90 @@ def test_connecter_fixe_synchronous_full_meme_si_le_defaut_est_normal(tmp_path, 
         assert "PRAGMA synchronous = FULL" in instructions  # garde structurelle (la ligne figure bien dans connecter)
     finally:
         c.close()
+
+
+# --- Migration n° 4 : évaluation (EV1) ------------------------------------------------------------------------
+
+
+def test_le_fichier_de_reference_v3_est_bien_la_version_3(tmp_path):
+    c = _base_v3(tmp_path / "v3.sqlite3")
+    noms = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
+    assert "appareils_reconnus" in noms and "oubli_appareils_apres_reinitialisation" in noms
+    assert noms.isdisjoint(TABLES_EVALUATION)
+
+
+def test_migration_v3_vers_4_conserve_les_donnees_et_le_declencheur(tmp_path):
+    c = _base_v3(tmp_path / "v3.sqlite3")
+    f = _formation(c)
+    cand = _candidat(c, f)
+    _emarge(c, f, _dj(c, f), cand)
+    c.execute(
+        "INSERT INTO formateur (id, identifiant, mot_de_passe_hash, mdp_env_hash) VALUES (1, 'formateur', ?, ?)",
+        (HASH, HASH),
+    )
+    c.execute("INSERT INTO appareils_reconnus (jeton_hash, formateur_id, expire_le) VALUES (?, 1, 2)", ("h" * 64,))
+    tables = ("formations", "demi_journees", "candidats", "emargements", "formateur", "appareils_reconnus")
+    avant = {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t}")] for t in tables}
+    assert all(avant.values())
+    db.initialiser_schema(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t}")] for t in tables} == avant
+    for table in TABLES_EVALUATION:
+        assert c.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+    c.execute("UPDATE formateur SET mdp_env_hash = ?", (HASH + "x",))
+    assert c.execute("SELECT count(*) FROM appareils_reconnus").fetchone()[0] == 0
+
+
+def test_echec_de_la_migration_4_annule_tout(tmp_path):
+    c = _base_v3(tmp_path / "v3.sqlite3")
+    c.execute("CREATE TABLE reponses_evaluation (intrus TEXT)")  # échoue après la création des deux autres tables
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialiser_schema(c)
+    assert not c.in_transaction
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+    noms = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert noms.isdisjoint({"evaluations", "participations_evaluation"})
+
+
+@pytest.fixture(params=["neuve", "depuis_v1", "depuis_v3"])
+def base_evaluation(tmp_path, request):
+    c = _trois_bases(tmp_path)[request.param]
+    _preparer_evaluation(c)
+    return c
+
+
+def test_colonnes_des_reponses_et_des_participations_sans_candidat_ni_date(base_evaluation):
+    c = base_evaluation
+    assert [r[1] for r in c.execute("PRAGMA table_xinfo(participations_evaluation)")] == ["formation_id", "candidat_id"]
+    assert [r[1] for r in c.execute("PRAGMA table_xinfo(reponses_evaluation)")] == [
+        "id", "formation_id", "version_questionnaire", "suite", "suite_precision", "satisfaction",
+        *NOTES_1_5, *NOTES_0_5, "remarques",
+    ]
+    cles = {r[2] for r in c.execute("PRAGMA foreign_key_list(reponses_evaluation)")}
+    assert cles == {"evaluations"}
+
+
+@pytest.mark.parametrize("table", ["participations_evaluation", "reponses_evaluation"])
+def test_aucun_rowid(base_evaluation, table):
+    with pytest.raises(sqlite3.OperationalError):
+        base_evaluation.execute(f"SELECT rowid FROM {table}")
+
+
+def test_cascade_formation_vers_evaluation_participations_et_reponses(base_evaluation):
+    c = base_evaluation
+    c.execute(SQL_PARTICIPATION, (101, 201))
+    c.execute(*_reponse(1))
+    for table in TABLES_EVALUATION:
+        assert c.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 1
+    c.execute("DELETE FROM formations WHERE id = 101")
+    for table in TABLES_EVALUATION:
+        assert c.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+
+
+def test_suppression_d_un_candidat_retire_la_participation_pas_la_reponse(base_evaluation):
+    c = base_evaluation
+    c.execute(SQL_PARTICIPATION, (101, 201))
+    c.execute(*_reponse(1))
+    c.execute("DELETE FROM candidats WHERE id = 201")
+    assert c.execute("SELECT count(*) FROM participations_evaluation").fetchone()[0] == 0
+    assert c.execute("SELECT count(*) FROM reponses_evaluation").fetchone()[0] == 1
