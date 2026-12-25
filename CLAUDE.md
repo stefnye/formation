@@ -36,7 +36,7 @@ Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évalu
 - Un candidat ne peut émarger qu'une seule fois par demi-journée.
 - Un candidat ne répond qu'une fois au questionnaire d'évaluation de sa formation ; sa réponse n'est pas modifiable.
 - L'évaluation est ouverte de l'heure de début de la dernière demi-journée jusqu'à la fin du dernier jour de la formation ; le formateur peut la clore plus tôt, définitivement.
-- Le formateur ne voit le contenu des réponses qu'après la clôture.
+- Le formateur ne voit le contenu des réponses qu'après la clôture, ni la liste de ceux qui ont répondu, à aucun moment (accord du formateur, 2026-12-25).
 - La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
 - Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée, prolongées d'une tolérance configurable (0 à 30 minutes, 0 par défaut). Après ce délai, il n'est plus accepté.
 - Signature assistée : possible de l'heure de début de la demi-journée jusqu'à la fin du dernier jour de la formation, sur l'appareil du formateur authentifié ; le candidat signe lui-même. Le mode (QR ou assisté) et l'heure réelle de signature figurent sur la feuille.
@@ -49,7 +49,7 @@ Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évalu
 - Sessions : cookie HttpOnly, Secure, SameSite=Strict, expiration automatique.
 - Protection CSRF sur toutes les routes qui modifient des données.
 - Jetons QR : aléatoires (au moins 128 bits, module `secrets`), uniques par demi-journée, vérifiés côté serveur à chaque signature.
-- Contrôle serveur : un candidat ne peut pas signer hors fenêtre temporelle du QR (seule exception : la signature assistée, dans sa plage définie dans les règles métier), ni deux fois pour la même demi-journée, quel que soit le mode.
+- Contrôle serveur : un candidat ne peut pas signer hors fenêtre temporelle du QR (seule exception : la signature assistée, dans sa plage définie dans les règles métier), ni deux fois pour la même demi-journée, quel que soit le mode. De même, une réponse d'évaluation n'est acceptée que si l'évaluation est ouverte et non close, et une seule fois par candidat (accord du formateur, 2026-12-25).
 - Les listes publiques n'affichent que les noms, jamais les signatures des autres candidats.
 - Toutes les entrées sont validées et les requêtes SQL sont paramétrées (aucune concaténation).
 - Les signatures sont des images PNG contrôlées en taille et en format, stockées en base, jamais exécutées.
@@ -72,7 +72,7 @@ Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évalu
 - Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats au moment de la collecte, sur la liste publique et sur la liste du kiosque (accord du formateur, 2026-12-14).
 - Une mention d'information propre à l'évaluation est affichée en tête du questionnaire (accord du formateur, 2026-12-24, Q70).
 - Le nom du formateur, l'organisme et le contact pour les données personnelles sont aussi affichés aux candidats sous la mention d'information ; le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement, non purgées avec les formations et supprimables depuis les paramètres (accord du formateur, 2026-12-15).
-- La purge est faite par l'application elle-même ; aucun réglage ne la désactive ni ne la retarde. Une formation est supprimée le premier jour où sa date de fin a plus de 5 ans (heure de Paris), avec ses demi-journées, QR, candidats, émargements et signatures, octets effacés du fichier ; les paramètres et images du responsable de traitement ne sont pas purgés. Les copies hors application (PDF exportés, sauvegardes, copie avant mise à jour) ont une durée bornée, indiquée au registre (accord du formateur, 2026-12-17).
+- La purge est faite par l'application elle-même ; aucun réglage ne la désactive ni ne la retarde. Une formation est supprimée le premier jour où sa date de fin a plus de 5 ans (heure de Paris), avec ses demi-journées, QR, candidats, émargements et signatures, et son évaluation (participations et réponses) (accord du formateur, 2026-12-25), octets effacés du fichier ; les paramètres et images du responsable de traitement ne sont pas purgés. Les copies hors application (PDF exportés, sauvegardes, copie avant mise à jour) ont une durée bornée, indiquée au registre (accord du formateur, 2026-12-17).
 
 ## Stack technique proposée
 - Backend : Python 3 et FastAPI.
