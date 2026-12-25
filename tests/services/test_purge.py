@@ -16,9 +16,18 @@ from datetime import date, datetime, timezone
 import pytest
 
 from app import db
+from app.modeles import candidats as modele_candidats
+from app.modeles import evaluations
 from app.securite.limitation import CONSERVATION_SECONDES
 from app.services import purge
-from tests.conftest import FORMATION_PURGEE_TEST, MARQUEUR_PURGE_OCTETS, NOM_PURGE_TEST, PRENOM_PURGE_TEST
+from tests.conftest import (
+    FORMATION_PURGEE_TEST,
+    MARQUEUR_PURGE_OCTETS,
+    NOM_PURGE_TEST,
+    PRECISION_TEST,
+    PRENOM_PURGE_TEST,
+    REMARQUE_TEST,
+)
 
 AUJOURD_HUI = date(2026, 12, 17)  # seuil : 2021-12-17
 MAINTENANT = int(datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc).timestamp())
@@ -571,3 +580,121 @@ def test_resultat_figee_sans_donnee_personnelle():
         resultat.formations = 5  # type: ignore[misc]
     assert set(vars(resultat)) == {"formations", "sessions", "tentatives", "vidage_complet"}
 
+
+
+# --- 10. Évaluation (version 2 : EV7 ; M19, M34, M41) ------------------------------------------
+# Les textes reprennent `REMARQUE_TEST` et `PRECISION_TEST` (interdits dans les journaux) et portent une étiquette
+# propre à leur formation : l'absence des uns et la présence des autres se lisent dans les mêmes fichiers.
+ETIQUETTE_ECHUE = "[EV7-ECHUE]"
+ETIQUETTE_GARDEE = "[EV7-GARDEE]"
+REQUETES_EVALUATION = {
+    "evaluations": "SELECT * FROM evaluations ORDER BY formation_id",
+    "participations_evaluation": "SELECT * FROM participations_evaluation ORDER BY formation_id, candidat_id",
+    "reponses_evaluation": "SELECT * FROM reponses_evaluation ORDER BY id",
+}
+
+
+def _tables_evaluation(c) -> dict[str, list[tuple]]:
+    """Contenu entier des trois tables de l'évaluation."""
+    return {table: [tuple(ligne) for ligne in c.execute(requete)] for table, requete in REQUETES_EVALUATION.items()}
+
+
+def _reponse(etiquette: str) -> evaluations.ReponseEvaluation:
+    """Réponse complète aux textes de longueur maximale (la remarque déborde sur des pages de débordement)."""
+    precision = f"{PRECISION_TEST} {etiquette} "
+    remarque = f"{REMARQUE_TEST} {etiquette}\n"
+    return evaluations.ReponseEvaluation(
+        suite="oui",
+        suite_precision=(precision * (500 // len(precision) + 1))[:500],
+        satisfaction=4,
+        note_a=5, note_b=4, note_c=3, note_d=2, note_e=1, note_f=5, note_g=4, note_h=0, note_i=3, note_j=2,
+        remarques=(remarque * (2000 // len(remarque) + 1))[:2000],
+    )
+
+
+def _formation_evaluee(c, date_fin: str, nom: str, etiquette: str):
+    """Formation avec émargements, évaluation préparée, une participation et une réponse (écrites par le modèle)."""
+    ids = ajouter_formation(c, date_fin, nom)
+    evaluation = evaluations.preparer(c, ids["formation"])
+    resultat = evaluations.enregistrer_reponse(c, evaluation.jeton, ids["candidats"][0], _reponse(etiquette))
+    assert resultat is evaluations.Resultat.ENREGISTREE
+    return {**ids, "jeton": evaluation.jeton}
+
+
+@pytest.fixture
+def voisine(configuration):
+    """Connexion restée ouverte à côté de la purge, sans transaction : sans elle, la fermeture de la connexion de
+    `executer` viderait le journal à la place du point de contrôle visé (T10)."""
+    db.preparer_base(configuration.chemin_base)
+    c = db.connecter(configuration.chemin_base)
+    c.execute("SELECT count(*) FROM formations").fetchone()
+    yield c
+    c.close()
+
+
+class TestEvaluation:
+    @pytest.mark.parametrize("avec_point_de_controle", [True, False], ids=["fichier_principal", "journal_wal"])
+    def test_evaluation_purgee_lignes_et_octets_voisine_conservee(
+        self, configuration, voisine, horloge_figee, avec_point_de_controle
+    ):
+        chemin = configuration.chemin_base
+        horloge_figee(datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc))
+        ecrivain = db.connecter(chemin)
+        echue = _formation_evaluee(ecrivain, "2020-01-01", "Echue", ETIQUETTE_ECHUE)
+        gardee = _formation_evaluee(ecrivain, "2026-06-01", "Gardee", ETIQUETTE_GARDEE)
+        ecrivain.close()
+        if avec_point_de_controle:
+            voisine.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        avant = _tables_evaluation(voisine)
+        assert [len(lignes_table) for lignes_table in avant.values()] == [2, 2, 2]
+        principal, wal = _octets(chemin)
+        present = principal if avec_point_de_controle else wal
+        assert present.count(ETIQUETTE_ECHUE.encode()) >= 10  # remarque et précision, sur plusieurs pages
+        assert ETIQUETTE_GARDEE.encode() in present
+        assert echue["jeton"].encode() in present
+
+        resultat = purge.executer(chemin)
+
+        assert resultat.formations == 1 and resultat.vidage_complet is True
+        contenus = _octets(chemin)  # lus pendant que la connexion voisine est encore ouverte
+        for contenu in contenus:
+            assert ETIQUETTE_ECHUE.encode() not in contenu
+            assert echue["jeton"].encode() not in contenu
+        # Témoin : la formation non échue garde son évaluation, sa participation, sa réponse et leurs octets.
+        ensemble = b"".join(contenus)
+        assert ensemble.count(ETIQUETTE_GARDEE.encode()) >= 10
+        assert gardee["jeton"].encode() in ensemble
+        reponse = _reponse(ETIQUETTE_GARDEE)
+        [conservee] = evaluations.lister_reponses(voisine, gardee["formation"])
+        assert (conservee.remarques, conservee.suite_precision) == (reponse.remarques, reponse.suite_precision)
+        # Tables entières : il ne reste que les lignes de la voisine non échue.
+        apres = _tables_evaluation(voisine)
+        assert apres["evaluations"] == [ligne for ligne in avant["evaluations"] if ligne[0] == gardee["formation"]]
+        assert apres["participations_evaluation"] == [(gardee["formation"], gardee["candidats"][0])]
+        assert apres["reponses_evaluation"] == [
+            ligne for ligne in avant["reponses_evaluation"] if ligne[1] == gardee["formation"]
+        ]
+        assert [len(lignes_table) for lignes_table in apres.values()] == [1, 1, 1]
+
+    def test_reponse_d_un_candidat_supprime_part_avec_la_formation(self, configuration, voisine, horloge_figee):
+        """La réponse n'est pas rattachée au candidat : seule la cascade de l'évaluation peut l'emporter."""
+        chemin = configuration.chemin_base
+        horloge_figee(datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc))
+        ecrivain = db.connecter(chemin)
+        ids = ajouter_formation(ecrivain, "2020-01-01", "Echue")
+        parti = modele_candidats.creer(ecrivain, ids["formation"], "Parti", "Candidat")  # sans émargement
+        evaluation = evaluations.preparer(ecrivain, ids["formation"])
+        resultat = evaluations.enregistrer_reponse(ecrivain, evaluation.jeton, parti.id, _reponse(ETIQUETTE_ECHUE))
+        assert resultat is evaluations.Resultat.ENREGISTREE
+        assert modele_candidats.supprimer(ecrivain, parti.id) is modele_candidats.Resultat.OK
+        ecrivain.close()
+        avant = _tables_evaluation(voisine)
+        assert [len(lignes_table) for lignes_table in avant.values()] == [1, 0, 1]  # la réponse est restée
+        assert _octets(chemin)[1].count(ETIQUETTE_ECHUE.encode()) >= 10
+
+        resultat_purge = purge.executer(chemin)
+
+        assert resultat_purge.formations == 1 and resultat_purge.vidage_complet is True
+        for contenu in _octets(chemin):
+            assert ETIQUETTE_ECHUE.encode() not in contenu
+        assert [len(lignes_table) for lignes_table in _tables_evaluation(voisine).values()] == [0, 0, 0]
