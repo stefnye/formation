@@ -4,7 +4,7 @@
 Application web pour un formateur indépendant qui forme plusieurs personnes.
 - Les candidats émargent par demi-journée, en signant manuellement sur leur propre appareil, après avoir scanné un QR code ; à défaut (pas de téléphone, retard), en signature assistée : le candidat signe lui-même sur l'appareil du formateur authentifié.
 - Le formateur gère les sessions, les candidats et les émargements, et exporte les feuilles en PDF.
-- L'évaluation de la formation est prévue pour une version ultérieure (le formateur dispose déjà d'un fichier d'évaluation).
+- L'évaluation de la formation (questionnaire de satisfaction, version 2) est décrite dans `docs/evaluation.md`.
 - Application locale pour le moment, destinée à être accessible depuis Internet plus tard.
 - Interface uniquement en français, style sobre.
 
@@ -19,10 +19,24 @@ Application web pour un formateur indépendant qui forme plusieurs personnes.
 8. Export PDF des feuilles d'émargement (par formation et par demi-journée), avec en-tête paramétrable depuis l'application (nom du formateur, organisme, numéro de déclaration d'activité, logo, cachet, case de signature du formateur).
 9. Purge automatique des données 5 ans après la fin de la formation, par une tâche interne à l'application (au démarrage puis chaque jour).
 
-Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, signature électronique qualifiée.
+Hors périmètre v1 : import CSV, multi-formateurs, signature électronique qualifiée.
+
+## Périmètre version 2 : évaluation (accord du formateur, 2026-12-24, Q56 à Q73 ; détail dans `docs/evaluation.md`)
+1. Un questionnaire de satisfaction par formation, figé sur le modèle du formateur, versionné (version 1).
+2. Réponse non nominative : le nom du candidat sert seulement à empêcher une seconde réponse ; il n'est jamais enregistré avec les réponses.
+3. Accès candidat par un QR d'évaluation propre à la formation (jeton distinct de ceux des demi-journées), affiché en salle par le formateur.
+4. Côté formateur : page « Évaluation » de la formation (QR, état ouvert ou clos, nombre de réponses), clôture, synthèse et réponses après clôture, suppression d'une réponse entière, export PDF (synthèse et fiches) et CSV.
+5. Mention d'information propre à l'évaluation, sur la page du questionnaire.
+6. Purge : réponses et participations supprimées avec la formation, par la purge existante.
+7. Migration n° 4 du schéma, atteinte par les deux chemins (base neuve, base n° 3).
+
+Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évaluation, saisie des réponses papier par le formateur, questionnaire paramétrable.
 
 ## Règles métier
 - Un candidat ne peut émarger qu'une seule fois par demi-journée.
+- Un candidat ne répond qu'une fois au questionnaire d'évaluation de sa formation ; sa réponse n'est pas modifiable.
+- L'évaluation est ouverte de l'heure de début de la dernière demi-journée jusqu'à la fin du dernier jour de la formation ; le formateur peut la clore plus tôt, définitivement.
+- Le formateur ne voit le contenu des réponses qu'après la clôture.
 - La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
 - Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée, prolongées d'une tolérance configurable (0 à 30 minutes, 0 par défaut). Après ce délai, il n'est plus accepté.
 - Signature assistée : possible de l'heure de début de la demi-journée jusqu'à la fin du dernier jour de la formation, sur l'appareil du formateur authentifié ; le candidat signe lui-même. Le mode (QR ou assisté) et l'heure réelle de signature figurent sur la feuille.
@@ -46,12 +60,17 @@ Hors périmètre v1 : évaluation des formations, import CSV, multi-formateurs, 
 - Tout champ de mot de passe d'une page atteignable depuis un appareil confié à un candidat (kiosque) porte `autocomplete="new-password"` ; le formulaire de connexion n'est jamais servi à une session kiosque (accord du formateur, 2026-12-14).
 - Le journal d'accès est écrit par l'application : méthode, chemin masqué (jeton QR et segments longs), statut, durée ; jamais d'IP, de chaîne de requête ni d'en-tête. Le journal d'accès du serveur est désactivé par l'application elle-même, pas seulement par une option de lancement (accord du formateur, 2026-12-14).
 - Les images envoyées par le formateur (logo, cachet) sont acceptées en PNG ou JPEG seulement, contrôlées en taille et en dimensions avant tout décodage, ré-encodées sans métadonnées et stockées en base ; elles ne sont jamais servies sous leur nom ni leur type d'origine (accord du formateur, 2026-12-15).
+- Les réponses à l'évaluation ne contiennent aucune référence à un candidat, aucune date et aucun ordre d'insertion ; la participation est enregistrée séparément, dans la même transaction (accord du formateur, 2026-12-24, Q70).
+- Jeton d'évaluation : mêmes exigences que le jeton QR, distinct de lui (accord du formateur, 2026-12-24, Q70).
+- Les textes libres sont validés (longueur, caractères de contrôle et de direction refusés), échappés à l'affichage et dans le PDF, et neutralisés dans le CSV (formules) (accord du formateur, 2026-12-24, Q70).
 
 ## Conformité RGPD / CNIL
 - Données collectées sur les candidats : nom, prénom, signature, date et heure de signature, présence, mode d'émargement (QR ou assisté). Aucun autre champ. (Le nom du formateur et son organisme sont stockés pour l'en-tête des feuilles : données du responsable de traitement, pas des candidats.)
+- Évaluation (version 2) : le fait qu'un candidat a répondu (participation), et ses réponses au questionnaire, non rattachées à son nom. Aucun autre champ (accord du formateur, 2026-12-24, Q70).
 - Durée de conservation : 5 ans après la fin de la formation, puis suppression automatique (tâche de purge interne à l'application, au démarrage puis chaque jour).
 - La durée et sa justification doivent figurer dans le registre des traitements (rappel au formateur, hors code).
 - Une mention d'information (données, finalité, durée, droits, à qui s'adresser) est affichée aux candidats au moment de la collecte, sur la liste publique et sur la liste du kiosque (accord du formateur, 2026-12-14).
+- Une mention d'information propre à l'évaluation est affichée en tête du questionnaire (accord du formateur, 2026-12-24, Q70).
 - Le nom du formateur, l'organisme et le contact pour les données personnelles sont aussi affichés aux candidats sous la mention d'information ; le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement, non purgées avec les formations et supprimables depuis les paramètres (accord du formateur, 2026-12-15).
 - La purge est faite par l'application elle-même ; aucun réglage ne la désactive ni ne la retarde. Une formation est supprimée le premier jour où sa date de fin a plus de 5 ans (heure de Paris), avec ses demi-journées, QR, candidats, émargements et signatures, octets effacés du fichier ; les paramètres et images du responsable de traitement ne sont pas purgés. Les copies hors application (PDF exportés, sauvegardes, copie avant mise à jour) ont une durée bornée, indiquée au registre (accord du formateur, 2026-12-17).
 
@@ -75,7 +94,7 @@ Règle de travail : Opus valide la conception avant que Sonnet ne code la partie
 ## Conventions de code
 - Code et commentaires en français pour les noms métier, en anglais pour les noms techniques courants.
 - Un fichier de tests par module, aucune dépendance non justifiée.
-- Pas de fonctionnalité hors périmètre v1 sans accord explicite du formateur.
+- Pas de fonctionnalité hors périmètre (v1 et v2) sans accord explicite du formateur.
 - Avant de terminer une tâche : lancer les tests, vérifier la liste des routes protégées, mettre à jour le README si l'installation change.
 - Tout « vérifier puis écrire » de sécurité (compteur de tentatives, état du compte, session) est atomique : contrôle et écriture dans la même transaction `BEGIN IMMEDIATE`, ou réservation enregistrée avant le calcul coûteux (argon2) ; jamais un contrôle suivi d'une écriture séparée. → Deux cas réels : réinitialisation appliquée deux fois (S2), limitation contournée par 40 requêtes simultanées (S3).
 - Tout objet portant un secret, une empreinte ou une donnée personnelle masque ces champs dans son `repr` (`field(repr=False)`). → Une trace ou un journal ne doit jamais les exposer.
