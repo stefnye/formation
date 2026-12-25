@@ -4295,3 +4295,22 @@ Ce que le formateur prépare : le serveur (dans l'UE, architecture connue ; amd6
 ### 15.30 Accord du formateur sur R7i (2026-12-25)
 
 Réponse du formateur : « Oui pour tout ». Règle L17 et précision de la règle des rapports (`-rfEs` pour les scripts de mutation) ajoutées à CLAUDE.md. M7c-2 accordée (README seul, textes du §15.29.3, relecture du diff seul par Opus), puis M11 avec le formateur.
+
+### 15.31 Relecture R7j de M7c-2 (opus-architecte, 2026-12-25, diff seul de d6c91f6)
+
+**Conformité.** Les 4 remplacements du §15.29.3 sont exacts, `README.md` seul, rien d'autre. Textes, conditions et composants relevés dans le code (ordre : `JournalAccesMiddleware` > `EntetesSecuriteMiddleware` > `HotesAutorisesMiddleware` > `SalleAttenteArgon2Middleware`, `app/main.py`) :
+- **10.7** : `handle_errors 502 503 504` → `respond … 503` (`Caddyfile.exemple`), texte identique à la ligne « 503 (frontal) » du 10.9.
+- **408** : routes argon2, `PAGES_DELAI` (`app/securite/attente.py`, 10 s, lien `_RETOURS` vers le formulaire) répond avant les 12 s de `EntetesSecuriteMiddleware` ; autres pages, `_PAGES_ERREUR[408]` (`app/securite/entetes.py`), titre « Délai dépassé » partout ; logo et cachet, même texte et `_LIEN_RETOUR_PARAMETRES` (`CHEMINS_ENVOI_IMAGE`).
+- **413** : 64 à 512 Kio, `PAGES_TROP_GROS` de la salle ; `Content-Length` > 512 Kio, `_page_erreur(413)` du middleware extérieur, avant toute lecture (E2) ; images, message et lien ajoutés par `_page_erreur` ; plus de 64 Mio, `max_size 64MiB` et `handle_errors 413` de Caddy.
+- **403** : origine refusée, `_PAGES_ERREUR[403]` ; jeton de formulaire (`app/routes/auth.py`, `kiosque.py`, `public.py`), `MESSAGES_ERREUR[403]` et `erreur.html` (`retour_kiosque` sous `/formateur/kiosque`, sinon `retour_formateur` sous `/formateur`).
+- « Adresse ou port différents de `url_publique` » : **confirmé**, description de la condition (`Origin` absente de `origines_autorisees`, sur une méthode autre que GET, HEAD, OPTIONS), pas un texte du code ; elle reprend le README 10.9 (« Le port compte aussi ») et 7 (point 3). L'origine compte aussi le schéma (`http` au lieu de `https`) : nuance sans effet en ligne (redirection 308 de Caddy).
+
+**Écarts (mineurs, non bloquants, aucune tâche).**
+1. Un 403 du jeton de formulaire côté candidat (`/e/…`) donne « Accès refusé. » sans lien ; le tableau ne le dit qu'en creux (« dans l'espace formateur »), et le README 7 (« « Accès refusé. » seul : autre cas, prévenez le formateur ») le couvre.
+2. D'autres 403 ont leur propre texte hors du tableau 10.9 : émargement fermé ou pas encore ouvert (`public/fermee.html`, décrit au README 7) et plage du mode assisté (`MESSAGE_PLAGE_FERMEE`, `MESSAGE_PAS_ENCORE`, `app/routes/kiosque.py`). Antérieurs à M7c-2 et hors de sa fiche ; à joindre au 10.9 lors de M7c (11.3, pendant M11), même fichier, une ligne « 403 (route) ». Pourquoi : L17 vise chaque texte du tableau, et ces pages ont un texte qui dit déjà quoi faire.
+
+**Tests** : `.venv/bin/python -m pytest -rs tests/test_docker.py tests/test_config.py` : 276 réussis, 1 sauté (`test_caddyfile_accepte_tel_quel_par_caddy`, ni caddy ni son image : non compté vert ; `Caddyfile.exemple` inchangé depuis M10b, qui l'a validé).
+
+**Numérotation des règles (retours, M7c-2).** Pas de règle nouvelle dans CLAUDE.md : le défaut est dans les consignes, pas dans le travail des agents, et CLAUDE.md ne numérote pas ses règles. La suggestion de l'agent suffit et vaut pour mes fiches aussi : une règle se cite par son début de texte, le numéro (L6, L17) entre parenthèses au plus. Pourquoi : l'agent ne peut retrouver que ce que contient CLAUDE.md.
+
+**Feu vert définitif pour M11.** Pourquoi : M7c-2 conforme, le README 10.7 et 10.9 que suit M11 correspond au code ; les conditions du §15.29.5 sont remplies. M11 se joue avec la liste C1 à C7 du §15.29.5 (volume persistant, une instance, purge et redémarrage de l'hôte, adresse réelle des visiteurs et 429, journaux de Caddy et de l'hébergeur, UE et article 28, arrêt propre), plus : HTTPS réel (ACME, 308, HSTS), HTTP/2 vu du navigateur, `en_ligne` imposé, architecture de l'hôte, `gnupg`, README 10.12 rejoué sur le service en marche, pages 503, 408 et 413 à travers le vrai Caddy, signature lente sur un vrai téléphone en réseau faible, iPhone (Safari). M7c (11.3) écrite pendant M11 ; M9e après ; M12c refusée.
