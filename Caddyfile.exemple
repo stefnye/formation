@@ -9,7 +9,7 @@
 	}
 	servers {
 		protocols h1 h2
-		# Borne les envois lents. read_body reste au-dessus des 10 s de l'application : à durée égale, Caddy
+		# Borne les envois lents. read_body reste au-dessus des 12 s de l'application : à durée égale, Caddy
 		# couperait avant elle et le visiteur n'aurait pas sa page « Délai dépassé ».
 		timeouts {
 			read_header 10s
@@ -20,13 +20,21 @@
 
 # Les en-têtes de sécurité (HSTS compris) sont posés par l'application : ne rien ajouter ici.
 emargement.exemple.fr {
-	# Simple garde-fou : l'application refuse au-delà de 512 Kio avec une page qui dit quoi faire. Une limite
-	# plus basse ici remplacerait cette page par une réponse vide.
+	# Simple garde-fou : l'application refuse au-delà de 512 Kio avec une page qui dit quoi faire, et répond
+	# elle-même jusqu'à cette limite-ci. Au-delà, page de repli ci-dessous.
 	request_body {
-		max_size 10MiB
+		max_size 64MiB
 	}
 	# L'en-tête reçu du visiteur est remplacé par son adresse réelle, jamais complété.
 	reverse_proxy application:8000 {
 		header_up X-Forwarded-For {remote_host}
+	}
+	# Pages de repli, pour les seules erreurs de Caddy (les réponses de l'application passent telles quelles).
+	# Texte constant, statut écrit en chiffres : rien de la requête ni de l'erreur n'est repris.
+	handle_errors 413 {
+		respond "Envoi trop volumineux : rien n'a été enregistré. Pour une image d'en-tête, la réduire à moins de 400 Kio, puis revenir à la page précédente et réessayer." 413
+	}
+	handle_errors 502 503 504 {
+		respond "Application momentanément indisponible : réessayez dans quelques minutes. Si le problème persiste, prévenez le formateur." 503
 	}
 }

@@ -25,8 +25,7 @@ import pytest
 
 from app import lancement
 from app.config import charger_configuration
-from app.securite.attente import DELAI_CORPS_S
-from app.securite.entetes import TAILLE_MAX_REQUETE
+from app.securite.entetes import DELAI_LECTURE_CORPS_S, TAILLE_MAX_REQUETE
 from app.securite.limitation import ip_client
 from tests.conftest import CLE_DE_TEST
 
@@ -569,8 +568,15 @@ def test_compose_accepte_tel_quel_par_docker(tmp_path):
 
 CODES_CADDY = frozenset({
     "site", "directive", "globale", "admin", "journal", "protocoles", "delais", "taille", "amont",
-    "adresse-client", "confiance",
+    "adresse-client", "confiance", "repli",
 })
+MIO = 1024 * 1024
+# Bornes de `request_body` : en dessous, la page de l'application serait remplacée par celle de Caddy pour un envoi
+# qu'un usage normal produit (photo de téléphone) ; au-dessus, ce ne serait plus un garde-fou.
+TAILLE_MIN_FRONTAL = 32 * MIO
+TAILLE_MAX_FRONTAL = 100 * MIO
+# Pages de repli : codes d'erreur de Caddy attrapés -> statut répondu.
+REPLIS = {("413",): "413", ("502", "503", "504"): "503"}
 
 
 def lire_caddyfile(source: str) -> list[tuple[list[str], list | None]]:
@@ -603,6 +609,14 @@ def _taille(valeur: str) -> int:
     return int(m[1]) * {"KiB": 1024, "MiB": 1024 * 1024}[m[2]] if m else 0
 
 
+def _repli_conforme(contenu: list | None, statut: str) -> bool:
+    """Un seul `respond "texte constant" statut` : ni sous-bloc, ni accolade (donc aucune variable de Caddy)."""
+    if len(contenu or []) != 1:
+        return False
+    mots, enfants = contenu[0]
+    return enfants is None and re.fullmatch(rf'respond "[^"{{}}]+" {statut}', " ".join(mots)) is not None
+
+
 def verifier_caddyfile(source: str) -> list[str]:
     e = Ecarts(CODES_CADDY)
     arbre = lire_caddyfile(source)
@@ -614,7 +628,10 @@ def verifier_caddyfile(source: str) -> list[str]:
          "site")
     directives = [(tuple(m), c) for _, contenu in sites[:1] for m, c in contenu]
     # Liste fermée : ni `log` (journal d'accès, IP), ni `header` (HSTS et en-têtes à l'application), ni `tls`.
-    e.si({m[0] for m, _ in directives} - {"request_body", "reverse_proxy"}, "directive")
+    e.si({m[0] for m, _ in directives} - {"request_body", "reverse_proxy", "handle_errors"}, "directive")
+    replis = [(tuple(sorted(m[1:])), contenu) for m, contenu in directives if m[0] == "handle_errors"]
+    e.si(sorted(codes for codes, _ in replis) != sorted(REPLIS)
+         or not all(_repli_conforme(contenu, REPLIS[codes]) for codes, contenu in replis), "repli")
     e.si({m[0] for m in globales} - {"admin", "log", "servers"}, "globale")
     e.si(("admin", "off") not in globales, "admin")
     # Erreurs du proxy et messages HTTP de Go : ils portent l'adresse du visiteur et le jeton du QR code.
@@ -626,12 +643,12 @@ def verifier_caddyfile(source: str) -> list[str]:
     delais = {m[0]: m[1] for m, _ in serveurs.get(("timeouts",)) or [] if len(m) == 2}
     secondes = {k: int(v[:-1]) for k, v in delais.items() if re.fullmatch(r"[0-9]+s", v)}
     # `read_body` au-dessus du délai de l'application, qui répond alors elle-même (page 408).
-    e.si(not 0 < secondes.get("read_header", 0) <= 10 or not DELAI_CORPS_S < secondes.get("read_body", 0) <= 30,
-         "delais")
+    e.si(not 0 < secondes.get("read_header", 0) <= 10
+         or not DELAI_LECTURE_CORPS_S < secondes.get("read_body", 0) <= 30, "delais")
     corps = [m for nom, contenu in directives if nom == ("request_body",) for m, _ in contenu or []]
     # Au-dessus de la limite de l'application, qui répond alors elle-même (page 413), mais bornée.
     e.si(len(corps) != 1 or corps[0][0] != "max_size"
-         or not TAILLE_MAX_REQUETE + 1024 * 1024 <= _taille(corps[0][-1]) <= 20 * 1024 * 1024, "taille")
+         or not TAILLE_MIN_FRONTAL <= _taille(corps[0][-1]) <= TAILLE_MAX_FRONTAL, "taille")
     proxys = [(m, c) for m, c in directives if m[0] == "reverse_proxy"]
     e.si(len(proxys) != 1 or proxys[0][0] != ("reverse_proxy", "application:8000"), "amont")
     reglages = [m for _, contenu in proxys for m, _ in contenu or []]
@@ -643,10 +660,16 @@ def verifier_caddyfile(source: str) -> list[str]:
 CF = texte("Caddyfile.exemple")
 EXCLUSION = "exclude http.log http.handlers http.stdlog"
 XFF = "header_up X-Forwarded-For {remote_host}"
+# Lignes `respond` du fichier réel, pour les témoins des pages de repli.
+REPONSE_413, REPONSE_503 = (re.search(rf'respond "{debut}[^\n]*', CF)[0] for debut in ("Envoi", "Application"))
+
+
+def _texte_413(texte_fautif: str) -> str:
+    return f'respond "{texte_fautif}" 413'
 TEMOINS_CADDY = [
     ("http-seul", "site", "emargement.exemple.fr {", "http://emargement.exemple.fr {"),
     ("port-seul", "site", "emargement.exemple.fr {", ":80 {"),
-    ("second-site", "site", "{remote_host}\n\t}\n}\n", "{remote_host}\n\t}\n}\nautre.exemple.fr {\n}\n"),
+    ("second-site", "site", f"{REPONSE_503}\n\t}}\n}}\n", f"{REPONSE_503}\n\t}}\n}}\nautre.exemple.fr {{\n}}\n"),
     ("deux-noms", "site", "emargement.exemple.fr {", "emargement.exemple.fr autre.exemple.fr {"),
     ("journal-d-acces", "directive", "\trequest_body {", "\tlog\n\trequest_body {"),
     ("hsts-en-double", "directive", "\trequest_body {", "\theader Strict-Transport-Security max-age=1\n\trequest_body {"),
@@ -663,11 +686,36 @@ TEMOINS_CADDY = [
     ("read-body-egal", "delais", "read_body 15s", "read_body 10s"),
     ("read-body-long", "delais", "read_body 15s", "read_body 90s"),
     ("sans-journal", "journal", "\tlog {\n\t\t" + EXCLUSION + "\n\t}\n", ""),
-    ("autre-reglage-de-corps", "taille", "max_size 10MiB", "autre 10MiB"),
+    ("autre-reglage-de-corps", "taille", "max_size 64MiB", "autre 64MiB"),
     ("deux-amonts", "amont", "{remote_host}\n\t}\n", "{remote_host}\n\t}\n\treverse_proxy /x ailleurs:1\n"),
-    ("sans-taille", "taille", "max_size 10MiB", ""),
-    ("taille-512", "taille", "max_size 10MiB", "max_size 512KiB"),
-    ("taille-enorme", "taille", "max_size 10MiB", "max_size 500MiB"),
+    ("sans-taille", "taille", "max_size 64MiB", ""),
+    ("taille-512", "taille", "max_size 64MiB", "max_size 512KiB"),
+    ("taille-enorme", "taille", "max_size 64MiB", "max_size 500MiB"),
+    ("taille-10", "taille", "max_size 64MiB", "max_size 10MiB"),
+    ("taille-sous-la-borne", "taille", "max_size 64MiB", "max_size 31MiB"),
+    ("taille-sur-la-borne", "taille", "max_size 64MiB", "max_size 101MiB"),
+    ("read-body-a-l-application", "delais", "read_body 15s", "read_body 12s"),
+    # Pages de repli : un témoin par branche.
+    ("repli-absent", "repli", f"\thandle_errors 413 {{\n\t\t{REPONSE_413}\n\t}}\n", ""),
+    ("repli-sans-413", "repli", "handle_errors 413 {", "handle_errors {"),
+    ("repli-404-en-plus", "repli", "handle_errors 413 {", "handle_errors 404 413 {"),
+    ("repli-sans-504", "repli", "handle_errors 502 503 504", "handle_errors 502 503"),
+    ("repli-en-double", "repli", "\thandle_errors 413 {",
+     f"\thandle_errors 413 {{\n\t\t{REPONSE_413}\n\t}}\n\thandle_errors 413 {{"),
+    ("repli-vide", "repli", REPONSE_413, ""),
+    ("repli-seconde-directive", "repli", REPONSE_503, REPONSE_503 + "\n\t\treverse_proxy ailleurs:1"),
+    ("repli-autre-directive", "repli", REPONSE_413, REPONSE_413.replace("respond", "error")),
+    ("repli-sous-bloc", "repli", REPONSE_413, REPONSE_413 + " {\n\t\t\tclose\n\t\t}"),
+    ("repli-adresse-demandee", "repli", REPONSE_413, _texte_413("Refusé : {http.request.uri}")),
+    ("repli-message-d-erreur", "repli", REPONSE_503, 'respond "{err.message}" 503'),
+    ("repli-accolade-ouvrante", "repli", REPONSE_413, _texte_413("Refusé { ici")),
+    ("repli-accolade-fermante", "repli", REPONSE_413, _texte_413("Refusé } ici")),
+    ("repli-second-argument", "repli", REPONSE_413, _texte_413('Refusé" "encore')),
+    ("repli-texte-vide", "repli", REPONSE_413, _texte_413("")),
+    ("repli-argument-apres-le-statut", "repli", REPONSE_413, REPONSE_413 + " close"),
+    ("repli-statut-de-l-erreur", "repli", REPONSE_503, REPONSE_503.removesuffix("503") + "{err.status_code}"),
+    ("repli-statut-200", "repli", REPONSE_503, REPONSE_503.removesuffix("503") + "200"),
+    ("repli-statuts-croises", "repli", REPONSE_413, REPONSE_413.removesuffix("413") + "503"),
     ("autre-amont", "amont", "reverse_proxy application:8000", "reverse_proxy application:8001"),
     ("xff-ajoute", "adresse-client", XFF, "header_up +X-Forwarded-For {remote_host}"),
     ("xff-du-client", "adresse-client", XFF, "header_up X-Forwarded-For {header.X-Forwarded-For}"),
@@ -687,6 +735,13 @@ def test_temoin_caddyfile(nom, code, ancien, nouveau):
 
 def test_chaque_ecart_du_caddyfile_a_un_temoin():
     assert {t[1] for t in TEMOINS_CADDY} == CODES_CADDY
+
+
+def test_bornes_de_taille_du_frontal():
+    assert (TAILLE_MIN_FRONTAL, TAILLE_MAX_FRONTAL) == (32 * MIO, 100 * MIO)
+    assert TAILLE_MAX_REQUETE < TAILLE_MIN_FRONTAL  # le frontal reste au-dessus de la limite de l'application
+    for taille in ("32MiB", "100MiB"):
+        assert verifier_caddyfile(alterer(CF, "max_size 64MiB", f"max_size {taille}")) == []
 
 
 def _commande_caddy(dossier: Path) -> list[str] | None:
