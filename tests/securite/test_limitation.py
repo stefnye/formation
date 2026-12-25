@@ -757,10 +757,9 @@ def _forme(base):
 
 
 def test_migration_3_d_une_base_existante(tmp_path):
-    assert db.VERSION_SCHEMA == 3
     base = _base_v2(tmp_path / "v2.sqlite3")
     db.initialiser_schema(base)
-    assert base.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert base.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     assert base.execute("SELECT nom_formateur FROM parametres").fetchone()[0] == "Nom-V2"
     assert base.execute("SELECT identifiant FROM formateur").fetchone()[0] == "formateur-x"
     assert limitation.appareil_reconnu(base, limitation.renouveler_appareil(base, 1, None))

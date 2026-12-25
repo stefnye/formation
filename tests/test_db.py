@@ -786,7 +786,7 @@ def test_migration_v3_vers_4_conserve_les_donnees_et_le_declencheur(tmp_path):
     avant = {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t}")] for t in tables}
     assert all(avant.values())
     db.initialiser_schema(c)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
     assert {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t}")] for t in tables} == avant
     for table in TABLES_EVALUATION:
         assert c.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
