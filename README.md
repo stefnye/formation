@@ -55,7 +55,7 @@ L'environnement virtuel doit être activé (`source .venv/bin/activate`) à chaq
 `pip-audit` n'est pas une dépendance du projet. Il s'installe à part, dans un environnement distinct, puis examine les deux fichiers de versions (exécution et tests) :
 
 ```
-python3 -m venv ~/audit-emargement
+python3.13 -m venv ~/audit-emargement
 ~/audit-emargement/bin/pip install pip-audit
 ~/audit-emargement/bin/pip-audit --require-hashes --disable-pip -r contraintes.txt -r contraintes-test.txt --ignore-vuln CVE-2026-137940
 ```
@@ -540,9 +540,9 @@ docker compose up -d --build
 docker compose ps
 ```
 
-`docker compose ps` doit afficher les deux services, `application` et `caddy`. `application` passe à « healthy » au bout d'une à deux minutes environ. Les services ont les noms de `compose.yaml` : `application` (l'application, sans port publié) et `caddy` (ports 80 et 443). Le réseau interne n'a pas d'accès à Internet.
+`docker compose ps` doit afficher les deux services, `application` et `caddy`. `application` passe à « healthy » en quelques secondes (6 s sur le serveur d'essai) ; si ce n'est pas le cas au bout de deux minutes, lire `docker compose logs application`. Les services ont les noms de `compose.yaml` : `application` (l'application, sans port publié) et `caddy` (ports 80 et 443). Le réseau interne n'a pas d'accès à Internet. `docker compose ps` n'affiche pas un service arrêté : `docker compose ps -a` l'affiche (« Exited »). Une ligne `application` absente de `docker compose ps` signale une application arrêtée.
 
-Pour arrêter sans effacer les données : `docker compose down` (sans `-v`). Pour relancer après une modification de `.env` ou de `emargement.toml` : `docker compose up -d` (le service est recréé si sa configuration a changé).
+Pour arrêter sans effacer les données : `docker compose down` (sans `-v`). Pour appliquer une modification de `.env` ou de `emargement.toml` : section 10.12.
 
 **Ne jamais lancer `docker compose down -v` sauf intention de tout effacer** : l'option `-v` supprime le volume `emargement_donnees`, donc toute la base et ses signatures.
 
@@ -552,7 +552,7 @@ L'image lance l'application avec `--exiger-en-ligne` (`CMD` du `Dockerfile`). Si
 
 > Démarrage refusé : ce lancement (« --exiger-en-ligne », celui de l'image) exige « application.en_ligne = true » dans le fichier de configuration (voir emargement.exemple.toml).
 
-Corriger `emargement.toml`, puis `docker compose up -d`. Aucune base n'est créée avant ce refus.
+Corriger `emargement.toml`, puis `docker compose restart application`. Aucune base n'est créée avant ce refus.
 
 ### 10.5 Premier lancement en ligne
 
@@ -572,9 +572,9 @@ Ne pas publier l'identifiant. Le compte de l'hébergeur doit avoir une authentif
 
 ### 10.7 Surveillance
 
-- `docker compose ps` : `application` doit être « healthy ». `application` et `caddy` sont relancés automatiquement après un redémarrage du serveur (`restart: unless-stopped`).
+- `docker compose ps` : `application` doit être « healthy ». `application` et `caddy` sont relancés automatiquement après un redémarrage du serveur (`restart: unless-stopped`). « unhealthy » (l'application ne répond plus) : `docker compose restart application` ; Docker ne la relance pas seul dans ce cas.
 - `https://emargement.exemple.fr/sante` doit répondre `ok`. C'est aussi le contrôle de santé du conteneur.
-- Les réponses 502 du frontal (application arrêtée) n'apparaissent pas dans les journaux de Caddy : Caddy n'écrit pas les journaux qui portent l'adresse du visiteur et le jeton du QR code. En cas de doute, lire l'état (`docker compose ps`) et le journal de l'application (`docker compose logs application`).
+- Les réponses 502 du frontal (application arrêtée) n'apparaissent pas dans les journaux de Caddy : Caddy n'écrit pas les journaux qui portent l'adresse du visiteur et le jeton du QR code. En cas de doute, lire l'état (`docker compose ps -a`) et le journal de l'application (`docker compose logs application`).
 - Les journaux Docker sont bornés à 3 fichiers de 10 Mio par service.
 
 ### 10.8 Limitation de débit
@@ -587,8 +587,9 @@ Caddy ne limite pas le nombre de requêtes. C'est l'application qui limite elle-
 |---|---|---|
 | 400 | Titre « Adresse non reconnue » : « Cette adresse ne correspond pas à celle de l'application d'émargement. » | Candidat : prévenir le formateur. Formateur : voir la rubrique « Adresse non reconnue » ci-dessous. |
 | 503 | Titre « Service occupé » : « Service momentanément occupé : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez dans quelques secondes. » ; sur les autres pages : « Service momentanément occupé : réessayez dans un instant. » | Attendre et réessayer. |
-| 408 | Titre « Délai dépassé » : « La demande n'est pas arrivée en entier à temps : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez. » | Réessayer, de préférence sur une meilleure connexion. |
-| 413 | « Demande trop volumineuse pour ce formulaire : rien n'a été vérifié et cette tentative n'est pas comptée. » ; sur les pages d'images : « Requête trop volumineuse. » | Pour une image, la réduire (section 6.8). Sinon, réessayer. |
+| 408 | Titre « Délai dépassé » : « La demande n'est pas arrivée en entier à temps : rien n'a été vérifié et cette tentative n'est pas comptée. Réessayez. » ; sur les autres pages : « La demande n'est pas arrivée en entier à temps : rien n'a été enregistré. Revenez à la page précédente et réessayez, de préférence avec une meilleure connexion. » | Réessayer, de préférence sur une meilleure connexion. |
+| 413 | Connexion, changement du mot de passe, sortie du mode assisté (titre « Demande trop volumineuse ») : « Demande trop volumineuse pour ce formulaire : rien n'a été vérifié et cette tentative n'est pas comptée. » ; logo ou cachet : « Requête trop volumineuse. » « L'image dépasse 400 Kio. » et le lien « Retour aux paramètres » ; autres pages : « Requête trop volumineuse. » ; envoi de plus de 64 Mio (frontal) : « Envoi trop volumineux : rien n'a été enregistré. Pour une image d'en-tête, la réduire à moins de 400 Kio, puis revenir à la page précédente et réessayer. » | Pour une image, la réduire (section 6.8). Sinon, revenir à la page précédente et réessayer. |
+| 503 (frontal) | « Application momentanément indisponible : réessayez dans quelques minutes. Si le problème persiste, prévenez le formateur. » | Application arrêtée ou en cours de redémarrage : `docker compose ps -a`, puis section 10.7. |
 | 429 | « Trop de tentatives. Veuillez réessayer plus tard. » | Se connecter depuis un autre appareil, ou attendre que les échecs sortent de la fenêtre de 15 minutes. |
 | 403 | « Accès refusé. Si le problème persiste, prévenez le formateur. » | Section 7, « Si la page ne s'affiche pas ». |
 
@@ -598,7 +599,7 @@ Dans le journal de l'application, le statut `499` signifie que le client a ferm�
 
 La page « Adresse non reconnue » (erreur 400) s'affiche quand l'adresse ouverte dans le navigateur n'a ni le nom de domaine (ou l'adresse IP) de `url_publique`, ni celui d'une des `origines_supplementaires` (fichier `emargement.toml`).
 
-- En ligne : ouvrir exactement l'adresse de `url_publique` (par exemple `https://emargement.exemple.fr`). Le nom de domaine du bloc de site du `Caddyfile` doit être celui de `url_publique`. Après une correction de `emargement.toml` : `docker compose up -d` ; après une correction du `Caddyfile` : `docker compose restart caddy`.
+- En ligne : ouvrir exactement l'adresse de `url_publique` (par exemple `https://emargement.exemple.fr`). Le nom de domaine du bloc de site du `Caddyfile` doit être celui de `url_publique`. Après une correction de `emargement.toml` : `docker compose restart application` ; après une correction du `Caddyfile` : `docker compose restart caddy`.
 - Sur le Mac (phase de test) : le formateur ouvre `http://localhost:8000`, jamais `http://127.0.0.1:8000` ; les candidats ouvrent l'adresse du QR code, construite à partir de `url_publique`. Si l'adresse IP du Mac a changé, voir section 7, « Si la page ne s'affiche pas sur le téléphone », point 3.
 - Le port compte aussi : avec un autre port que celui de `url_publique` ou de l'origine supplémentaire, les pages s'affichent mais l'envoi des formulaires est refusé (« Erreur 403 »).
 
@@ -619,11 +620,12 @@ docker run --rm --user 0:0 --entrypoint tar -v emargement_donnees:/source:ro -v 
 docker compose start application
 ```
 
-Tester la procédure une fois, avant la première mise à jour, en vérifiant que l'archive se relit : `gpg --output essai.tar.gz --decrypt donnees-AAAA-MM-JJ.tar.gz.gpg`, puis `tar -tzf essai.tar.gz` doit lister `./emargement.sqlite3` ; supprimer ensuite `essai.tar.gz`. Si la commande `gpg` manque sur le serveur, installer le paquet `gnupg`. L'archive contient des données personnelles : la chiffrer (par exemple `gpg --symmetric --cipher-algo AES256`, puis supprimer le `.tar.gz` en clair), la garder hors du serveur, et la supprimer au plus tard 30 jours après sa création. Inscrire la copie au registre (section 9).
+L'archive contient des données personnelles : la chiffrer (par exemple `gpg --symmetric --cipher-algo AES256`, puis supprimer le `.tar.gz` en clair), la garder hors du serveur, et la supprimer au plus tard 30 jours après sa création. Tester la procédure une fois, avant la première mise à jour, en vérifiant que l'archive se relit : `gpg --output essai.tar.gz --decrypt donnees-AAAA-MM-JJ.tar.gz.gpg`, puis `tar -tzf essai.tar.gz` doit lister `./emargement.sqlite3` ; supprimer ensuite `essai.tar.gz`. Si la commande `gpg` manque sur le serveur, installer le paquet `gnupg`. Inscrire la copie au registre (section 9).
 
 ### 10.12 Changer un réglage
 
-- `.env` ou `emargement.toml` modifié : `docker compose up -d` recrée le service `application` avec la nouvelle configuration.
+- `.env` modifié : `docker compose up -d` (le service `application` est recréé).
+- `emargement.toml` modifié : `docker compose restart application`. `docker compose up -d` ne suffit pas : il ne voit pas la modification de ce fichier, et l'ancienne configuration resterait active sans aucun message. Vérifier ensuite que `docker compose ps` affiche `application` lancée depuis quelques secondes, puis « healthy ». Si `.env` a aussi changé : `docker compose up -d`, puis `docker compose restart application`.
 - `Caddyfile` modifié : `docker compose restart caddy`.
 - Ces fichiers restent sur le serveur, hors de l'image.
 
@@ -650,14 +652,14 @@ L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes d
 1. Sauvegarder le volume (section 10.11). La commande arrête puis relance l'application.
 2. Mettre à jour les fichiers du projet : copie des nouveaux fichiers, ou `git pull` si le dossier est un clone. `.env`, `emargement.toml` et `Caddyfile` ne sont pas dans git : ils restent en place.
 3. Lancer : `docker compose up -d --build`.
-4. Vérifier : `docker compose ps` affiche `application` « healthy ».
+4. Vérifier : `docker compose ps -a` affiche `application` « healthy ».
 5. Supprimer la copie du volume dès que la nouvelle version fonctionne, et au plus tard 30 jours après sa création (section 9).
 
 Ne pas utiliser `docker compose down -v` pendant une mise à jour (section 10.3).
 
 ### 11.3 Après une mise à jour, l'application ne démarre plus
 
-- `docker compose ps` affiche « Restarting » : lire la dernière ligne de `docker compose logs application`. Si c'est le message « Démarrage refusé » (section 10.4), corriger `emargement.toml` puis `docker compose up -d`.
+- `docker compose ps -a` affiche « Restarting » ou « Exited » : lire la dernière ligne de `docker compose logs application`. Si c'est le message « Démarrage refusé » (section 10.4), corriger `emargement.toml` puis `docker compose restart application`.
 - Pour toute autre erreur, ne pas relancer en boucle : noter la dernière ligne du journal et prévenir la personne qui maintient l'application.
 - Si la base est en cause, la restauration de la copie faite avant la mise à jour est à préparer avec le formateur avant la première mise à jour : elle n'est pas décrite ici.
 
