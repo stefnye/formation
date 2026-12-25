@@ -557,3 +557,7 @@ Décision : **la proposition de l'agent est retenue**, étendue à la ligne de m
 ### 9.8 Règle proposée (pour accord du formateur, **non ajoutée** à `CLAUDE.md`)
 
 **L18** (`docs/retours.md`, R8a) : « Une fiche qui change une valeur figée par des tests (version du schéma, nombre de routes, constante de sécurité) liste tous les fichiers de tests qui la nomment, relevés par recherche dans `tests/` (pour une migration : `VERSION_SCHEMA` et `user_version`) ; hors du test de valeur, un test suit la constante au lieu de recopier sa valeur. → M9 puis EV1 : version du schéma figée hors de la liste de la tâche, suite rouge à la livraison. »
+
+### 9.9 Accord du formateur sur R8a (2026-12-25)
+
+Réponse du formateur : « Oui ». Règle L18 ajoutée à `CLAUDE.md`. EV1b lancée (consigne du §9.5), puis EV2 et EV7 en parallèle (§9.7) sur suite verte.
