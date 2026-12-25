@@ -1,4 +1,4 @@
-"""Fenêtre de validité du QR d'une demi-journée (conception 5.1).
+"""Fenêtres temporelles : QR d'une demi-journée (conception 5.1), signature assistée, évaluation (M43).
 
 Fenêtre : [début, début + 60 min + tolérance[. Le début est l'heure murale Europe/Paris de la
 demi-journée (`fold=0` : heure ambiguë -> première occurrence ; heure inexistante -> décalage d'avant
@@ -7,9 +7,13 @@ le changement), converti en UTC. Seule définition de la fenêtre : affichage et
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 
 from app.horloge import FUSEAU
+from app.modeles.demi_journees import DemiJournee
+from app.modeles.evaluations import Evaluation
+from app.modeles.formations import Formation
 
 DUREE_QR = timedelta(minutes=60)
 TOLERANCE_MAX_MINUTES = 30
@@ -65,4 +69,27 @@ def plage_assistee_ouverte(
     if maintenant.tzinfo is None:
         raise ValueError("L'instant comparé doit porter un fuseau horaire.")
     debut, fin = plage_assistee(jour, heure_debut, date_fin)
+    return debut <= maintenant < fin
+
+
+def derniere_demi_journee(demi_journees: Iterable[DemiJournee]) -> DemiJournee | None:
+    """Celle dont le début est le plus tardif (même `_debut_utc`) ; `None` s'il n'y en a aucune."""
+    return max(demi_journees, key=lambda d: _debut_utc(d.date, d.heure_debut), default=None)
+
+
+def evaluation_ouverte(
+    evaluation: Evaluation | None,
+    formation: Formation,
+    derniere_demi_journee: DemiJournee | None,
+    maintenant: datetime,
+) -> bool:
+    """Évaluation préparée, non close, et `maintenant` dans [début de la dernière demi-journée, lendemain de `date_fin` 00:00[.
+
+    Mêmes bornes que `plage_assistee` (M43) ; `maintenant` doit porter un fuseau.
+    """
+    if maintenant.tzinfo is None:
+        raise ValueError("L'instant comparé doit porter un fuseau horaire.")
+    if evaluation is None or evaluation.close_le is not None or derniere_demi_journee is None:
+        return False
+    debut, fin = plage_assistee(derniere_demi_journee.date, derniere_demi_journee.heure_debut, formation.date_fin)
     return debut <= maintenant < fin
