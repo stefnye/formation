@@ -236,3 +236,109 @@ def test_liste_avec_identite_affiche_les_deux_lignes_apres_la_mention(gabarit):
     assert premier_paragraphe(rendu) == TEXTE_ATTENDU, gabarit
     assert rendu.count("Responsable du traitement : Formateur de test</p>") == 1, gabarit
     assert rendu.count("Contact pour les données personnelles : contact.test@exemple.invalid</p>") == 1, gabarit
+
+
+# Mention d'information de l'évaluation (H15, docs/evaluation.md §3.5 et §8.1 h1 à h3).
+# Partiel nouveau, rendu seul ici : EV3 l'inclura en tête du questionnaire. Ses témoins fautifs sont
+# h1 (un mot du texte changé), h2 (un lien ajouté) et h3 (une ligne d'identité retirée).
+
+PARTIEL_EVALUATION = DOSSIER / "_mention_evaluation.html"
+PARTIEL_EVALUATION_NOM = "_mention_evaluation.html"
+SAIN_EVALUATION = PARTIEL_EVALUATION.read_text(encoding="utf-8")
+
+TEXTE_EVALUATION_ATTENDU = (
+    "Ce questionnaire est facultatif. Votre formateur, responsable du traitement, l'utilise pour évaluer et "
+    "améliorer la formation et, le cas échéant, en rendre compte à son financeur ou à son certificateur qualité. "
+    "Votre nom sert uniquement à vérifier que vous ne répondez qu'une fois : il n'est pas enregistré avec vos "
+    "réponses, qui ne peuvent donc pas vous être restituées ni être modifiées après envoi. N'indiquez pas dans les "
+    "zones de texte d'informations personnelles vous concernant ou concernant d'autres personnes. Les réponses sont "
+    "conservées 5 ans après la fin de la formation, puis supprimées. Pour toute question ou pour exercer vos droits, "
+    "adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr)."
+)
+
+
+def anomalies_evaluation(source: str) -> set[str]:
+    """Écarts au gabarit de la mention de l'évaluation. Une étiquette par branche ; un témoin n'en produit qu'une."""
+    trouvees = set()
+    if premier_paragraphe(source) != TEXTE_EVALUATION_ATTENDU:
+        trouvees.add("texte h1")
+    if BALISES_JINJA.findall(source) != BALISES_JINJA_ATTENDUES:
+        trouvees.add("balises Jinja2")
+    minuscules = source.lower()
+    for interdit in INTERDITS:
+        if interdit in minuscules:
+            trouvees.add(f"interdit {interdit}")
+    reste = BALISES_JINJA.sub("", source).replace(OUVRANT, "").replace("</p>", "")
+    if "<" in reste or ">" in reste or PARAGRAPHE_OUVRANT.findall(source) != [OUVRANT] * 3:
+        trouvees.add("balises HTML")
+    return trouvees
+
+
+TEMOINS_FAUTIFS_EVALUATION = {
+    "h1 : un mot du texte changé": (
+        SAIN_EVALUATION.replace("facultatif", "obligatoire", 1),
+        {"texte h1"},
+    ),
+    "h2 : lien ajouté dans la mention": (
+        SAIN_EVALUATION.replace("(cnil.fr).", '(<a href="https://exemple.invalid/">cnil.fr</a>).', 1),
+        {"interdit <a", "interdit href", "balises HTML"},
+    ),
+    "h3 : ligne d'identité retirée": (
+        SAIN_EVALUATION.replace(LIGNE_CONTACT + "\n", ""),
+        {"balises Jinja2", "balises HTML"},
+    ),
+}
+
+
+def test_mention_evaluation_texte_exact_une_seule_fois():
+    assert premier_paragraphe(SAIN_EVALUATION) == TEXTE_EVALUATION_ATTENDU
+    assert SAIN_EVALUATION.count(TEXTE_EVALUATION_ATTENDU) == 1
+
+
+def test_mention_evaluation_partiel_sain_sans_anomalie():
+    assert anomalies_evaluation(SAIN_EVALUATION) == set()
+
+
+def test_mention_evaluation_identite_dans_l_ordre():
+    assert SAIN_EVALUATION.splitlines()[1:] == [LIGNE_RESPONSABLE, LIGNE_CONTACT]
+
+
+def test_mention_evaluation_seules_balises_jinja_attendues():
+    assert BALISES_JINJA.findall(SAIN_EVALUATION) == BALISES_JINJA_ATTENDUES
+
+
+def test_mention_evaluation_sans_lien_ni_script():
+    minuscules = SAIN_EVALUATION.lower()
+    for interdit in INTERDITS:
+        assert interdit not in minuscules, interdit
+
+
+@pytest.mark.parametrize("nom", list(TEMOINS_FAUTIFS_EVALUATION))
+def test_garde_mention_evaluation_repere_chaque_temoin_fautif(nom):
+    source, attendu = TEMOINS_FAUTIFS_EVALUATION[nom]
+    assert source != SAIN_EVALUATION, "le témoin doit différer du fichier livré"
+    assert anomalies_evaluation(source) == attendu, nom
+
+
+def test_rendu_mention_evaluation_seule_sans_identite():
+    rendu = rendre(PARTIEL_EVALUATION_NOM, responsable=None, contact=None)
+    assert len(PARAGRAPHE.findall(rendu)) == 1
+    assert premier_paragraphe(rendu) == TEXTE_EVALUATION_ATTENDU
+    assert rendu.count(TEXTE_EVALUATION_ATTENDU) == 1
+    assert "Responsable du traitement" not in rendu
+    assert "Contact pour les données personnelles" not in rendu
+
+
+def test_rendu_mention_evaluation_avec_identite_dans_l_ordre():
+    rendu = rendre(PARTIEL_EVALUATION_NOM, responsable="Formateur de test", contact="contact.test@exemple.invalid")
+    assert len(PARAGRAPHE.findall(rendu)) == 3
+    assert premier_paragraphe(rendu) == TEXTE_EVALUATION_ATTENDU
+    assert rendu.count("Responsable du traitement : Formateur de test</p>") == 1
+    assert rendu.count("Contact pour les données personnelles : contact.test@exemple.invalid</p>") == 1
+    assert rendu.index("Responsable du traitement") < rendu.index("Contact pour les données personnelles")
+
+
+def test_rendu_mention_evaluation_responsable_script_echappe():
+    rendu = rendre(PARTIEL_EVALUATION_NOM, responsable="<script>alert(1)</script>", contact=None)
+    assert "<script" not in rendu
+    assert "Responsable du traitement : &lt;script&gt;alert(1)&lt;/script&gt;</p>" in rendu

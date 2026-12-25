@@ -736,3 +736,83 @@ form.formulaire-en-ligne {
   border: 1px solid #767676;
   border-radius: 4px;
 }
+
+/* Questionnaire d'évaluation (version 2) : colonne unique, sans défilement horizontal à 320 px */
+.questionnaire {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  max-width: 40rem;
+  min-width: 0;
+}
+
+/* Bloc d'une question : libellé au-dessus de la réponse */
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Échelle 1 à 5 et « Sans objet » : boutons radio sur une ligne, passent à la ligne au besoin */
+.echelle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.echelle label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 0.75rem;
+  border: 1px solid #595959;
+  border-radius: 4px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.echelle input[type="radio"] {
+  margin: 0 0.35rem 0 0;
+}
+
+/* Bandeau « Peu de réponses » : le texte porte le sens, la couleur seule ne suffit pas */
+.bandeau-avertissement {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid #8a4b00;
+  border-radius: 4px;
+  background: #fff4e0;
+  color: #1c1c1c;
+  font-weight: 600;
+}
+
+/* Synthèse : répartition des réponses, colonnes qui se rompent au lieu de déborder */
+.synthese {
+  width: 100%;
+  max-width: 100%;
+}
+
+.synthese th,
+.synthese td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+/* Fiche d'une réponse (formateur, après clôture) */
+.fiche-reponse {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid #767676;
+  border-radius: 4px;
+  background: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.fiche-reponse p {
+  margin: 0.25rem 0;
+}
