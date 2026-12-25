@@ -183,3 +183,12 @@ Format d'une entrée :
 - **Erreur exacte** : `tests/securite/test_limitation.py:760: assert db.VERSION_SCHEMA == 3` puis `E  assert 4 == 3`.
 - **Question précise** : quelle tâche remplace ces deux valeurs (proposition : ligne 760 supprimée, la valeur étant déjà fixée par `tests/test_db.py`, et ligne 763 comparée à `db.VERSION_SCHEMA`) ?
 - **Résolu par** : Opus (R8a, 2026-12-25, sur 9a9b335). Résolu par Opus : proposition retenue, étendue à la ligne de même nature de `tests/test_db.py` ; voir `docs/evaluation.md` §9.5, tâche **EV1b** (sonnet-developpeur ; `tests/securite/test_limitation.py` et `tests/test_db.py` seulement) : ligne 760 supprimée (la valeur est fixée par `test_valeur_de_la_version_du_schema_et_migrations_continues`), ligne 763 comparée à `db.VERSION_SCHEMA`, et `== 4` de `test_migration_v3_vers_4_conserve_les_donnees_et_le_declencheur` comparé à `db.VERSION_SCHEMA`. Critère : suite sans échec ; le test garde la migration n° 3 d'une base v2 (vérifié sur copie : correction seule → vert ; correction + déclencheur retiré de `MIGRATIONS[3]` → `test_migration_3_d_une_base_existante` échoue). À faire avant EV2 ∥ EV7. L'agent a eu raison de s'arrêter : le fichier manquait à la liste de ma fiche (§8.6).
+
+---
+
+- **Tâche** : EV2 (`docs/evaluation.md` §9.7), point hors liste : le test M40 « texte refusé réaffiché échappé » demande un gabarit (route et page du questionnaire, fichiers d'EV3) ; signalé dans le rapport de l'agent, reporté ici par R8a2 (règle « Un point hors liste qui ne bloque pas le reste de la tâche est signalé dans `docs/blocages.md` avant toute modification »).
+- **Agent** : sonnet-developpeur (EV2) ; aucun fichier hors liste touché ; le reste de la tâche est livré (5f5e7f6).
+- **Essais** : sans objet (aucun gabarit dans la liste d'EV2).
+- **Erreur exacte** : sans objet.
+- **Question précise** : quelle tâche écrit ce test ?
+- **Résolu par** : Opus (R8a2, 2026-12-25, sur 1e5e4d7). Résolu par Opus : **EV3** l'écrit dans `tests/routes/test_evaluation_publique.py` (consigne `docs/evaluation.md` §10.6, point 8) ; colonne M40 du §7 de `docs/conception.md` mise à jour. EV3 retire aussi le champ du candidat et le jeton de formulaire, chacun présent exactement une fois, avant `evaluation.valider`. L'agent a eu raison de ne pas créer de gabarit ; il devait l'écrire ici avant de terminer.
