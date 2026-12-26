@@ -1114,3 +1114,51 @@ Suite complète `.venv/bin/python -m pytest -rs` sur l'arbre : **3 761 exécuté
 - **H15c** (haiku-assistant) : README, tableau 6.10 rejoué pour les états d'après le dernier jour (EV4b, 2154800), et lignes manquantes (403 du jeton de formulaire formateur, 409 export CSV avant clôture), chacune rejouée.
 - **G3** (opus-architecte) : garde des actions de formulaire rendue aussi dans les états « suspendue » et « non ouverte » (entrée EV4b de `docs/blocages.md`), contrôle positif par état.
 - Puis LINT-4 (haiku-lint), puis relecture R8d (opus-architecte : EV4b, H15b, T13, C1, H15c, G3).
+
+## 17. G3 : garde des formulaires dans chaque état de la page « Évaluation » (opus-architecte, 2026-12-26, sur c069fbe ; accord du formateur §16.11)
+
+### 17.1 États relevés (`app/routes/evaluation_formateur.py`, `_etat` ; gabarit `formateur/evaluation.html`)
+
+| État (`_etat`) | Libellé « État : » | Actions de la page 49 (suffixes de `…/evaluation`, plus `/deconnexion`) |
+|---|---|---|
+| `periode_passee` (jamais ouverte, après le dernier jour) | Non ouverte | aucune |
+| `non_ouverte` (jamais ouverte, avant ou pendant) | Non ouverte | `/ouvrir` (« Ouvrir l'évaluation ») |
+| `ouverte` | Ouverte | `/suspendre`, `/qr/regenerer`, `/clore` |
+| `a_venir` (ouverte, avant le premier jour) | Ouverte, accessible aux candidats à partir du jj/mm | mêmes qu'`ouverte` |
+| `suspendue` | Suspendue | `/ouvrir` (« Reprendre »), `/clore` |
+| `terminee` (non close, après le dernier jour) | Terminée | `/clore` |
+| `close` | Close | `/reponses/{clé}/supprimer`, une par réponse |
+
+`a_venir` a les formulaires d'`ouverte` mais il est rendu aussi : une condition du gabarit peut l'en séparer et son libellé diffère (une ligne de raison : la garde suit `_etat`, pas une lecture du gabarit qui pourrait changer). Les exports (55, 56) réaffichent la page 49 dans l'état présent (409) tant qu'elle n'est pas close : contrôlés de même.
+
+### 17.2 Garde (`tests/securite/test_gabarits_formulaires.py`)
+
+- `test_les_actions_rendues_correspondent_a_des_routes_post_declarees` : les deux parcours complets des pages F (ouverte, close) sont conservés ; en plus, la page 49 est rendue dans les sept états, dans l'ordre période passée, non ouverte, ouverte, à venir, suspendue, (reprise et une réponse), terminée, close. Horloge figée à chaque étape, client connecté à cet instant (une session ne survit pas à un saut de jours). Dans chaque état : chaque action est une route POST déclarée, ensemble **exact** (`ecarts_page_49` : manquantes, en trop, doublons), libellé exact de l'état rendu et libellé du bouton d'ouverture (`ecarts_etat_rendu`) ; à la fin, tous les états de `ACTIONS_PAGE_49` ont été visités.
+- `test_ecarts_page_49_temoins`, `test_ecarts_etat_rendu_temoins` : témoin sain par état, puis un témoin fautif par branche (action retirée, action en trop même valide, doublon, clé de réponse étrangère, autre formation, état inconnu ; libellé absent, libellé d'un état voisin, libellé non rendu, bouton inversé ou absent).
+- `test_etats_de_la_page_49_alignes_sur_l_application` : les états déclarés sont exactement les chaînes que `_etat` renvoie (AST, lecture de `app/` pour comparer seulement) ; un état ajouté à l'application échoue ici.
+- Décision : contrôle **exact** et non « attendues présentes » (`<=`) comme en R8c ; pourquoi : m4, m5 et m7 (action valide en trop, ou en double) passaient le contrôle par inclusion.
+
+### 17.3 Mutations (copie `git archive c069fbe` + le fichier de G3, hors dépôt, `…/scratchpad/g3/` ; `python -m pytest -rfEs` ; `app.__file__` vérifié dans la copie par un test de la même commande, arrêt sinon ; témoins d'abord)
+
+Témoins : G3 non muté 109 passés (108 du fichier + le test d'origine), 0 sauté ; ancien fichier de c069fbe non muté 106 passés. 23 copies : 17 mutations jouées sur G3, toutes tuées ; 4 rejouées sur la garde de c069fbe (m1, m2, m4, m5), toutes survivantes ; 2 témoins.
+
+| Mutation | G3 | Garde de c069fbe |
+|---|---|---|
+| m1 action fautive dans « Ouvrir l'évaluation » seul | tuée (non_ouverte, route non déclarée) | survit |
+| m2 action fautive dans « Reprendre » seul | tuée (suspendue) | survit |
+| m3 état « suspendue » retiré du parcours | tuée (état non visité) | — |
+| m3b état « période passée » retiré du parcours | tuée (état non visité) | — |
+| m4 « Suspendre » rendu aussi en `terminee` (action valide) | tuée (en trop) | survit |
+| m5 « Ouvrir » rendu aussi en `periode_passee` (action valide) | tuée (en trop) | survit |
+| m6 `_etat` renvoie un état nouveau | tuée (alignement) | — |
+| m7 « Clore » rendu deux fois en `suspendue` | tuée (doublon) | — |
+| m8 `veille` placée le premier jour (à venir rendu « Ouverte ») | tuée (libellé) ; avec d4, seul le témoin d4 échoue | — |
+| m9 libellés « Reprendre » / « Ouvrir » inversés | tuée (bouton) ; avec d5, seul le témoin d5 échoue | — |
+| d1 doublons ignorés ; d2 actions en trop ignorées ; d3 clés de réponse ignorées | tuées (témoins ; d3 aussi par le parcours close) | — |
+| d4 libellé non comparé ; d5 bouton non comparé | tuées (témoins) | — |
+
+m8 + d4 et m9 + d5 montrent que chaque branche nouvelle du contrôle d'état est la seule à tuer son cas (règle « Chaque branche d'un détecteur … »). Survivante : aucune.
+
+### 17.4 Nombres
+
+`tests/securite/test_gabarits_formulaires.py` : 108 passés (105 en c069fbe, +3 tests). `tests/securite/` en `-rs` : 1025 passés, 0 sauté (la suite complète est laissée à R8d). ruff : aucun défaut sur le fichier ; les trois écarts de format signalés par `ruff format --diff` sont antérieurs à G3. Aucun fichier de `app/` modifié.

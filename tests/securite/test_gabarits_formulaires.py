@@ -5,6 +5,7 @@ formulaire sans champ `csrf` ne passerait pas `verifier_csrf`. Les actions rendu
 correspondre à des routes POST déclarées dans `ROUTES_ATTENDUES`.
 """
 
+import html
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -245,14 +246,162 @@ def _parcourir_les_pages_f(application, outils, client, ids, motifs, close: bool
     return pages, actions, exports
 
 
+# Page 49 dans chacun de ses états (G3, règle « Une garde qui rend des pages à états … »). Actions exactes attendues,
+# suffixes de `/formateur/formations/{id}/evaluation` ; `{cle}` : une entrée par réponse enregistrée. Déclarées côté
+# tests ; `test_etats_de_la_page_49_alignes_sur_l_application` confronte les noms d'états à `_etat` (lecture de `app/`
+# pour comparer seulement). `a_venir` a les formulaires d'`ouverte` mais il est rendu aussi : son libellé diffère et
+# une condition du gabarit peut l'en séparer.
+ACTIONS_PAGE_49 = {
+    "periode_passee": set(),  # jamais ouverte, après le dernier jour : aucun formulaire propre à la page
+    "non_ouverte": {"/ouvrir"},  # « Ouvrir l'évaluation »
+    "ouverte": {"/suspendre", "/qr/regenerer", "/clore"},
+    "a_venir": {"/suspendre", "/qr/regenerer", "/clore"},  # ouverte, formation pas encore commencée
+    "suspendue": {"/ouvrir", "/clore"},  # « Reprendre »
+    "terminee": {"/clore"},  # non close, après le dernier jour (EV4b, Q81)
+    "close": {"/reponses/{cle}/supprimer"},
+}
+ACTIONS_COMMUNES = {"/deconnexion"}  # gabarit de base
+LIBELLES_PAGE_49 = {  # texte exact de « État : » (fullmatch) ; garantit que l'état rendu est celui qu'on visite
+    "periode_passee": "Non ouverte",
+    "non_ouverte": "Non ouverte",
+    "ouverte": "Ouverte",
+    "a_venir": r"Ouverte, accessible aux candidats à partir du [0-9]{2}/[0-9]{2}",
+    "suspendue": "Suspendue",
+    "terminee": "Terminée",
+    "close": "Close",
+}
+BOUTON_OUVRIR = {"non_ouverte": "Ouvrir l'évaluation", "suspendue": "Reprendre"}  # même formulaire, deux libellés
+LIBELLE_ETAT = re.compile(r"<strong>État :\s*(.*?)\s*</strong>", re.S)
+BOUTON = re.compile(r"<button\b[^>]*>(.*?)</button>", re.S)
+
+
+def ecarts_etat_rendu(etat: str, page: str) -> list[str]:
+    """Écarts entre la page rendue et l'état visité : libellé « État : », libellé du bouton d'ouverture."""
+    ecarts = []
+    libelle = LIBELLE_ETAT.search(page)
+    if not libelle or not re.fullmatch(LIBELLES_PAGE_49[etat], html.unescape(libelle.group(1))):
+        ecarts.append("libellé")
+    if etat in BOUTON_OUVRIR and BOUTON_OUVRIR[etat] not in map(html.unescape, BOUTON.findall(page)):
+        ecarts.append("bouton")
+    return ecarts
+
+
+def attendues_page_49(etat: str, base: str, cles: list[str]) -> set[str]:
+    """Actions exactes de la page 49 dans `etat` (KeyError pour un état non déclaré)."""
+    attendues = set(ACTIONS_COMMUNES)
+    for suffixe in ACTIONS_PAGE_49[etat]:
+        if "{cle}" in suffixe:
+            attendues |= {base + suffixe.replace("{cle}", cle) for cle in cles}
+        else:
+            attendues.add(base + suffixe)
+    return attendues
+
+
+def ecarts_page_49(etat: str, base: str, actions: list[str], cles: list[str] = ()) -> tuple[set[str], set[str]]:
+    """(manquantes, en trop) ; une action rendue deux fois compte en trop (un formulaire par action)."""
+    attendues = attendues_page_49(etat, base, list(cles))
+    doublons = {a for a in actions if actions.count(a) > 1}
+    return attendues - set(actions), (set(actions) - attendues) | doublons
+
+
+def test_ecarts_page_49_temoins():
+    """Témoin sain puis témoins fautifs, par état : action manquante, action en trop (même valide), doublon."""
+    base = "/formateur/formations/3/evaluation"
+    cle = "0123456789abcdef" * 2
+    for etat in ACTIONS_PAGE_49:
+        cles = [cle] if etat == "close" else []
+        saines = sorted(attendues_page_49(etat, base, cles))
+        assert ecarts_page_49(etat, base, saines, cles) == (set(), set()), etat
+        assert ecarts_page_49(etat, base, saines + saines[:1], cles) == (set(), {saines[0]}), etat  # doublon
+        for retiree in saines:
+            assert ecarts_page_49(etat, base, [a for a in saines if a != retiree], cles) == ({retiree}, set())
+        for suffixe in ("/ouvrir", "/suspendre", "/qr/regenerer", "/clore", f"/reponses/{cle}/supprimer"):
+            if base + suffixe not in saines:
+                assert ecarts_page_49(etat, base, saines + [base + suffixe], cles) == (set(), {base + suffixe})
+    # branches propres à `close` : une suppression par réponse, aucune clé inventée
+    assert ecarts_page_49("close", base, ["/deconnexion"], []) == (set(), set())
+    autre = "f" * 32
+    assert ecarts_page_49("close", base, ["/deconnexion", f"{base}/reponses/{autre}/supprimer"], [cle]) == (
+        {f"{base}/reponses/{cle}/supprimer"},
+        {f"{base}/reponses/{autre}/supprimer"},
+    )
+    autre_formation = "/formateur/formations/4/evaluation"  # action d'une autre formation : manquante et en trop
+    assert ecarts_page_49("non_ouverte", autre_formation, ["/deconnexion", f"{base}/ouvrir"]) == (
+        {f"{autre_formation}/ouvrir"},
+        {f"{base}/ouvrir"},
+    )
+    with pytest.raises(KeyError):
+        attendues_page_49("rouverte", base, [])
+
+
+def test_ecarts_etat_rendu_temoins():
+    """Témoins sains par état, puis un témoin fautif par branche : libellé absent, libellé d'un autre état, bouton."""
+
+    def page(libelle: str, bouton: str = "Clore et voir les résultats") -> str:
+        return f'<p><strong>État :\n{libelle}\n</strong></p><form><button type="submit">{bouton}</button></form>'
+
+    ouvrir = "Ouvrir l&#39;évaluation"  # apostrophe échappée par Jinja
+    saines = {
+        "periode_passee": page("Non ouverte"),
+        "non_ouverte": page("Non ouverte", ouvrir),
+        "ouverte": page("Ouverte"),
+        "a_venir": page("Ouverte, accessible aux candidats à partir du 11/01"),
+        "suspendue": page("Suspendue", "Reprendre"),
+        "terminee": page("Terminée"),
+        "close": page("Close"),
+    }
+    assert set(saines) == set(ACTIONS_PAGE_49)
+    for etat, texte in saines.items():
+        assert ecarts_etat_rendu(etat, texte) == [], etat
+    assert ecarts_etat_rendu("ouverte", "<p>Ouverte</p>") == ["libellé"]  # libellé absent
+    assert ecarts_etat_rendu("a_venir", saines["ouverte"]) == ["libellé"]  # état voisin, mêmes formulaires
+    assert ecarts_etat_rendu("ouverte", saines["a_venir"]) == ["libellé"]  # pas un simple début de texte
+    assert ecarts_etat_rendu("a_venir", page("Ouverte, accessible aux candidats à partir du {{ debut }}")) == [
+        "libellé"
+    ]
+    assert ecarts_etat_rendu("non_ouverte", page("Non ouverte", "Reprendre")) == ["bouton"]
+    assert ecarts_etat_rendu("suspendue", page("Suspendue", ouvrir)) == ["bouton"]
+    assert ecarts_etat_rendu("suspendue", page("Suspendue")) == ["bouton"]
+
+
+def test_etats_de_la_page_49_alignes_sur_l_application():
+    """Les états déclarés ici sont exactement ceux que `_etat` renvoie (un état ajouté à l'application échoue ici)."""
+    import ast
+
+    source = (DOSSIER.parent / "routes" / "evaluation_formateur.py").read_text(encoding="utf-8")
+    (fonction,) = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == "_etat"]
+    renvoyes = set()
+    for retour in (n for n in ast.walk(fonction) if isinstance(n, ast.Return)):
+        valeurs = [retour.value.body, retour.value.orelse] if isinstance(retour.value, ast.IfExp) else [retour.value]
+        for valeur in valeurs:
+            assert isinstance(valeur, ast.Constant) and isinstance(valeur.value, str), ast.dump(valeur)
+            renvoyes.add(valeur.value)
+    assert renvoyes == set(ACTIONS_PAGE_49) == set(LIBELLES_PAGE_49)
+
+
+def _controler_la_page_49(client, base: str, etat: str, motifs, cles: list[str] = (), statut: int = 200) -> str:
+    """GET de la page 49 (ou d'un export refusé qui la réaffiche) : état rendu, actions déclarées et exactes."""
+    chemin = base if statut == 200 else base + ".pdf"
+    reponse = client.get(chemin)
+    assert reponse.status_code == statut, (etat, chemin)
+    assert ecarts_etat_rendu(etat, reponse.text) == [], etat
+    actions = re.findall(r'<form\b[^>]*\baction="([^"]*)"', reponse.text)
+    for action in actions:
+        assert route_post_de(action, motifs) is not None, (etat, action)
+    assert ecarts_page_49(etat, base, actions, cles) == (set(), set()), etat
+    return reponse.text
+
+
 def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
     application, outils, client_dans_l_etat, donnees, connexion, horloge_figee
 ):
     """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue (valeurs typées).
 
-    Deux passages (arbitrages EV4, §15, et R8c, §16) : évaluation **ouverte** pendant la formation (horloge figée ;
-    la page 51 sert 200, la page 49 rend « Suspendre », « Régénérer », « Clore », les exports répondent 409), puis
-    **close** avec une réponse (la page 49 rend « Supprimer cette réponse », les exports sont téléchargés).
+    Parcours complet des pages F deux fois (arbitrages EV4, §15, et R8c, §16) : évaluation **ouverte** pendant la
+    formation (la page 51 sert 200, les exports répondent 409), puis **close** avec une réponse (exports téléchargés).
+    Page 49 dans **chacun** de ses états (G3, §17), actions exactes de `ACTIONS_PAGE_49`, page elle-même et export
+    refusé qui la réaffiche (409) : période passée sans ouverture, non ouverte, ouverte, à venir, suspendue, terminée,
+    close. Tous les états déclarés sont visités.
     """
     from datetime import datetime, timezone
 
@@ -263,15 +412,36 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
 
     motifs = motifs_post(ROUTES_ATTENDUES)
     pendant = datetime(2027, 1, 11, 13, 0, tzinfo=timezone.utc)  # premier jour de la formation de `donnees`
-    horloge_figee(pendant)
+    veille = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)  # avant le premier jour (Paris)
+    lendemain = datetime(2027, 1, 13, 12, 0, tzinfo=timezone.utc)  # après le dernier jour (Paris)
     fid = donnees.formation.id
-    assert evaluations.ouvrir(connexion, fid, pendant) is evaluations.ResultatOuverture.OUVERTE
-    client, _ = client_dans_l_etat(application, "normal")
     images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la page 41 rend alors la suppression du logo
     ids = ids_existants(donnees, donnees.emarger(donnees.premier.id, donnees.matin.id))  # page 14 avec un présent
     base = f"/formateur/formations/{fid}/evaluation"
+    visites = []
+    clients = {}
 
-    # 1. Évaluation ouverte.
+    def a_l_instant(instant: datetime):
+        """Horloge figée à `instant`, client connecté à cet instant (une session ne survit pas à un saut de jours)."""
+        horloge_figee(instant)
+        if instant not in clients:
+            clients[instant], _ = client_dans_l_etat(application, "normal")
+        return clients[instant]
+
+    def page_49(etat: str, cles: list[str] = ()) -> None:
+        _controler_la_page_49(client, base, etat, motifs, list(cles))
+        if etat != "close":  # un export refusé réaffiche la page 49 dans le même état
+            _controler_la_page_49(client, base, etat, motifs, list(cles), statut=409)
+        visites.append(etat)
+
+    # 1. Aucune évaluation : après le dernier jour, puis pendant la formation.
+    client = a_l_instant(lendemain)
+    page_49("periode_passee")
+    client = a_l_instant(pendant)
+    page_49("non_ouverte")
+
+    # 2. Évaluation ouverte : parcours complet des pages F.
+    assert evaluations.ouvrir(connexion, fid, pendant) is evaluations.ResultatOuverture.OUVERTE
     pages, actions, exports = _parcourir_les_pages_f(application, outils, client, ids, motifs, close=False)
     assert pages >= 5
     assert exports == len(EXPORTS_EVALUATION), "exports absents du parcours : chemins de EXPORTS_EVALUATION périmés"
@@ -284,12 +454,24 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
         "/formateur/parametres/images/logo/supprimer",
     } <= actions
     assert {f"{base}/suspendre", f"{base}/qr/regenerer", f"{base}/clore"} <= actions, "page 49 ouverte non contrôlée"
+    page_49("ouverte")
+    client = a_l_instant(veille)
+    page_49("a_venir")
 
-    # 2. Évaluation close, avec une réponse : formulaire de suppression et téléchargements.
+    # 3. Suspendue, puis reprise et une réponse ; terminée après le dernier jour.
+    client = a_l_instant(pendant)
+    assert evaluations.suspendre(connexion, fid) is evaluations.ResultatSuspension.SUSPENDUE
+    page_49("suspendue")
+    assert evaluations.ouvrir(connexion, fid, pendant) is evaluations.ResultatOuverture.OUVERTE  # « Reprendre »
     jeton = evaluations.lire_par_formation(connexion, fid).jeton
     reponse = evaluation.valider([("satisfaction", "4")]).reponse
     resultat = evaluations.enregistrer_reponse(connexion, jeton, donnees.premier.id, reponse)
     assert resultat is evaluations.Resultat.ENREGISTREE
+    client = a_l_instant(lendemain)
+    page_49("terminee")
+
+    # 4. Close, avec une réponse : formulaire de suppression et téléchargements.
+    client = a_l_instant(pendant)
     assert evaluations.clore(connexion, fid, int(pendant.timestamp())) is not None
     pages_closes, actions_closes, exports_clos = _parcourir_les_pages_f(
         application, outils, client, ids, motifs, close=True
@@ -299,6 +481,9 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
     suppressions = [a for a in actions_closes if re.fullmatch(re.escape(base) + r"/reponses/[0-9a-f]{32}/supprimer", a)]
     assert len(suppressions) == 1, "page 49 close non contrôlée"
     assert f"{base}/suspendre" not in actions_closes  # l'état « close » est bien celui qui est rendu
+    page_49("close", [r.id.hex() for r in evaluations.lister_reponses(connexion, fid)])
+
+    assert sorted(visites) == sorted(ACTIONS_PAGE_49), "un état de la page 49 n'est pas visité"
 
 
 # --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---
