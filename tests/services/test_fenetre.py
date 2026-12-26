@@ -151,8 +151,8 @@ def _evaluation(close_le=None, ouverte=True):
     return Evaluation(1, JETON_EVALUATION, 1, close_le, ouverte)
 
 
-def _formation(date_fin="2027-01-12"):
-    return Formation(1, "Formation", "2027-01-11", date_fin)
+def _formation(date_fin="2027-01-12", date_debut="2027-01-11"):
+    return Formation(1, "Formation", date_debut, date_fin)
 
 
 def _ouverte(instant, evaluation=None, formation=None):
@@ -172,6 +172,37 @@ def test_evaluation_date_fin_reportee_reste_ouverte_jusqu_au_nouveau_dernier_jou
     assert _ouverte(datetime(2027, 1, 12, 23, 0, tzinfo=UTC), formation=formation)
     assert _ouverte(datetime(2027, 1, 15, 22, 59, 59, tzinfo=UTC), formation=formation)
     assert not _ouverte(datetime(2027, 1, 15, 23, 0, tzinfo=UTC), formation=formation)
+
+
+def test_evaluation_fermee_avant_le_premier_jour_de_la_formation():
+    minuit = datetime(2027, 1, 10, 23, 0, tzinfo=UTC)  # 11/01 00:00 Paris (UTC+1)
+    assert not _ouverte(minuit - timedelta(days=30))
+    assert not _ouverte(minuit - SECONDE)  # veille 23:59:59 à Paris
+    assert _ouverte(minuit)
+    assert _ouverte(minuit + SECONDE)
+
+
+def test_evaluation_formation_entiere_reportee_fermee_jusqu_au_nouveau_premier_jour():
+    formation = _formation(date_debut="2027-04-07", date_fin="2027-04-09")
+    minuit = datetime(2027, 4, 6, 22, 0, tzinfo=UTC)  # 07/04 00:00 Paris (UTC+2)
+    assert not _ouverte(datetime(2027, 1, 11, 13, 0, tzinfo=UTC), formation=formation)
+    assert not _ouverte(minuit - SECONDE, formation=formation)
+    assert _ouverte(minuit, formation=formation)
+
+
+@pytest.mark.parametrize(
+    ("jour", "debut"),
+    [
+        ("2027-07-13", datetime(2027, 7, 12, 22, 0, tzinfo=UTC)),  # été : Paris = UTC+2
+        ("2027-03-28", datetime(2027, 3, 27, 23, 0, tzinfo=UTC)),  # jour du passage à l'heure d'été : minuit avant
+        ("2027-03-29", datetime(2027, 3, 28, 22, 0, tzinfo=UTC)),  # lendemain du passage à l'heure d'été
+        ("2027-10-31", datetime(2027, 10, 30, 22, 0, tzinfo=UTC)),  # jour du retour à l'heure d'hiver : minuit avant
+        ("2027-11-01", datetime(2027, 10, 31, 23, 0, tzinfo=UTC)),  # lendemain du retour à l'heure d'hiver
+    ],
+)
+def test_evaluation_premier_jour_aux_changements_d_heure(jour, debut):
+    formation = _formation(date_debut=jour, date_fin=jour)
+    assert [_ouverte(t, formation=formation) for t in (debut - SECONDE, debut)] == [False, True]
 
 
 @pytest.mark.parametrize(

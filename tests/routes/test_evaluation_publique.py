@@ -300,6 +300,38 @@ def test_date_de_fin_reportee_reste_ouverte_et_ferme_au_nouveau_lendemain(reelle
     verifier_fermee(reelle.get())  # reportée après clôture : reste close
 
 
+def test_formation_entiere_reportee_fermee_jusqu_au_nouveau_premier_jour(reelle, connexion):
+    """Q79 : fermée avant le nouveau `date_debut` 00:00 Paris, puis de nouveau accessible sans action."""
+    formation_id = reelle.d.formation.id
+    evaluations.ouvrir(connexion, formation_id, INSTANT_EVALUATION)
+    assert reelle.get().status_code == 200  # témoin avant le report
+    connexion.execute(
+        "UPDATE formations SET date_debut = '2027-04-07', date_fin = '2027-04-09' WHERE id = ?", (formation_id,)
+    )
+
+    def tables():
+        return [
+            [tuple(ligne) for ligne in connexion.execute(requete)]
+            for requete in (
+                "SELECT * FROM evaluations ORDER BY 1, 2",
+                "SELECT * FROM participations_evaluation ORDER BY 1, 2",
+                "SELECT * FROM reponses_evaluation ORDER BY 1, 2",
+            )
+        ]
+
+    avant = tables()
+    minuit = datetime(2027, 4, 6, 22, 0, tzinfo=timezone.utc)  # 07/04 00:00 Paris (UTC+2)
+    for instant in (INSTANT_EVALUATION, datetime(2027, 3, 20, 9, 0, tzinfo=timezone.utc), minuit - SECONDE):
+        reelle.horloge(instant)
+        verifier_fermee(reelle.get())
+        verifier_fermee(reelle.poster())
+        assert tables() == avant, instant
+    reelle.horloge(minuit)
+    page = reelle.get()
+    assert page.status_code == 200 and LIBELLE_PREMIER in page.text
+    assert reelle.poster().status_code == 303 and reelle.nombre() == 1
+
+
 def _entre_le_controle_et_l_ecriture(monkeypatch, action):
     originale = evaluation.valider
 

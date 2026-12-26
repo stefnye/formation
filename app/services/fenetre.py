@@ -49,10 +49,14 @@ def _jour(valeur: date | str) -> date:
     return date.fromisoformat(valeur) if isinstance(valeur, str) else valeur
 
 
+def _debut_du_jour(jour: date | str) -> datetime:
+    """`jour` à 00:00 Paris, en UTC."""
+    return datetime.combine(_jour(jour), time(0, 0), tzinfo=FUSEAU).astimezone(timezone.utc)
+
+
 def _fin_du_jour(jour: date | str) -> datetime:
     """Lendemain de `jour` à 00:00 Paris, en UTC."""
-    lendemain = _jour(jour) + timedelta(days=1)
-    return datetime.combine(lendemain, time(0, 0), tzinfo=FUSEAU).astimezone(timezone.utc)
+    return _debut_du_jour(_jour(jour) + timedelta(days=1))
 
 
 def plage_assistee(jour: date | str, heure_debut: str, date_fin: date | str) -> tuple[datetime, datetime]:
@@ -75,12 +79,14 @@ def plage_assistee_ouverte(
 
 
 def evaluation_ouverte(evaluation: Evaluation | None, formation: Formation, maintenant: datetime) -> bool:
-    """Évaluation ouverte par le formateur, non close, et `maintenant` avant le lendemain de `date_fin` 00:00 Paris.
+    """Évaluation ouverte par le formateur, non close, et `maintenant` dans [`date_debut` 00:00, lendemain de
+    `date_fin` 00:00[ (Paris).
 
-    La fin suit la `date_fin` courante (M43) ; `maintenant` doit porter un fuseau.
+    Les bornes suivent les dates courantes de la formation (M43, Q79) : reportée en entier, l'évaluation est vue
+    fermée jusqu'au nouveau premier jour, sans nouvelle ouverture. `maintenant` doit porter un fuseau.
     """
     if maintenant.tzinfo is None:
         raise ValueError("L'instant comparé doit porter un fuseau horaire.")
     if evaluation is None or not evaluation.ouverte or evaluation.close_le is not None:
         return False
-    return maintenant < _fin_du_jour(formation.date_fin)
+    return _debut_du_jour(formation.date_debut) <= maintenant < _fin_du_jour(formation.date_fin)
