@@ -957,3 +957,22 @@ Limite connue : g3 et g5 ne sont tuées qu'une fois le questionnaire chargeant `
 - **Mutations** (copie `git archive <ton commit>` hors dépôt, `python -m pytest -rfEs`, `app.__file__` relevé par la commande de test, témoin d'abord) : b1 script en ligne ; b2 bouton `type="submit"` ; b3 `hidden` retiré ; b4 bouton ajouté au groupe « Je suis : » ; b5 bouton avec `name` ; b6 questionnaire chargeant `signature.js` ; b7 `innerHTML` dans `evaluation.js` (doit être tuée par la garde) ; pour chaque tuée, le test et le message.
 - **Navigateur** : formulaire touché, lancer `python3 -m pytest -m navigateur` et citer exécutés et sautés ; le parcours « cocher, Effacer, envoyer » en navigateur réel est ajouté par T13 (`tests/e2e/test_evaluation_navigateur.py`), pas par EV3b.
 - **Contrôles avant de rendre** : suite complète `-rs` (exécutés, réussis, sautés) ; tout point hors liste dans `docs/blocages.md` avant modification ; commit `git add <tes fichiers>` puis `git commit -m "EV3b : bouton Effacer du questionnaire" -- <tes fichiers>`. Parallèle à EV4 (fichiers disjoints). Relecture : R8c.
+
+## 15. Arbitrage du blocage EV4 : garde des actions de formulaire (opus-architecte, 2026-12-26, code de ad249a6 et travail en cours d'EV4)
+
+### 15.1 Décision
+
+- **Le 404 de la route 51 sans évaluation est voulu** (§13.7, point 4 : « 404 si l'évaluation n'existe pas ») : la garde doit créer l'évaluation, pas la route changer. Pourquoi : un QR pour une évaluation absente n'a pas de sens, et la route ne doit pas en créer une en GET.
+- **Proposition d'EV4 acceptée sur le fond, appliquée sous une autre forme par Opus** dans `tests/securite/test_gabarits_formulaires.py` : appel direct de `evaluations.ouvrir` (modèle déjà commité), **pas** de `from tests.test_main import _evaluation_ouverte`. Pourquoi : `_evaluation_ouverte` n'existe que dans l'arbre d'EV4, non commité ; la garde aurait dépendu d'un commit à venir, et un test de sécurité ne doit pas dépendre d'une aide d'un autre fichier pour son état.
+- **Horloge figée au premier jour de la formation** (`2027-01-11 13:00 UTC`). Pourquoi : l'état de la page 49 dépend de `maintenant` ; sans horloge figée, la garde rendrait la page « Terminée » (bouton « Clore » seul) dès le 13/01/2027 et cesserait de contrôler deux formulaires (mutation m5).
+- **Contrôle positif ajouté** : si la route 49 existe dans l'application, les actions `…/evaluation/suspendre`, `…/qr/regenerer` et `…/clore` doivent figurer parmi les actions rendues. Pourquoi : sans lui, une évaluation créée mais suspendue, ou une horloge hors période, laisserait la garde passer en contrôlant moins de formulaires. La condition porte sur la route réelle ; sa disparition est détectée par `ROUTES_ATTENDUES` (`tests/test_main.py`). Elle passe sur le dépôt sans EV4 (route absente) ; à R8c, elle pourra devenir inconditionnelle.
+
+### 15.2 Mutations (copie A = `git archive ad249a6` + garde ; copie B = A + fichiers en cours d'EV4, empreintes relevées ; `python -m pytest -rfEs` ; `app.__file__` contrôlé par un test passé à la même commande ; témoins d'abord)
+
+Témoins : A 100 passés, B 106 passés, 0 sauté. Ancienne garde (ad249a6) sur B : échec 404 sur la route 51 (le blocage, reproduit). **6 mutations, 6 tuées par une assertion** : m1 action fautive du formulaire « Régénérer » de la page 49, m2 du formulaire « Suspendre » (`route_post_de … is not None`) ; m3 ouverture retirée (404 sur la route 51) ; m4 évaluation ouverte puis suspendue, m5 horloge après la fin de la formation (« page 49 ouverte non contrôlée ») ; m6 contrôle positif retiré + m1 (toujours tuée par `route_post_de`). Avant cet arbitrage, m1 et m2 étaient masquées par le 404.
+
+EV4 a commité pendant l'arbitrage (e373a63, fichiers identiques à la copie B par empreintes SHA-256) ; `git archive e373a63` + garde : `tests/securite/` 1021 passés, 0 échec, 0 sauté (plus le test de vérification de la copie).
+
+### 15.3 Pour EV4
+
+`tests/securite/test_gabarits_formulaires.py` est fait : ne pas le modifier. `_evaluation_ouverte` reste dans `tests/test_main.py` pour ses propres tests ; la garde n'en dépend pas.

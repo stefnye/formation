@@ -190,14 +190,24 @@ def test_valeurs_de_nature_alignees_sur_l_application():
 
 
 def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
-    application, outils, client_dans_l_etat, donnees, connexion
+    application, outils, client_dans_l_etat, donnees, connexion, horloge_figee
 ):
-    """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue (valeurs typées)."""
-    from app.modeles import images_entete
+    """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue (valeurs typées).
+
+    L'évaluation est ouverte pendant la formation (horloge figée) : la page 51 (QR) sert alors 200 au lieu de 404
+    (`docs/evaluation.md` §13.7, point 4), et la page 49 rend ses trois formulaires de l'état « ouverte »
+    (arbitrage EV4, §15).
+    """
+    from datetime import datetime, timezone
+
+    from app.modeles import evaluations, images_entete
     from app.services.images_entete import valider
     from tests.test_main import PNG_TEST, ids_existants, routes_f
 
     motifs = motifs_post(ROUTES_ATTENDUES)
+    pendant = datetime(2027, 1, 11, 13, 0, tzinfo=timezone.utc)  # premier jour de la formation de `donnees`
+    horloge_figee(pendant)
+    assert evaluations.ouvrir(connexion, donnees.formation.id, pendant) is evaluations.ResultatOuverture.OUVERTE
     client, _ = client_dans_l_etat(application, "normal")
     images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la page 41 rend alors la suppression du logo
     ids = ids_existants(donnees, donnees.emarger(donnees.premier.id, donnees.matin.id))  # page 14 avec un présent
@@ -221,6 +231,11 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
         "/formateur/parametres/images/cachet",
         "/formateur/parametres/images/logo/supprimer",
     } <= actions
+    # Page 49 (EV4) : condition sur la route réelle, pas sur une liste de tests ; son absence est détectée par
+    # `ROUTES_ATTENDUES` (tests/test_main.py).
+    if any(r.path == "/formateur/formations/{formation_id}/evaluation" for r in routes_f(application, outils)):
+        base = f"/formateur/formations/{donnees.formation.id}/evaluation"
+        assert {f"{base}/suspendre", f"{base}/qr/regenerer", f"{base}/clore"} <= actions, "page 49 ouverte non contrôlée"
 
 
 # --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---
