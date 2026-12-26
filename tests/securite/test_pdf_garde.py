@@ -163,6 +163,30 @@ def test_aucun_autre_fichier_n_appelle_paragraph_ni_image_reportlab():
             assert analyse.appels_image == 0, chemin
 
 
+FICHIER_PDF_EVALUATION = "services/pdf_evaluation.py"
+
+
+def appelle_paragraph_ou_image(source: str, chemin: str) -> bool:
+    analyse = analyser(source, chemin)
+    return analyse.appels_paragraph + analyse.appels_image > 0
+
+
+def test_le_pdf_d_evaluation_n_appelle_ni_paragraph_ni_image():
+    """Le texte libre de l'évaluation n'entre dans le PDF que par `pdf._paragraphe` (M40)."""
+    source = _fichiers()[FICHIER_PDF_EVALUATION]
+    assert not appelle_paragraph_ou_image(source, FICHIER_PDF_EVALUATION)
+    assert "pdf._paragraphe(" in source  # témoin : le module imprime bien du texte
+
+
+@pytest.mark.parametrize("source", ["Paragraph(escape(t), s)", "p.Paragraph(t, s)", "Image(io.BytesIO(b))"])
+def test_detecteur_pdf_d_evaluation_temoin_fautif(source):
+    assert appelle_paragraph_ou_image(source, FICHIER_PDF_EVALUATION)
+
+
+def test_detecteur_pdf_d_evaluation_temoin_sain():
+    assert not appelle_paragraph_ou_image("pdf._paragraphe(t, s)\nTable([[a]])", FICHIER_PDF_EVALUATION)
+
+
 # --- détecteur : un témoin fautif par branche, un témoin sain -----------------------------------------
 
 

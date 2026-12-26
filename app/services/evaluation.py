@@ -16,6 +16,9 @@ LONGUEUR_PRECISION = 500
 LONGUEUR_REMARQUES = 2000
 SANS_OBJET = "0"
 NIVEAUX_SATISFAITS = ("4", "5")
+# Bandeau de la page formateur et du PDF quand `nombre_reponses < SEUIL_PETIT_EFFECTIF` (M46).
+SEUIL_PETIT_EFFECTIF = 3
+MESSAGE_PETIT_EFFECTIF = "Peu de réponses : leurs auteurs peuvent être reconnus. Utilisez ces résultats avec discrétion."
 
 # Clé des erreurs qui ne visent aucun champ en particulier.
 ERREUR_GENERALE = "formulaire"

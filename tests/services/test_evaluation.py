@@ -391,3 +391,13 @@ def test_synthese_textes_tries_sans_vides_ni_dedoublonnage():
 def test_synthese_independante_de_l_ordre_recu():
     jeu = _jeu()
     assert synthese(jeu[::-1]) == synthese(jeu) == synthese(jeu[3:] + jeu[:3])
+
+
+# --- petit effectif (M46) ---
+
+
+def test_seuil_et_message_du_petit_effectif():
+    assert evaluation.SEUIL_PETIT_EFFECTIF == 3
+    assert evaluation.MESSAGE_PETIT_EFFECTIF == (
+        "Peu de réponses : leurs auteurs peuvent être reconnus. Utilisez ces résultats avec discrétion."
+    )
