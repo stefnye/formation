@@ -108,16 +108,17 @@ def test_la_seule_balise_script_toleree_est_presente():
 VALEURS_DE_CHEMIN = {
     "nature": "(?:logo|cachet)",
     "jeton": "[A-Za-z0-9_-]{43}",  # secrets.token_urlsafe(32), app/services/qr.py
+    "reponse_id": "[0-9a-f]{32}",  # clé de réponse d'évaluation en hexadécimal (route 54), pas un entier (R8c)
 }
-VALEUR_IDENTIFIANT = "[1-9][0-9]*"  # tout paramètre nommé `*_id`
+VALEUR_IDENTIFIANT = "[1-9][0-9]*"  # tout autre paramètre nommé `*_id`
 PARAMETRE = re.compile(r"\{([a-z_]+)\}")
 
 
 def valeur_de_chemin(nom: str) -> str:
+    if nom in VALEURS_DE_CHEMIN:  # avant la règle `*_id` : `reponse_id` n'est pas un entier
+        return VALEURS_DE_CHEMIN[nom]
     if nom.endswith("_id"):
         return VALEUR_IDENTIFIANT
-    if nom in VALEURS_DE_CHEMIN:
-        return VALEURS_DE_CHEMIN[nom]
     raise ValueError(f"paramètre de chemin sans valeur admise : {nom!r} (à déclarer dans VALEURS_DE_CHEMIN)")
 
 
@@ -144,6 +145,7 @@ def route_post_de(action: str, motifs: dict[str, re.Pattern]) -> str | None:
 
 
 JETON_TEST = "A" * 43
+CLE_TEST = "0123456789abcdef" * 2  # forme d'une clé de réponse d'évaluation (32 caractères hexadécimaux)
 
 
 def test_route_post_de_temoins():
@@ -155,6 +157,10 @@ def test_route_post_de_temoins():
         ("/formateur/formations/3/candidats", "/formateur/formations/{formation_id}/candidats"),
         ("/deconnexion", "/deconnexion"),
         (f"/e/{JETON_TEST}/candidats/12", "/e/{jeton}/candidats/{candidat_id}"),
+        (
+            f"/formateur/formations/3/evaluation/reponses/{CLE_TEST}/supprimer",
+            "/formateur/formations/{formation_id}/evaluation/reponses/{reponse_id}/supprimer",
+        ),  # `reponse_id` lu avant la règle `*_id`
     ]:
         assert route_post_de(sain, motifs) == attendu, sain
     for fautif in (
@@ -169,6 +175,10 @@ def test_route_post_de_temoins():
         "/formateur/parametres/images/logo.png",  # route GET 45, pas POST
         "/e/court/candidats/1",  # jeton mal formé
         f"/e/{JETON_TEST}x/candidats/1",
+        "/formateur/formations/3/evaluation/reponses/12/supprimer",  # entier à la place d'une clé
+        f"/formateur/formations/3/evaluation/reponses/{CLE_TEST.upper()}/supprimer",
+        f"/formateur/formations/3/evaluation/reponses/{CLE_TEST[:-1]}/supprimer",
+        f"/formateur/formations/3/evaluation/reponses/{CLE_TEST}0/supprimer",
     ):
         assert route_post_de(fautif, motifs) is None, fautif
     with pytest.raises(ValueError):
@@ -187,6 +197,52 @@ def test_valeurs_de_nature_alignees_sur_l_application():
     assert noms, "aucun paramètre de chemin POST : la vérification passerait à vide"
     for nom in noms:
         valeur_de_chemin(nom)  # lève si absent
+    # `reponse_id` : même forme que le motif de la route 54 (seule lecture de `app/`, pour comparer, jamais pour la garde)
+    from app.routes.evaluation_formateur import IdReponse
+
+    (motif_app,) = [m.pattern for m in IdReponse.metadata if getattr(m, "pattern", None)]
+    assert motif_app == "^" + VALEURS_DE_CHEMIN["reponse_id"] + "$"
+
+
+# Routes de téléchargement (55, 56) : 409 tant que l'évaluation n'est pas close (page 49 réaffichée, ses formulaires
+# contrôlés), puis fichier en pièce jointe, jamais lu comme une page (arbitrage R8c, `docs/evaluation.md` §16).
+EXPORTS_EVALUATION = {
+    "/formateur/formations/{formation_id}/evaluation.pdf": "application/pdf",
+    "/formateur/formations/{formation_id}/evaluation.csv": "text/csv; charset=utf-8",
+}
+
+
+def _parcourir_les_pages_f(application, outils, client, ids, motifs, close: bool) -> tuple[int, set[str], int]:
+    """GET de chaque route F : (pages HTML lues, actions rendues, exports d'évaluation rencontrés).
+
+    Toute page sert 200, sauf un export avant la clôture (409, page HTML). Un export après la clôture est un fichier
+    du type attendu, en pièce jointe, dont le contenu n'est pas lu comme du HTML (un texte libre peut y figurer brut).
+    """
+    from tests.test_main import routes_f
+
+    pages, exports, actions = 0, 0, set()
+    for route in routes_f(application, outils):
+        if "GET" not in route.methods:
+            continue
+        reponse = client.get(outils.chemin_concret(route, ids))
+        if route.path in EXPORTS_EVALUATION:
+            exports += 1
+            if close:
+                assert reponse.status_code == 200, route.path
+                assert reponse.headers["content-type"] == EXPORTS_EVALUATION[route.path], route.path
+                assert reponse.headers["content-disposition"].startswith("attachment;"), route.path
+                continue
+            assert reponse.status_code == 409, route.path
+            assert reponse.headers["content-type"].startswith("text/html"), route.path  # page 49 réaffichée
+        else:
+            assert reponse.status_code == 200, route.path
+        if not reponse.headers["content-type"].startswith("text/html"):
+            continue  # image, feuille PDF d'émargement : aucun formulaire
+        pages += 1
+        for action in re.findall(r'<form\b[^>]*\baction="([^"]*)"', reponse.text):
+            actions.add(action)
+            assert route_post_de(action, motifs) is not None, action
+    return pages, actions, exports
 
 
 def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
@@ -194,35 +250,31 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
 ):
     """Pages F rendues avec un identifiant existant : chaque `action` est une route POST attendue (valeurs typées).
 
-    L'évaluation est ouverte pendant la formation (horloge figée) : la page 51 (QR) sert alors 200 au lieu de 404
-    (`docs/evaluation.md` §13.7, point 4), et la page 49 rend ses trois formulaires de l'état « ouverte »
-    (arbitrage EV4, §15).
+    Deux passages (arbitrages EV4, §15, et R8c, §16) : évaluation **ouverte** pendant la formation (horloge figée ;
+    la page 51 sert 200, la page 49 rend « Suspendre », « Régénérer », « Clore », les exports répondent 409), puis
+    **close** avec une réponse (la page 49 rend « Supprimer cette réponse », les exports sont téléchargés).
     """
     from datetime import datetime, timezone
 
     from app.modeles import evaluations, images_entete
+    from app.services import evaluation
     from app.services.images_entete import valider
-    from tests.test_main import PNG_TEST, ids_existants, routes_f
+    from tests.test_main import PNG_TEST, ids_existants
 
     motifs = motifs_post(ROUTES_ATTENDUES)
     pendant = datetime(2027, 1, 11, 13, 0, tzinfo=timezone.utc)  # premier jour de la formation de `donnees`
     horloge_figee(pendant)
-    assert evaluations.ouvrir(connexion, donnees.formation.id, pendant) is evaluations.ResultatOuverture.OUVERTE
+    fid = donnees.formation.id
+    assert evaluations.ouvrir(connexion, fid, pendant) is evaluations.ResultatOuverture.OUVERTE
     client, _ = client_dans_l_etat(application, "normal")
     images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la page 41 rend alors la suppression du logo
     ids = ids_existants(donnees, donnees.emarger(donnees.premier.id, donnees.matin.id))  # page 14 avec un présent
-    pages = 0
-    actions = set()
-    for route in routes_f(application, outils):
-        if "GET" not in route.methods:
-            continue
-        reponse = client.get(outils.chemin_concret(route, ids))
-        assert reponse.status_code == 200, route.path
-        pages += 1
-        for action in re.findall(r'<form\b[^>]*\baction="([^"]*)"', reponse.text):
-            actions.add(action)
-            assert route_post_de(action, motifs) is not None, action
+    base = f"/formateur/formations/{fid}/evaluation"
+
+    # 1. Évaluation ouverte.
+    pages, actions, exports = _parcourir_les_pages_f(application, outils, client, ids, motifs, close=False)
     assert pages >= 5
+    assert exports == len(EXPORTS_EVALUATION), "exports absents du parcours : chemins de EXPORTS_EVALUATION périmés"
     assert any("/emargements/" in a for a in actions)  # « Marquer absent » (route 25) rendu par la page 14
     assert any("/candidats" in a for a in actions)
     assert "/deconnexion" in actions  # formulaire du gabarit de base, rendu par les pages F
@@ -231,11 +283,22 @@ def test_les_actions_rendues_correspondent_a_des_routes_post_declarees(
         "/formateur/parametres/images/cachet",
         "/formateur/parametres/images/logo/supprimer",
     } <= actions
-    # Page 49 (EV4) : condition sur la route réelle, pas sur une liste de tests ; son absence est détectée par
-    # `ROUTES_ATTENDUES` (tests/test_main.py).
-    if any(r.path == "/formateur/formations/{formation_id}/evaluation" for r in routes_f(application, outils)):
-        base = f"/formateur/formations/{donnees.formation.id}/evaluation"
-        assert {f"{base}/suspendre", f"{base}/qr/regenerer", f"{base}/clore"} <= actions, "page 49 ouverte non contrôlée"
+    assert {f"{base}/suspendre", f"{base}/qr/regenerer", f"{base}/clore"} <= actions, "page 49 ouverte non contrôlée"
+
+    # 2. Évaluation close, avec une réponse : formulaire de suppression et téléchargements.
+    jeton = evaluations.lire_par_formation(connexion, fid).jeton
+    reponse = evaluation.valider([("satisfaction", "4")]).reponse
+    resultat = evaluations.enregistrer_reponse(connexion, jeton, donnees.premier.id, reponse)
+    assert resultat is evaluations.Resultat.ENREGISTREE
+    assert evaluations.clore(connexion, fid, int(pendant.timestamp())) is not None
+    pages_closes, actions_closes, exports_clos = _parcourir_les_pages_f(
+        application, outils, client, ids, motifs, close=True
+    )
+    assert pages_closes == pages - len(EXPORTS_EVALUATION)
+    assert exports_clos == len(EXPORTS_EVALUATION)
+    suppressions = [a for a in actions_closes if re.fullmatch(re.escape(base) + r"/reponses/[0-9a-f]{32}/supprimer", a)]
+    assert len(suppressions) == 1, "page 49 close non contrôlée"
+    assert f"{base}/suspendre" not in actions_closes  # l'état « close » est bien celui qui est rendu
 
 
 # --- Garde P1 : tout champ de mot de passe porte `autocomplete="new-password"` ---

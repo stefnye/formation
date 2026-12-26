@@ -271,7 +271,7 @@ def test_limite_atteinte_exactement_est_acceptee(exp, monkeypatch):
 
 def test_semaphore_tenu_503_sans_lecture_ni_construction(exp, monkeypatch, espions):
     monkeypatch.setattr(exports, "ATTENTE_EXPORT_S", 0)
-    assert exports._SEMAPHORE.acquire(blocking=False)
+    assert exports.SEMAPHORE_EXPORT.acquire(blocking=False)
     try:
         for url in (url_demi_journee(exp.d.matin.id), url_formation(exp.d.formation.id)):
             reponse = exp.client.get(url)
@@ -279,7 +279,7 @@ def test_semaphore_tenu_503_sans_lecture_ni_construction(exp, monkeypatch, espio
             assert "Service momentanément occupé : réessayez dans un instant." in reponse.text
             assert "Une erreur est survenue." not in reponse.text
     finally:
-        exports._SEMAPHORE.release()
+        exports.SEMAPHORE_EXPORT.release()
     assert (espions.construire, espions.pour_feuille) == (0, 0)
     assert exp.client.get(url_formation(exp.d.formation.id)).status_code == 200  # libéré : l'export repasse
 
@@ -291,8 +291,8 @@ def test_semaphore_libere_apres_une_erreur_de_construction(exp, monkeypatch):
     monkeypatch.setattr(pdf, "construire", echoue)
     with pytest.raises(RuntimeError):
         exp.client.get(url_formation(exp.d.formation.id))
-    assert exports._SEMAPHORE.acquire(blocking=False)  # sinon l'export serait bloqué pour toujours
-    exports._SEMAPHORE.release()
+    assert exports.SEMAPHORE_EXPORT.acquire(blocking=False)  # sinon l'export serait bloqué pour toujours
+    exports.SEMAPHORE_EXPORT.release()
 
 
 def test_formation_sans_demi_journee_409_et_lien_absent(formateur, connexion, espions):
