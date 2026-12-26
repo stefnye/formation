@@ -254,11 +254,6 @@ def test_telephone_320px_ouverture_reponse_deja_repondu_puis_resultats(site, mot
     sans_erreur_csp(candidat, formateur)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Défaut T13 ouvert : les textes libres de la synthèse (`ul`/`li` de la page « Évaluation » close) ne "
-    "passent pas à la ligne ; une adresse web écrite en remarque élargit la page à 320 px",
-)
 def test_synthese_320px_avec_une_adresse_web_en_remarque(site, contextes, hygiene_e2e):
     options = {"viewport": TAILLE_TELEPHONE, "has_touch": True, "is_mobile": True}
     formateur = contextes(**options)

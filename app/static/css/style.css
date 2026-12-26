@@ -803,6 +803,11 @@ form.formulaire-en-ligne {
   vertical-align: top;
 }
 
+/* Textes libres de la synthèse (liste directe de la page, sans classe) */
+main > ul > li {
+  overflow-wrap: anywhere;
+}
+
 /* Fiche d'une réponse (formateur, après clôture) */
 .fiche-reponse {
   margin: 0 0 1rem;
