@@ -17,12 +17,12 @@ pytest.importorskip("playwright.sync_api", reason="Playwright n'est pas install�
 from playwright.sync_api import expect
 
 from tests.e2e.conftest import connecter_en_mode_normal
-from tests.e2e.test_emargement_navigateur import (  # noqa: F401  (fixtures importées : `telephone`)
+from tests.e2e.test_emargement_navigateur import (  # noqa: F401 - fixtures importées : telephone
     heure_de_seance,
     preparer_seance_ouverte,
     telephone,
 )
-from tests.e2e.test_gestion_formations_navigateur import (  # noqa: F401  (fixtures : `formateur`, `suivi`)
+from tests.e2e.test_gestion_formations_navigateur import (  # noqa: F401 - fixtures : formateur, suivi
     Suivi,
     ajouter_candidat,
     ajouter_demi_journee,

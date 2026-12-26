@@ -191,6 +191,7 @@ def test_terminee_sans_cloture_a_la_fin_du_dernier_jour(ev, instant, boutons_att
     page = ev.get()
     assert boutons(page) == boutons_attendus
     assert ("Terminée" in texte(page)) == (boutons_attendus == [CLORE])
+    assert (f'href="{ev.base}/qr"' in page.text) == (boutons_attendus != [CLORE])  # Q82
     assert "Réponses reçues : 1" in texte(page)
     sans_contenu(page)
 
@@ -214,6 +215,7 @@ def test_suspendue_devient_terminee_apres_le_dernier_jour(ev, instant, etat_atte
     assert etat_affiche(page) == etat_attendu
     assert (f'action="{ev.base}/ouvrir"' in page.text) == ("Reprendre" in boutons_attendus)
     assert f'action="{ev.base}/clore"' in page.text
+    assert (f'href="{ev.base}/qr"' in page.text) == (etat_attendu == "Suspendue")  # Q82
     assert "Réponses reçues : 1" in texte(page)
     sans_contenu(page)
 
@@ -231,10 +233,13 @@ def test_date_fin_reportee_fait_revenir_reprendre(ev):
     ev.ouvrir()
     evaluations.suspendre(ev.connexion, ev.fid)
     ev.reconnecter(FIN_FENETRE)
-    assert etat_affiche(ev.get()) == "Terminée"
+    terminee = ev.get()
+    assert etat_affiche(terminee) == "Terminée"
+    assert "/evaluation/qr" not in terminee.text  # Q82 : ni lien ni formulaire du QR
     deplacer_la_formation(ev, "2027-01-11", "2027-01-13")
     page = ev.get()
     assert etat_affiche(page) == "Suspendue"
+    assert f'href="{ev.base}/qr"' in page.text  # date de fin reportée : le lien revient
     assert boutons(page) == ["Reprendre", CLORE]
     assert ev.post("/ouvrir").status_code == 303
     assert etat_affiche(ev.get()) == "Ouverte"
@@ -616,6 +621,20 @@ def test_texte_sur_plusieurs_lignes_garde_ses_lignes(ev):
     ev.repondre(ev.d.premier.id, remarques="ligne-une\nligne-deux")
     ev.clore()
     assert ev.get().text.count("ligne-une<br>ligne-deux") == 2
+
+
+def test_retour_a_la_ligne_reserve_a_la_liste_des_textes_libres(ev):
+    """C1b : la règle CSS vise la classe `textes-libres`, pas toute liste directe de la page (listes de noms)."""
+    ev.ouvrir()
+    ev.repondre(ev.d.premier.id)
+    ev.clore()
+    assert re.search(r'<ul class="textes-libres">\s*<li>' + re.escape(REMARQUE_TEST), ev.get().text)
+    feuille = ev.client.get("/static/css/style.css")
+    assert feuille.status_code == 200
+    regles = re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", feuille.text, flags=re.S))
+    selecteurs = {" ".join(selecteur.split()): corps.strip() for selecteur, corps in regles}
+    assert selecteurs[".textes-libres li"] == "overflow-wrap: anywhere;"
+    assert not [s for s in selecteurs if "main > ul" in s]
 
 
 # --- M47 : CSRF sur chaque POST -------------------------------------------------------------------

@@ -17,7 +17,7 @@
 {% if etat == "periode_passee" %}<p>La période d'ouverture est passée : l'évaluation ne peut plus être ouverte.</p>{% endif %}
 {% if existe %}<p>Réponses reçues : {{ nombre }}</p>{% endif %}
 
-{% if existe and etat != "close" %}
+{% if existe and etat not in ("terminee", "close") %}
 <p><a href="/formateur/formations/{{ formation.id }}/evaluation/qr">Afficher le QR code</a></p>
 {% endif %}
 
@@ -80,7 +80,7 @@
 {% endif %}
 {% else %}
 {% if synthese.textes[question.code] %}
-<ul>
+<ul class="textes-libres">
   {% for texte in synthese.textes[question.code] %}
   <li>{% for ligne in texte.split("\n") %}{{ ligne }}{% if not loop.last %}<br>{% endif %}{% endfor %}</li>
   {% endfor %}

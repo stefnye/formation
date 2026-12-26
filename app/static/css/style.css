@@ -803,8 +803,8 @@ form.formulaire-en-ligne {
   vertical-align: top;
 }
 
-/* Textes libres de la synthèse (liste directe de la page, sans classe) */
-main > ul > li {
+/* Textes libres de la synthèse */
+.textes-libres li {
   overflow-wrap: anywhere;
 }
 
