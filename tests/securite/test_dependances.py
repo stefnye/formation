@@ -125,7 +125,8 @@ def _un_post_public_refuse(application, route, contexte, candidat_id, monkeypatc
         return False  # paramètre inconnu : la garde doit être étendue, jamais contournée
     chemin = route.path
     for nom in noms:
-        chemin = chemin.replace("{" + nom + "}", valeurs[nom])
+        # `get` : sans la clause ci-dessus, le témoin doit être admis (échec par assertion), pas lever `KeyError`
+        chemin = chemin.replace("{" + nom + "}", valeurs.get(nom, "1"))
     vraie = csrf.verifier_emargement
     appels = []
 
@@ -178,6 +179,15 @@ def _post_evaluation_sans_csrf_refuse(application, route, contexte, monkeypatch)
     return verifie and refusee.status_code == 403 and ecrit == 0 and acceptee.status_code != 403
 
 
+def _publique_verifiee(application, route, contexte, monkeypatch) -> bool:
+    """Vrai si la route est publique sous `/e/` ou `/ev/`, et sous aucun autre préfixe, et passe son espion."""
+    if route.path.startswith("/e/"):
+        return _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch)
+    if route.path.startswith("/ev/"):
+        return _post_evaluation_sans_csrf_refuse(application, route, contexte, monkeypatch)
+    return False
+
+
 def fautes_csrf(application, outils, contexte, monkeypatch):
     """(routes POST fautives, routes publiques `/e/` et `/ev/` validées par l'espion)."""
     fautes, publiques = [], []
@@ -186,11 +196,7 @@ def fautes_csrf(application, outils, contexte, monkeypatch):
             continue
         if verifier_csrf in outils.appels(route.dependant):
             continue
-        if route.path.startswith("/e/") and _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch):
-            publiques.append(route.path)
-        elif route.path.startswith("/ev/") and _post_evaluation_sans_csrf_refuse(
-            application, route, contexte, monkeypatch
-        ):
+        if _publique_verifiee(application, route, contexte, monkeypatch):
             publiques.append(route.path)
         else:
             fautes.append(route.path)
@@ -240,7 +246,7 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
 
     from app.securite import csrf
 
-    def route_verifiant(cle_de, prefixe):
+    def route_verifiant(cle_de, prefixe, suffixe=""):
         def vue(request: Request, jeton: str, candidat_id: int, champ: str = Form("", alias="csrf")):
             cle = cle_de(request)
             resultat = csrf.verifier_emargement(cle, jeton, candidat_id, champ, horloge.maintenant())
@@ -248,7 +254,14 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
                 raise HTTPException(status_code=403)
             return {"ok": True}
 
-        return prefixe + "/{jeton}/essai/{candidat_id}", vue
+        return prefixe + "/{jeton}/essai/{candidat_id}" + suffixe, vue
+
+    def verifie_sans_jeton_au_chemin(request: Request, candidat_id: int, champ: str = Form("", alias="csrf")):
+        cle = request.app.state.configuration.cle_secrete
+        resultat = csrf.verifier_emargement(cle, contexte_csrf.jeton, candidat_id, champ, horloge.maintenant())
+        if resultat is not csrf.Verification.VALIDE:
+            raise HTTPException(status_code=403)
+        return {"ok": True}
 
     def ignore_le_resultat(request: Request, jeton: str, candidat_id: int, champ: str = Form("", alias="csrf")):
         csrf.verifier_emargement(request.app.state.configuration.cle_secrete, jeton, candidat_id, champ, horloge.maintenant())
@@ -268,7 +281,9 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
         "/e/ sans CSRF": ("/e/{jeton}/essai-nu", sans_rien),
         "/e/ résultat ignoré": ("/e/{jeton}/essai-ignore/{candidat_id}", ignore_le_resultat),
         "/e/ clé vide": route_verifiant(lambda request: b"", "/e"),
-        "/e/ paramètre inconnu": ("/e/{jeton}/essai/{autre}", sans_rien),
+        # ces deux vues vérifient correctement : seule la clause des paramètres du chemin les rend fautives
+        "/e/ paramètre inconnu": route_verifiant(cle_reelle, "/e", "/{autre}"),
+        "/e/ sans {jeton}": ("/e/essai/{candidat_id}", verifie_sans_jeton_au_chemin),
         "hors /e/ avec CSRF signé": route_verifiant(cle_reelle, "/public"),
         "/formateur sans verifier_csrf": ("/formateur/essai-nu", sans_rien),
         "K authentifiée sans verifier_csrf": ("/formateur/kiosque/essai-nu", kiosque_sans_csrf),
