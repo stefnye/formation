@@ -906,3 +906,11 @@ e9b (R8a2) n'a plus d'objet : `derniere_demi_journee` est retirée par EV1c, com
 > **Contrôles avant de rendre** : suite complète `.venv/bin/python -m pytest -rs` (exécutés, réussis, sautés ; un sauté n'est pas vert) ; liste des routes protégées vérifiée (55) ; tout point hors liste écrit dans `docs/blocages.md` **avant** toute modification (règle « Un point hors liste qui ne bloque pas le reste de la tâche … ») ; commit `git add <tes fichiers>` puis `git commit -m "EV4 : page Évaluation du formateur" -- <tes fichiers>`. Relecture : R8c (fichiers de sécurité, mutations rejouées).
 
 Ordonnancement révisé : **Q79, Q80** → **EV1d** (si Q79 suit la recommandation) → **EV4 ∥ G2 ∥ EV3b** (fichiers deux à deux disjoints : EV4 ne modifie ni `tests/securite/test_dependances.py` ni `tests/routes/test_evaluation_publique.py`) → **EV6** (avec la borne du CSV du §13.4 point 1, et `ROUTES_ATTENDUES` 57) → R8c.
+
+### 13.8 Réponses du formateur à R8b (2026-12-26)
+
+- **Q79** (posée à part) : « Fermée jusqu'au 7 avril » — recommandation suivie : formation entière reportée, évaluation vue fermée jusqu'au nouveau premier jour 0 h (Paris), puis de nouveau accessible d'elle-même. Règle métier de `CLAUDE.md` mise à jour. EV1d lancée.
+- **Q80** : « Ajouter « Effacer » » — EV3b lancée après EV1d (fichier commun `test_evaluation_publique.py`).
+- **G2** : accordée, lancée en parallèle d'EV1d (fichier disjoint).
+- **Précisions de règles** (copies de mutation par `git archive` ; statut de chaque garde de routes) : acceptées, ajoutées à `CLAUDE.md`.
+- Ordre : EV1d ∥ G2, puis EV4 ∥ EV3b (fichiers à vérifier disjoints au lancement), puis EV6, puis R8c.
