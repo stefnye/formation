@@ -232,5 +232,22 @@ def test_derniere_demi_journee_par_le_debut_le_plus_tardif_quel_que_soit_l_ordre
     for ordre in ([matin_j2, soir_j1, matin_j1], [matin_j1, soir_j1, matin_j2], [soir_j1, matin_j2, matin_j1]):
         assert fenetre.derniere_demi_journee(ordre) is matin_j2
     apres_midi_j2 = _demi_journee("2027-01-12", "14:00", identifiant=4)
-    assert fenetre.derniere_demi_journee([apres_midi_j2, matin_j2]) is apres_midi_j2
+    # Même dernier jour, les deux ordres : `max` rend le premier ex aequo, un seul ordre ne prouve rien.
+    for ordre in (
+        [apres_midi_j2, matin_j2],
+        [matin_j2, apres_midi_j2],
+        [apres_midi_j2, soir_j1, matin_j2],
+        [matin_j2, soir_j1, apres_midi_j2],
+    ):
+        assert fenetre.derniere_demi_journee(ordre) is apres_midi_j2
     assert fenetre.derniere_demi_journee([]) is None
+
+
+@pytest.mark.parametrize("apres_midi_en_premier", [True, False])
+def test_evaluation_fermee_au_debut_du_matin_du_dernier_jour_ouverte_a_celui_de_l_apres_midi(apres_midi_en_premier):
+    matin = _demi_journee("2027-01-12", "09:00", identifiant=1)
+    apres_midi = _demi_journee("2027-01-12", "14:00", identifiant=2)
+    liste = [apres_midi, matin] if apres_midi_en_premier else [matin, apres_midi]
+    derniere = fenetre.derniere_demi_journee(liste)
+    assert not _ouverte(datetime(2027, 1, 12, 8, 0, tzinfo=UTC), derniere=derniere)  # 09:00 Paris
+    assert _ouverte(datetime(2027, 1, 12, 13, 0, tzinfo=UTC), derniere=derniere)  # 14:00 Paris

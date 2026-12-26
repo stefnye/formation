@@ -847,3 +847,19 @@ def test_suppression_d_un_candidat_retire_la_participation_pas_la_reponse(base_e
     c.execute("DELETE FROM candidats WHERE id = 201")
     assert c.execute("SELECT count(*) FROM participations_evaluation").fetchone()[0] == 0
     assert c.execute("SELECT count(*) FROM reponses_evaluation").fetchone()[0] == 1
+
+
+def test_suppression_directe_d_une_evaluation_emporte_participations_et_reponses(base_evaluation):
+    """Test structurel : à la purge, la participation part aussi par la cascade des candidats, qui masque celle de
+    l'évaluation. Aucune route ne supprime une évaluation seule ; le SQL direct sépare les deux chemins."""
+    c = base_evaluation
+    c.execute(SQL_EVALUATION, (102, "k" * 43, 1, None))  # témoin
+    c.execute(SQL_PARTICIPATION, (101, 201))
+    c.execute(SQL_PARTICIPATION, (102, 202))
+    c.execute(*_reponse(1))
+    c.execute(*_reponse(2, formation_id=102))
+    c.execute("DELETE FROM evaluations WHERE formation_id = 101")
+    for table in TABLES_EVALUATION:
+        assert [r[0] for r in c.execute(f"SELECT formation_id FROM {table}")] == [102], table
+    assert c.execute("SELECT count(*) FROM formations WHERE id = 101").fetchone()[0] == 1
+    assert c.execute("SELECT count(*) FROM candidats WHERE id = 201").fetchone()[0] == 1
