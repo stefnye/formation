@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import secrets
 from types import SimpleNamespace
 
 import pytest
@@ -100,7 +101,12 @@ def test_toute_route_formateur_porte_une_dependance_d_acces(application, outils)
 # - soit c'est une route publique `/e/` dont un espion prouve qu'elle appelle réellement `csrf.verifier_emargement`
 #   avec la clé de l'application, le jeton et le candidat de son chemin, et qu'elle répond 403 à un champ absent,
 #   alors que le jeton, la fenêtre et la signature sont valides (sans le contrôle, l'émargement serait écrit).
-# Arbitrage Opus du blocage E3 (docs/blocages.md) : pas d'exclusion par préfixe.
+# - soit c'est une route publique `/ev/` (questionnaire d'évaluation, sans session) dont un espion prouve qu'elle
+#   appelle réellement `csrf.verifier_evaluation` avec la clé de l'application, le jeton de son chemin et le champ
+#   reçu, qu'elle répond 403 à un champ vide sans rien écrire, et pas 403 au même POST muni d'un champ signé valide
+#   (contrôle positif : un refus qui ne dépend pas du champ ne suffit pas).
+# Arbitrage Opus du blocage E3 (docs/blocages.md) : pas d'exclusion par préfixe. Arbitrage du blocage EV3 : même
+# principe pour `/ev/`, préfixe strict (`/evaluation/…` reste fautive), un seul paramètre de chemin, `jeton`.
 def _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch) -> bool:
     """Vrai si, pour chacun des deux candidats (identifiants distincts : un candidat constant ne passe pas), l'espion
     voit l'appel attendu, le POST sans champ CSRF répond 403 et aucun émargement n'est écrit."""
@@ -141,8 +147,39 @@ def _un_post_public_refuse(application, route, contexte, candidat_id, monkeypatc
     return verifie and reponse.status_code == 403 and contexte.nb_emargements() == 0
 
 
+def _post_evaluation_sans_csrf_refuse(application, route, contexte, monkeypatch) -> bool:
+    """Route publique `/ev/` : évaluation forcée ouverte ; champ vide → `verifier_evaluation(clé, jeton, "")` vue par
+    l'espion, 403, rien d'écrit (participations et réponses, tables entières) ; champ signé valide → pas 403."""
+    from app.securite import csrf
+    from app.services import fenetre
+
+    if re.findall(r"\{([^}]+)\}", route.path) != ["jeton"]:
+        return False  # paramètre inconnu : la garde doit être étendue, jamais contournée
+    chemin = route.path.replace("{jeton}", contexte.jeton_evaluation)
+    valide = csrf.champ_evaluation(contexte.cle, contexte.jeton_evaluation, int(horloge.maintenant().timestamp()) + 3600)
+    vraie = csrf.verifier_evaluation
+    appels = []
+
+    def espion(*args, **kwargs):
+        appels.append(inspect.signature(vraie).bind(*args, **kwargs).arguments)
+        return vraie(*args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(csrf, "verifier_evaluation", espion)
+        m.setattr(fenetre, "evaluation_ouverte", lambda *args, **kwargs: True)  # seul le champ signé peut refuser
+        with TestClient(application, base_url="https://testserver") as client:
+            refusee = client.post(
+                chemin, data={"csrf": "", "candidat": str(contexte.candidats[0])}, follow_redirects=False
+            )
+            ecrit = contexte.nb_reponses()
+            acceptee = client.post(chemin, data={"csrf": valide}, follow_redirects=False)  # sans nom : rien d'écrit
+    attendu = {"cle": contexte.cle, "jeton": contexte.jeton_evaluation, "champ": ""}
+    verifie = any({k: lies.get(k) for k in attendu} == attendu for lies in appels)
+    return verifie and refusee.status_code == 403 and ecrit == 0 and acceptee.status_code != 403
+
+
 def fautes_csrf(application, outils, contexte, monkeypatch):
-    """(routes POST fautives, routes publiques `/e/` validées par l'espion)."""
+    """(routes POST fautives, routes publiques `/e/` et `/ev/` validées par l'espion)."""
     fautes, publiques = [], []
     for route in outils.routes(application):
         if "POST" not in route.methods or route.path == "/connexion":
@@ -150,6 +187,10 @@ def fautes_csrf(application, outils, contexte, monkeypatch):
         if verifier_csrf in outils.appels(route.dependant):
             continue
         if route.path.startswith("/e/") and _post_public_sans_csrf_refuse(application, route, contexte, monkeypatch):
+            publiques.append(route.path)
+        elif route.path.startswith("/ev/") and _post_evaluation_sans_csrf_refuse(
+            application, route, contexte, monkeypatch
+        ):
             publiques.append(route.path)
         else:
             fautes.append(route.path)
@@ -164,10 +205,22 @@ def contexte_csrf(configuration, connexion, donnees, horloge_figee):
     from app.modeles import jetons_qr
 
     horloge_figee(datetime(2027, 1, 11, 8, 10, tzinfo=timezone.utc))
+    # Évaluation écrite directement (colonnes communes aux schémas n° 4 et 5) : la garde ne dépend pas de l'API du
+    # modèle ; l'ouverture est forcée par `fenetre.evaluation_ouverte` dans `_post_evaluation_sans_csrf_refuse`.
+    jeton_evaluation = secrets.token_urlsafe(32)
+    connexion.execute(
+        "INSERT INTO evaluations (formation_id, jeton, version_questionnaire) VALUES (?, ?, 1)",
+        (donnees.formation.id, jeton_evaluation),
+    )
     return SimpleNamespace(
         cle=configuration.cle_secrete,
         jeton=jetons_qr.lire_par_demi_journee(connexion, donnees.matin.id).jeton,
         candidats=(donnees.premier.id, donnees.second.id),
+        formation_id=donnees.formation.id,
+        jeton_evaluation=jeton_evaluation,
+        nb_reponses=lambda: connexion.execute(
+            "SELECT (SELECT COUNT(*) FROM participations_evaluation) + (SELECT COUNT(*) FROM reponses_evaluation)"
+        ).fetchone()[0],
         nb_emargements=lambda: connexion.execute("SELECT COUNT(*) FROM emargements").fetchone()[0],
     )
 
@@ -178,6 +231,7 @@ def test_toute_route_post_verifie_le_csrf(application, outils, contexte_csrf, mo
     fautes, publiques = fautes_csrf(application, outils, contexte_csrf, monkeypatch)
     assert fautes == []
     assert "/e/{jeton}/candidats/{candidat_id}" in publiques  # la branche publique n'est pas vide
+    assert "/ev/{jeton}" in publiques  # la branche de l'évaluation non plus
 
 
 def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkeypatch, env_formateur):
@@ -233,6 +287,83 @@ def test_garde_csrf_fautes_et_temoins(application, outils, contexte_csrf, monkey
     chemin, vue = route_verifiant(cle_reelle, "/e")
     routeur.post(chemin)(vue)
     routeur.post("/formateur/essai-f", dependencies=[Depends(formateur_requis), Depends(verifier_csrf)])(sans_rien)
+    temoin.include_router(routeur)
+    fautes, publiques = fautes_csrf(temoin, outils, contexte_csrf, monkeypatch)
+    assert fautes == [] and chemin in publiques
+
+
+def test_garde_csrf_evaluation_fautes_et_temoins(application, outils, contexte_csrf, connexion, monkeypatch, env_formateur):
+    """Branche `/ev/` : chaque témoin fautif ne passe que par une clause de `_post_evaluation_sans_csrf_refuse`
+    (commentaire de chaque cas) ; le témoin correct est admis (convention CLAUDE.md, arbitrage du blocage EV3)."""
+    from fastapi import Form, HTTPException
+
+    from app import db
+    from app.securite import csrf
+
+    autre_jeton = "A" * 43
+
+    def route(chemin, *, cle=True, jeton_de=lambda j: j, champ_de=lambda c: c, decision="resultat", ecrire=False):
+        def vue(request: Request, jeton: str, champ: str = Form("", alias="csrf"), base=Depends(db.obtenir_connexion)):
+            if ecrire:
+                base.execute(
+                    "INSERT OR IGNORE INTO participations_evaluation (formation_id, candidat_id) VALUES (?, ?)",
+                    (contexte_csrf.formation_id, contexte_csrf.candidats[0]),
+                )
+            resultat = None
+            if cle is not None:
+                cle_utilisee = request.app.state.configuration.cle_secrete if cle is True else cle
+                resultat = csrf.verifier_evaluation(cle_utilisee, jeton_de(jeton), champ_de(champ), horloge.maintenant())
+            refus = {
+                "resultat": resultat is not csrf.Verification.VALIDE,
+                "vide": champ == "",
+                "jamais": False,
+                "toujours": True,
+            }[decision]
+            if refus:
+                raise HTTPException(status_code=403)
+            return {"ok": True}
+
+        return chemin, vue
+
+    def sans_rien(jeton: str):
+        return {"ok": True}
+
+    cas = {
+        "/ev/ sans CSRF": ("/ev/{jeton}/essai-nu", sans_rien),
+        # clause « espion » seule : refus sur le champ vide, sans vérification signée
+        "/ev/ refus sans vérification": route("/ev/{jeton}/essai-a", cle=None, decision="vide"),
+        # clause « clé » seule
+        "/ev/ clé vide": route("/ev/{jeton}/essai-b", cle=b"", decision="vide"),
+        # clause « jeton » seule
+        "/ev/ jeton d'une autre évaluation": route("/ev/{jeton}/essai-c", jeton_de=lambda j: autre_jeton, decision="vide"),
+        # clause « champ » seule
+        "/ev/ champ remplacé": route("/ev/{jeton}/essai-d", champ_de=lambda c: "1." + "0" * 43, decision="vide"),
+        # clause « 403 » seule : vérification exacte, résultat ignoré
+        "/ev/ résultat ignoré": route("/ev/{jeton}/essai-e", decision="jamais"),
+        # clause « rien d'écrit » seule : écriture avant le refus
+        "/ev/ écrit avant le refus": route("/ev/{jeton}/essai-f", ecrire=True),
+        # clause « contrôle positif » seule : refus qui ne dépend pas du champ
+        "/ev/ toujours 403": route("/ev/{jeton}/essai-g", decision="toujours"),
+        # clause « paramètres du chemin » seule
+        "/ev/ paramètre inconnu": route("/ev/{jeton}/essai/{autre}"),
+        # préfixe strict : `/ev` sans barre ne suffit pas
+        "hors /ev/ avec CSRF d'évaluation": route("/evaluation/{jeton}"),
+        # branches non interchangeables : le champ d'évaluation ne vaut pas sous `/e/`
+        "/e/ avec CSRF d'évaluation": route("/e/{jeton}/essai-ev"),
+    }
+    for nom, (chemin, vue) in cas.items():
+        app_essai = create_app(application.state.configuration, env=env_formateur)
+        routeur = APIRouter()
+        routeur.post(chemin)(vue)
+        app_essai.include_router(routeur)
+        fautes, _ = fautes_csrf(app_essai, outils, contexte_csrf, monkeypatch)
+        connexion.execute("DELETE FROM participations_evaluation")  # le cas « écrit » ne gêne pas les suivants
+        assert fautes == [chemin], nom
+
+    temoin = create_app(application.state.configuration, env=env_formateur)
+    routeur = APIRouter()
+    chemin, vue = route("/ev/{jeton}/essai")
+    routeur.post(chemin)(vue)
     temoin.include_router(routeur)
     fautes, publiques = fautes_csrf(temoin, outils, contexte_csrf, monkeypatch)
     assert fautes == [] and chemin in publiques

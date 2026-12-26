@@ -767,3 +767,29 @@ Ordonnancement : **EV3 ∥ EV5 (en cours, inchangés : ils gardent `fenetre.eval
 - **L19** : acceptée, ajoutée à `CLAUDE.md`.
 - **Q77** : pas de choix entre les deux options ; réponse du formateur : « vu que l'évaluation se faisait sur papier, il n'y avait pas d'anonymat. les personnes mettaient leur nom et prénom sur la feuille ». Cette réponse remet en cause Q57 (réponse non nominative, acceptée le 2026-12-24) et les règles qui en découlent (périmètre v2 point 2, sécurité « aucune référence à un candidat », RGPD, mention). Rien n'est changé avant sa réponse à la question posée selon L19 (évaluation nominative ou non, avec exemple et conséquences). EV1c attend.
 - **Q77 (suite, 2026-12-26)** : question reposée à part selon L19 (nominative ou anonyme, exemple et conséquences). Réponse du formateur : « Rester anonyme ». Q57 et toutes les règles d'anonymat restent en vigueur. Forme retenue, celle de la recommandation présentée avec ce choix : « Suspendre » / « Reprendre » autant de fois que voulu pendant la formation, sans voir les résultats, puis un seul « Clore et voir les résultats », définitif ; pas de réouverture après clôture. `CLAUDE.md` mis à jour (règle métier). EV1c inclut `suspendre` et `reprendre` (§11.7, variante « Q77 acceptée » : `ROUTES_ATTENDUES` 55 après EV4, 57 après EV6). EV1c est lancée après le commit d'EV3.
+
+## 12. Arbitrage du blocage EV3 : garde CSRF de `POST /ev/{jeton}` (opus-architecte, 2026-12-26, code de 3f7ea56)
+
+### 12.1 Décision
+
+L'exemption de `verifier_csrf` pour `/ev/` est **légitime**, sous la même forme que `/e/` (arbitrage E3) : pas une liste d'exemption, un contrôle positif. Pourquoi : la page est publique, sans session ni cookie (§1.2) ; le jeton synchroniseur de `verifier_csrf` n'a rien à quoi se lier, et le champ signé `csrf.champ_evaluation` (HMAC de « evaluation | jeton | expiration », 2 h, préfixe distinct de celui de l'émargement) est la protection équivalente.
+
+Relu dans `app/routes/evaluation_publique.py` (`envoyer_reponse`) et `app/securite/csrf.py` (`verifier_evaluation`) : un seul champ `csrf` exigé (sinon 400), vérifié avec la clé de l'application et le jeton du chemin avant toute lecture du candidat et des réponses ; `INVALIDE` → 403 ; `EXPIRE` → page réaffichée sans écriture ; format strict et comparaison en temps constant avant l'expiration. Conforme.
+
+### 12.2 Garde (`tests/securite/test_dependances.py`)
+
+- `fautes_csrf` : nouvelle branche, préfixe strict `/ev/` (`/evaluation/…` reste fautive), un seul paramètre de chemin, `jeton`.
+- `_post_evaluation_sans_csrf_refuse` : `fenetre.evaluation_ouverte` forcée vraie (seul le champ peut refuser) ; espion sur `csrf.verifier_evaluation`, qui doit recevoir la clé de l'application, le jeton du chemin et le champ vide ; réponse 403 ; rien d'écrit (participations **et** réponses, tables entières) ; **contrôle positif** : le même POST avec un champ signé valide ne répond pas 403 (un refus qui ne dépend pas du champ ne suffit pas).
+- `contexte_csrf` : l'évaluation est écrite directement (colonnes communes aux schémas n° 4 et 5), pour que la garde ne dépende ni de `evaluations.preparer` (retirée par EV1c) ni de la signature de `evaluation_ouverte`.
+- `test_toute_route_post_verifie_le_csrf` affirme aussi que `/ev/{jeton}` est dans la branche publique.
+- `test_garde_csrf_evaluation_fautes_et_temoins` (nouveau) : un témoin fautif par clause, qui ne passe que par elle (refus sans vérification, clé vide, autre jeton, champ remplacé, résultat ignoré, écriture avant le refus, toujours 403, paramètre inconnu, préfixe `/evaluation/`, champ d'évaluation sous `/e/`), plus un POST `/ev/` nu ; témoin correct admis.
+- Règle « Un chemin exempté d'une protection … » : sans objet, `/ev/` n'est exempté d'aucune protection ; elle en porte une équivalente, prouvée par l'espion et le contrôle positif.
+
+Mutations sur copie hors dépôt (3f7ea56 + ce fichier, `app.__file__` vérifié dans la copie, témoin d'abord : 16 passés) : 13 mutations, toutes tuées ; m02 à m10 (une clause chacune) tuées chacune par le témoin attendu (message d'assertion lu) ; route réelle sans refus `INVALIDE` (m11) ou sans appel (m12), et ouverture non forcée (m13) → les trois gardes CSRF échouent. `tests/securite/` sur la copie : 980 passés, 0 sauté.
+
+Limite relevée, non corrigée ici : le témoin « `/e/` paramètre inconnu » de `test_garde_csrf_fautes_et_temoins` emploie une route sans vérification ; il ne passe donc pas par la seule clause des paramètres (règle « Chaque branche d'un détecteur … »). À reprendre en R8b (une route `/e/{jeton}/essai/{autre}` qui vérifie correctement).
+
+### 12.3 Points relevés par EV3, pour R8b (non tranchés)
+
+1. **Page « merci » accessible évaluation fermée** : `GET /ev/{jeton}/merci` répond pour tout jeton existant, que l'évaluation soit ouverte, suspendue ou close (choix d'EV3, « comme la confirmation » de l'émargement). Elle ne montre ni nom, ni nombre, ni contenu ; à trancher : conservée telle quelle, ou page fermée quand l'évaluation ne l'est plus.
+2. **Bouton radio non décochable** : une question facultative cochée par erreur ne peut plus revenir à « sans réponse » dans le navigateur (comportement natif des boutons radio). À trancher : option explicite « Sans réponse », bouton « Effacer » (JavaScript), ou limite acceptée et dite sur la page.
