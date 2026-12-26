@@ -49,6 +49,13 @@
 {% endif %}
 
 {% if etat == "close" %}
+<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/evaluation.pdf">Télécharger les résultats (PDF)</a>
+<a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/evaluation.csv">Télécharger les résultats (CSV)</a></p>
+{% endif %}
+
+{% if etat == "close" and not avec_resultats %}
+<p><a href="/formateur/formations/{{ formation.id }}/evaluation">Afficher les résultats</a></p>
+{% elif etat == "close" %}
 {% if peu_de_reponses %}<p class="bandeau-avertissement" role="status">{{ peu_de_reponses }}</p>{% endif %}
 
 <h2>Synthèse</h2>

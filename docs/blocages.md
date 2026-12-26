@@ -224,3 +224,21 @@ Format d'une entrée :
 - **Proposition** (deux lignes, dans ce test) : `from tests.test_main import _evaluation_ouverte` et `_evaluation_ouverte(connexion, donnees)` avant la boucle des pages (comme pour le logo, déjà créé pour la page 41) ; la page 49 ouverte fait alors aussi contrôler ses trois formulaires.
 - **Question précise** : qui applique ces deux lignes (test de sécurité : relecture opus-architecte) ?
 - **Résolu par** : Opus (arbitrage EV4, 2026-12-26, sur ad249a6 et l'arbre d'EV4). Résolu par Opus : demande légitime (le 404 de la route 51 sans évaluation est voulu par la fiche §13.7, point 4) ; appliquée par Opus lui-même dans `tests/securite/test_gabarits_formulaires.py`, mais par `evaluations.ouvrir` directement et non par `_evaluation_ouverte` (aide non commitée de `tests/test_main.py` : la garde n'en dépend pas) ; horloge figée au premier jour de la formation (sinon la page 49 passe « Terminée » après le 12/01/2027) ; contrôle positif : la page 49 ouverte rend bien « Suspendre », « Régénérer le QR » et « Clore ». Mutations : 6, toutes tuées ; détail `docs/evaluation.md` §15. Pourquoi : la garde doit rendre chaque page F dans l'état qui montre le plus de formulaires, sans dépendre du travail en cours d'un autre agent. L'agent a eu raison de s'arrêter et de proposer.
+
+## EV6 — garde des actions de formulaire : `tests/securite/test_gabarits_formulaires.py` hors liste (2026-12-26)
+
+- **Tâche** : EV6 (`docs/evaluation.md` §6.2), point hors liste. Fichier **non modifié** ; signalé avant toute modification.
+- **Agent** : sonnet-developpeur (EV6).
+- **Cause** : `test_les_actions_rendues_correspondent_a_des_routes_post_declarees` parcourt les GET de `routes_f` avec l'évaluation **ouverte** (arbitrage §15) et exige 200 ; les routes 55 et 56 (exports) répondent alors 409, comme voulu (export après clôture seulement). Clore l'évaluation dans la garde n'est pas une solution : son contrôle positif exige la page 49 ouverte.
+- **Essais** : (1) relevé des gardes de routes avant modification (`grep -rn "outils.routes\|routes_f\|ids_existants" tests/`) ; (2) proposition ci-dessous sur copie hors dépôt.
+- **Erreur exacte** : `FAILED tests/securite/test_gabarits_formulaires.py::test_les_actions_rendues_correspondent_a_des_routes_post_declarees` (`assert 409 == 200`, route `/formateur/formations/{formation_id}/evaluation.pdf`).
+- **Proposition** (dans ce test seulement) : `EXPORTS_EVALUATION = {".../evaluation.pdf", ".../evaluation.csv"}` (chemins exacts) et `assert reponse.status_code == (409 if route.path in EXPORTS_EVALUATION else 200), route.path` ; la page de refus (page 49) a alors aussi ses formulaires contrôlés.
+- **Question précise** : qui applique cette modification (test de sécurité : relecture opus-architecte), et la proposition convient-elle ?
+
+## EV6 — renommage du sémaphore et `tests/routes/test_exports.py` « sans modification » (2026-12-26)
+
+- **Tâche** : EV6 (D8). La fiche demande le renommage `_SEMAPHORE` → `SEMAPHORE_EXPORT` dans `app/routes/exports.py` (« rien d'autre ») et `tests/routes/test_exports.py` « vert sans modification » ; ce test emploie `exports._SEMAPHORE` (lignes 274, 282, 294, 295).
+- **Essais** : (1) recherche de `_SEMAPHORE` dans `tests/` ; (2) alias d'une ligne dans `exports.py`, même objet : `_SEMAPHORE = SEMAPHORE_EXPORT`.
+- **Erreur exacte** (renommage seul) : `AttributeError: module 'app.routes.exports' has no attribute '_SEMAPHORE'`.
+- **Choix provisoire, à confirmer** : alias gardé, commenté (écart à « rien d'autre », une ligne) ; `test_exports.py` non touché.
+- **Question précise** : garder l'alias, ou remplacer les quatre `_SEMAPHORE` de `test_exports.py` par `SEMAPHORE_EXPORT` et retirer l'alias ?

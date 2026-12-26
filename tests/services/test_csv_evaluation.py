@@ -6,7 +6,7 @@ import io
 import pytest
 
 from app.modeles.evaluations import ReponseEnregistree
-from app.services import csv_evaluation, evaluation
+from app.services import csv_evaluation, evaluation, pdf_evaluation
 from app.services.evaluation import QUESTIONNAIRE_V1
 from tests.conftest import PRECISION_TEST, REMARQUE_TEST
 
@@ -118,3 +118,21 @@ def test_questionnaire_lu_a_la_source(monkeypatch):
     monkeypatch.setattr(evaluation, "QUESTIONS", questions)
     (entete,) = relire(csv_evaluation.construire([]))
     assert all(e.endswith(" X") for e in entete)
+
+
+# --- M42 : borne commune aux deux exports ----------------------------------------------------------
+
+
+def test_borne_sans_remplacement():
+    assert pdf_evaluation.MAX_REPONSES_EXPORT == 200
+    assert len(relire(csv_evaluation.construire([reponse(satisfaction=4)] * 200))) == 201
+    with pytest.raises(ValueError):
+        csv_evaluation.construire([reponse(satisfaction=4)] * 201)
+
+
+def test_borne_lue_dans_pdf_evaluation(monkeypatch):
+    """Une seule constante pour les deux exports."""
+    monkeypatch.setattr(pdf_evaluation, "MAX_REPONSES_EXPORT", 1)
+    assert csv_evaluation.construire([reponse(satisfaction=4)])
+    with pytest.raises(ValueError):
+        csv_evaluation.construire([reponse(satisfaction=4)] * 2)

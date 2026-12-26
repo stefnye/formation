@@ -1,21 +1,30 @@
-"""Routes formateur de l'évaluation, 49 à 54 et « suspendre » (docs/evaluation.md 11 et 13.7 ; M39, M40, M43, M46, M47).
+"""Routes formateur de l'évaluation, 49 à 56 et « suspendre » (docs/evaluation.md 11 et 13.7 ; M39, M40, M43, M46, M47).
 
 `hygiene_sortie` est active (conftest du dossier). Formation de la fixture `donnees` : du 11 au 12/01/2027.
 Le kiosque et les sessions expirées (M44) sont testés par tests/routes/test_kiosque.py.
 """
 
 import base64
+import csv
 import html
+import io
 import re
+import threading
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
-from app.modeles import candidats, evaluations, formations
-from app.services import evaluation, qr
+from app.modeles import candidats, evaluations, formations, parametres
+from app.routes import exports
+from app.securite import sessions
+from app.services import csv_evaluation, evaluation, pdf, pdf_evaluation, qr
 from tests.conftest import (
+    FORMATION_JOURNAL_TEST,
+    NOM_FORMATEUR_ENTETE_TEST,
+    ORGANISME_ENTETE_TEST,
     PRECISION_TEST,
     REMARQUE_TEST,
     TEXTE_PIEGE_EVALUATION_TEST,
@@ -309,6 +318,7 @@ def test_aucune_route_de_reouverture(application, outils):
         ("GET", base), ("POST", base + "/ouvrir"), ("POST", base + "/suspendre"), ("GET", base + "/qr"),
         ("POST", base + "/qr/regenerer"), ("POST", base + "/clore"),
         ("POST", base + "/reponses/{reponse_id}/supprimer"),
+        ("GET", base + ".pdf"), ("GET", base + ".csv"),
     }
 
 
@@ -470,12 +480,14 @@ def test_supprimer_avant_la_cloture_409_et_rien_d_ecrit(ev, situation):
 
 
 @pytest.mark.parametrize(
-    "suffixe", ["", "/qr", "/ouvrir", "/suspendre", "/qr/regenerer", "/clore", "/reponses/" + "0" * 32 + "/supprimer"]
+    "suffixe",
+    ["", "/qr", ".pdf", ".csv", "/ouvrir", "/suspendre", "/qr/regenerer", "/clore",
+     "/reponses/" + "0" * 32 + "/supprimer"],
 )
 def test_formation_inexistante_404(ev, suffixe):
     base = "/formateur/formations/999999/evaluation"
     avant = ev.etat()
-    if suffixe in ("", "/qr"):
+    if suffixe in ("", "/qr", ".pdf", ".csv"):
         reponse = ev.get(suffixe, base=base)
     else:
         reponse = ev.post(suffixe, {"confirmation": "oui"}, base=base)
@@ -569,3 +581,310 @@ def test_post_sans_jeton_faux_d_une_autre_session_ou_origine_etrangere_403(ev, c
         assert ev.etat() == avant, cas
     assert ev.post(suffixe, envoye).status_code == 303  # témoin : avec le bon jeton, l'action a lieu
     assert ev.etat() != avant
+
+
+# --- 55 et 56 : exports PDF et CSV ----------------------------------------------------------------
+
+FORMATS = ["pdf", "csv"]
+MESSAGE_EXPORT_AVANT = "Les résultats ne s'exportent qu'après la clôture de l'évaluation."
+TYPES = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}
+
+
+def texte_pdf(octets: bytes) -> str:
+    return " ".join(" ".join(p.extract_text() for p in PdfReader(io.BytesIO(octets)).pages).split())
+
+
+def lignes_csv(octets: bytes) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(octets.decode("utf-8-sig"), newline=""), delimiter=";"))
+
+
+def aucun_fichier(reponse) -> None:
+    assert "content-disposition" not in reponse.headers
+    assert reponse.headers["content-type"].startswith("text/html")
+    assert not reponse.content.startswith((b"%PDF", b"\xef\xbb\xbf"))
+
+
+def close(ev, nombre: int = 2, **valeurs):
+    """Évaluation close avec `nombre` réponses."""
+    ev.ouvrir()
+    for c in ev.candidats_supplementaires(nombre):
+        ev.repondre(c.id, **valeurs)
+    ev.clore()
+
+
+@pytest.fixture
+def espions_export(monkeypatch):
+    """Compte les lectures de réponses et les constructions de fichier (sans les empêcher)."""
+    appels = SimpleNamespace(lister=0, pdf=0, csv=0)
+
+    def espion(module, nom, champ):
+        original = getattr(module, nom)
+
+        def enveloppe(*args, **kwargs):
+            setattr(appels, champ, getattr(appels, champ) + 1)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, nom, enveloppe)
+
+    espion(evaluations, "lister_reponses", "lister")
+    espion(pdf_evaluation, "construire", "pdf")
+    espion(csv_evaluation, "construire", "csv")
+    return appels
+
+
+def rien_lu(appels) -> None:
+    assert (appels.lister, appels.pdf, appels.csv) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_export_en_tetes_exacts_et_nom_sans_donnee(ev, format_):
+    ev.connexion.execute("UPDATE formations SET nom = ? WHERE id = ?", (FORMATION_JOURNAL_TEST, ev.fid))
+    close(ev)
+    avant = ev.etat()
+    reponse = ev.get(f".{format_}")
+    assert reponse.status_code == 200
+    assert reponse.headers["content-type"] == TYPES[format_]
+    assert reponse.headers["content-disposition"] == f'attachment; filename="evaluation-formation-{ev.fid}.{format_}"'
+    assert reponse.headers["cache-control"] == "no-store"
+    assert reponse.headers["x-content-type-options"] == "nosniff"
+    assert reponse.content.startswith(b"%PDF-" if format_ == "pdf" else b"\xef\xbb\xbf")
+    assert ev.etat() == avant  # un GET n'écrit rien
+
+
+def test_export_pdf_contient_l_en_tete_la_synthese_et_les_fiches_sans_nom_de_candidat(ev):
+    parametres.modifier(ev.connexion, NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST, False)
+    ev.ouvrir()
+    ev.repondre(ev.d.premier.id)
+    ev.repondre(ev.d.second.id)
+    ev.clore()
+    contenu = texte_pdf(ev.get(".pdf").content)
+    for attendu in (ev.d.formation.nom, "du 11/01/2027 au 12/01/2027", NOM_FORMATEUR_ENTETE_TEST,
+                    ORGANISME_ENTETE_TEST, "Synthèse", "Nombre de réponses : 2", "Fiche 2 sur 2", REMARQUE_TEST):
+        assert attendu in contenu, attendu
+    assert evaluation.MESSAGE_PETIT_EFFECTIF in contenu
+    for c in (ev.d.premier, ev.d.second):
+        assert c.nom not in contenu and c.prenom not in contenu
+
+
+def test_export_csv_une_ligne_par_reponse_dans_l_ordre_des_cles(ev):
+    ev.ouvrir()
+    for rang, c in enumerate(ev.candidats_supplementaires(5)):
+        ev.repondre(c.id, remarques=f"ordre-{rang}")
+    ev.clore()
+    lignes = lignes_csv(ev.get(".csv").content)
+    assert [ligne[-1] for ligne in lignes[1:]] == [r.remarques for r in ev.reponses()]
+    assert len(lignes) == 6
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_export_d_une_evaluation_close_sans_reponse(ev, format_):
+    close(ev, 0)
+    assert ev.get(f".{format_}").status_code == 200
+
+
+@pytest.mark.parametrize("charge", ['=HYPERLINK("https://evil.example/";"x")', "+1", "-1", "@somme"])
+def test_export_csv_neutralise_les_formules_a_travers_la_route(ev, charge):
+    close(ev, 1, remarques=charge)
+    assert lignes_csv(ev.get(".csv").content)[1][-1] == "'" + charge
+
+
+def test_export_pdf_imprime_une_saisie_hostile_telle_quelle(ev):
+    close(ev, 1, remarques=TEXTE_PIEGE_EVALUATION_TEST, suite_precision="")
+    assert "<script>alert(1)</script>" in texte_pdf(ev.get(".pdf").content)
+
+
+def test_boutons_d_export_seulement_une_fois_close(ev):
+    liens = [f'href="{ev.base}.{format_}"' for format_ in FORMATS]
+    for etape in (lambda: None, ev.ouvrir, lambda: evaluations.suspendre(ev.connexion, ev.fid)):
+        etape()
+        assert not any(lien in ev.get().text for lien in liens)
+    ev.clore()
+    assert all(lien in ev.get().text for lien in liens)
+
+
+# --- 55 et 56 : avant la clôture ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+@pytest.mark.parametrize("situation", ["aucune", "ouverte", "suspendue", "terminee"])
+def test_export_avant_la_cloture_409_sans_lecture(ev, espions_export, situation, format_):
+    if situation != "aucune":
+        ev.ouvrir()
+        ev.repondre(ev.d.premier.id)
+    if situation == "suspendue":
+        evaluations.suspendre(ev.connexion, ev.fid)
+    if situation == "terminee":
+        ev.reconnecter(FIN_FENETRE)
+    avant = ev.etat()
+    reponse = ev.get(f".{format_}")
+    assert reponse.status_code == 409
+    aucun_fichier(reponse)
+    assert MESSAGE_EXPORT_AVANT in texte(reponse)
+    assert f'href="/formateur/formations/{ev.fid}">Retour à la formation</a>' in reponse.text  # chemin de retour
+    sans_contenu(reponse)
+    rien_lu(espions_export)
+    assert ev.etat() == avant
+
+
+# --- M42 : borne du nombre de réponses, avant toute lecture ---------------------------------------
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_export_au_dela_de_la_borne_409_sans_lecture_ni_construction(ev, monkeypatch, espions_export, format_):
+    monkeypatch.setattr(pdf_evaluation, "MAX_REPONSES_EXPORT", 1)
+    close(ev, 2)
+    avant = ev.etat()
+    reponse = ev.get(f".{format_}")
+    assert reponse.status_code == 409
+    aucun_fichier(reponse)
+    assert "Export impossible au-delà de 1 réponses" in texte(reponse)
+    assert f'<a href="{ev.base}">Afficher les résultats</a>' in reponse.text  # chemin de retour
+    sans_contenu(reponse)
+    rien_lu(espions_export)
+    assert ev.etat() == avant
+    assert REMARQUE_TEST in texte(ev.get())  # la page, elle, montre toujours les résultats
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_export_a_la_borne_exacte_accepte(ev, monkeypatch, format_):
+    monkeypatch.setattr(pdf_evaluation, "MAX_REPONSES_EXPORT", 2)
+    close(ev, 2)
+    assert ev.get(f".{format_}").status_code == 200
+
+
+def test_borne_des_exports_sans_remplacement(ev, espions_export):
+    close(ev, 201)
+    for format_ in FORMATS:
+        reponse = ev.get(f".{format_}")
+        assert reponse.status_code == 409, format_
+        assert "Export impossible au-delà de 200 réponses" in texte(reponse)
+    rien_lu(espions_export)
+    assert evaluations.supprimer_reponse(ev.connexion, ev.fid, ev.reponses()[0].id)
+    assert len(lignes_csv(ev.get(".csv").content)) == 201  # en-tête et 200 réponses
+    assert ev.get(".pdf").status_code == 200
+
+
+# --- M28, M42 : sémaphore d'export commun ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_semaphore_tenu_503_sans_lecture_puis_repasse(ev, monkeypatch, espions_export, format_):
+    close(ev)
+    monkeypatch.setattr(exports, "ATTENTE_EXPORT_S", 0)
+    assert exports.SEMAPHORE_EXPORT.acquire(blocking=False)
+    try:
+        reponse = ev.get(f".{format_}")
+        assert reponse.status_code == 503
+        aucun_fichier(reponse)
+        assert "Service momentanément occupé : réessayez dans un instant." in reponse.text
+        rien_lu(espions_export)
+    finally:
+        exports.SEMAPHORE_EXPORT.release()
+    assert ev.get(f".{format_}").status_code == 200
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_refus_avant_le_semaphore(ev, monkeypatch, format_):
+    """Export avant clôture ou trop volumineux : 409 sans attendre le sémaphore."""
+    monkeypatch.setattr(exports, "ATTENTE_EXPORT_S", 0)
+    monkeypatch.setattr(pdf_evaluation, "MAX_REPONSES_EXPORT", 1)
+    assert exports.SEMAPHORE_EXPORT.acquire(blocking=False)
+    try:
+        ev.ouvrir()
+        assert ev.get(f".{format_}").status_code == 409
+        for c in ev.candidats_supplementaires(2):
+            ev.repondre(c.id)
+        ev.clore()
+        assert ev.get(f".{format_}").status_code == 409
+    finally:
+        exports.SEMAPHORE_EXPORT.release()
+
+
+@pytest.mark.parametrize("format_", FORMATS)
+def test_semaphore_libere_apres_une_erreur_de_construction(ev, monkeypatch, format_):
+    close(ev)
+    module = {"pdf": pdf_evaluation, "csv": csv_evaluation}[format_]
+
+    def echoue(*args, **kwargs):
+        raise RuntimeError("défaut simulé")
+
+    monkeypatch.setattr(module, "construire", echoue)
+    with pytest.raises(RuntimeError):
+        ev.get(f".{format_}")
+    assert exports.SEMAPHORE_EXPORT.acquire(blocking=False)
+    exports.SEMAPHORE_EXPORT.release()
+
+
+@pytest.mark.parametrize("premier", ["emargement", "pdf", "csv"])
+def test_export_d_emargement_et_d_evaluation_se_bornent_mutuellement(ev, monkeypatch, client_dans_l_etat, premier):
+    """Un export en cours de construction bloque l'autre famille (503), dans les deux sens."""
+    close(ev)
+    feuilles = f"/formateur/formations/{ev.fid}/feuilles.pdf"
+    autre_client, _ = client_dans_l_etat(ev.application, "normal")
+    module = {"emargement": pdf, "pdf": pdf_evaluation, "csv": csv_evaluation}[premier]
+    construire = module.construire
+    en_cours, reprendre, resultats = threading.Event(), threading.Event(), []
+
+    def construire_bloque(*args, **kwargs):
+        en_cours.set()
+        assert reprendre.wait(30)
+        return construire(*args, **kwargs)
+
+    monkeypatch.setattr(module, "construire", construire_bloque)
+    monkeypatch.setattr(exports, "ATTENTE_EXPORT_S", 0)
+    url = feuilles if premier == "emargement" else f"{ev.base}.{premier}"
+    fil = threading.Thread(target=lambda: resultats.append(autre_client.get(url).status_code))
+    fil.start()
+    try:
+        assert en_cours.wait(30)
+        autres = [f"{ev.base}.pdf", f"{ev.base}.csv"] if premier == "emargement" else [feuilles]
+        for autre in autres:
+            assert ev.client.get(autre).status_code == 503, autre
+    finally:
+        reprendre.set()
+        fil.join(30)
+    assert resultats == [200]
+
+
+# --- M47 : accès aux exports -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "etat, destination", [("aucune", "/connexion"), ("mdp", "/formateur/mot-de-passe"), ("kiosque", "/formateur/kiosque")]
+)
+def test_exports_fermes_hors_mode_normal(ev, client_dans_l_etat, espions_export, etat, destination):
+    close(ev)
+    if etat == "mdp":
+        ev.connexion.execute("UPDATE formateur SET doit_changer_mdp = 1")
+    client = (
+        TestClient(ev.application, base_url=URL_HTTPS_TEST) if etat == "aucune"
+        else client_dans_l_etat(ev.application, etat)[0]
+    )
+    for format_ in FORMATS:
+        reponse = client.get(f"{ev.base}.{format_}", follow_redirects=False)
+        assert (reponse.status_code, reponse.headers["location"]) == (303, destination), format_
+        assert "content-disposition" not in reponse.headers
+    rien_lu(espions_export)
+
+
+def test_export_session_expiree_redirige_puis_reconnexion_possible(ev, espions_export):
+    close(ev)
+    ev.horloge(INSTANT_EVALUATION + timedelta(days=7))
+    for format_ in FORMATS:
+        reponse = ev.get(f".{format_}")
+        assert (reponse.status_code, reponse.headers["location"]) == (303, "/connexion")
+    rien_lu(espions_export)
+    ev.reconnecter(INSTANT_EVALUATION + timedelta(days=7))
+    assert ev.get(".csv").status_code == 200
+
+
+@pytest.mark.parametrize("cookie", ["invalide", "x" * 5000], ids=["invalide", "5000-caracteres"])
+def test_export_cookie_invalide_ou_demesure_puis_connexion_possible(ev, outils, espions_export, cookie):
+    close(ev)
+    with TestClient(ev.application, base_url=URL_HTTPS_TEST) as client:  # le démarrage crée le compte
+        client.cookies.set(sessions.NOM_COOKIE, cookie)
+        for format_ in FORMATS:
+            reponse = client.get(f"{ev.base}.{format_}", follow_redirects=False)
+            assert (reponse.status_code, reponse.headers["location"]) == (303, "/connexion")
+        rien_lu(espions_export)
+        assert outils.se_connecter(client).status_code == 303

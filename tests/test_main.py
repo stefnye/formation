@@ -117,6 +117,9 @@ ROUTES_ATTENDUES = {
     ("POST", "/formateur/formations/{formation_id}/evaluation/qr/regenerer"): ("F", "synchroniseur"),
     ("POST", "/formateur/formations/{formation_id}/evaluation/clore"): ("F", "synchroniseur"),
     ("POST", "/formateur/formations/{formation_id}/evaluation/reponses/{reponse_id}/supprimer"): ("F", "synchroniseur"),
+    # Version 2 : exports (55, 56), après clôture seulement, GET réservés au formateur en mode normal.
+    ("GET", "/formateur/formations/{formation_id}/evaluation.pdf"): ("F", None),
+    ("GET", "/formateur/formations/{formation_id}/evaluation.csv"): ("F", None),
 }
 # Données de formulaire VALIDES de chaque POST de l'étape 3 (formation de la fixture `donnees` : 11 au 12/01/2027).
 # Toute route POST F ajoutée plus tard doit y figurer : les parcours génériques ci-dessous l'exigent.
@@ -554,6 +557,7 @@ def test_routes_f_fermees_hors_mode_normal(
 def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees, emargement_id, connexion):
     images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la route 45 sert 200 seulement si l'image existe
     _evaluation_ouverte(connexion, donnees)  # la route 51 sert 200 seulement si l'évaluation existe
+    evaluations.clore(connexion, donnees.formation.id, 1)  # les exports (55, 56) servent 200 après clôture seulement
     client, _ = client_dans_l_etat(application, "normal")
     avec_get = 0
     for route in routes_f(application, outils):
