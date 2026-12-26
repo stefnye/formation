@@ -1251,3 +1251,38 @@ m8 + d4 et m9 + d5 montrent que chaque branche nouvelle du contrôle d'état est
 - **Q82** (posée à part) : « Cacher le lien » — recommandation suivie : le lien « Afficher le QR code » n'est plus proposé dans l'état « Terminée » ; il revient si la date de fin est reportée.
 - **C1b** : lancement accordé (fiche §18.6, partie Q82 comprise).
 - **CLAUDE.md, périmètre v2 point 7** : texte corrigé (migrations n° 4 et n° 5, tous les chemins).
+
+## 19. Vérification R8e : C1b et état final du sprint Évaluation (opus-architecte, 2026-12-26 ; C1b = 09abeb1 ; dernier commit vérifié 09abeb1, aucun autre agent dans l'arbre)
+
+### 19.1 C1b contre la fiche §18.6 et Q82 (§18.9)
+
+- **Classe** : `main > ul > li` n'existe plus (`grep` vide dans `app/` et `tests/`) ; `.textes-libres li { overflow-wrap: anywhere; }` ; la classe n'est posée que sur le `ul` des textes libres de la synthèse (`evaluation.html:83`). Les listes de noms publique et du kiosque ne sont plus touchées. Nouveau test `test_retour_a_la_ligne_reserve_a_la_liste_des_textes_libres` (gabarit et feuille de style). **Conforme.**
+- **Q82** : condition `existe and etat not in ("terminee", "close")` ; « Terminée » sans lien ni adresse `…/evaluation/qr`, « Suspendue » la veille et le dernier jour à 23:59:59 avec le lien, lien revenu après report de `date_fin` ; route du QR inchangée ; `periode_passee` sans lien (aucune évaluation enregistrée, `existe` faux). **Conforme.**
+- **noqa** : les deux lignes de `tests/e2e/test_cloture_etape4_navigateur.py` au format `# noqa: F401 - raison` ; `ruff check --no-cache app tests` avec le ruff 0.17.8 de LINT-4 et `ruff.toml` du dépôt : « All checks passed! ». (Le ruff 0.16.9 de `/root/.local/bin`, plus ancien, signale 10 DTZ/I001 dans des fichiers que C1b ne touche pas : écart de version, pas de défaut nouveau.) **Conforme.**
+- Gardes laissées passer sans modification : `tests/securite/test_gabarits_formulaires.py`, `tests/test_main.py`, `tests/e2e/test_evaluation_navigateur.py` (inchangés dans 09abeb1, verts). Seuls les 4 fichiers de la fiche sont modifiés.
+
+### 19.2 Mutations (copies `…/scratchpad/r8e/copies/<id>` = `git archive 09abeb1`, remplacement unique vérifié, `python -m pytest -rfEs`, `app.__file__` contrôlé par `tests/test_zz_origine.py` de la copie)
+
+Témoin d'abord (origine, `test_evaluation_formateur.py`, `test_gabarits_formulaires.py`, `test_evaluation_navigateur.py`) : **231 réussis, 2 sautés** (WebKit, Firefox : non verts), 0 échec.
+
+| Mutation | Tuée par |
+|---|---|
+| k1 classe retirée du `ul` | `test_retour_a_la_ligne_reserve_a_la_liste_des_textes_libres`, `test_synthese_320px_avec_une_adresse_web_en_remarque` (Chromium) |
+| k3 lien rendu en « Terminée » (ancienne condition `etat != "close"`) | `test_terminee_sans_cloture…[lendemain-0h]`, `test_suspendue_devient_terminee…[lendemain-0h]`, `test_date_fin_reportee_fait_revenir_reprendre` |
+| k4 lien retiré aussi en « Suspendue » | `test_suspendue_reprendre_et_clore_seulement`, `test_suspendue_devient_terminee…[veille-du-premier-jour]` et `[dernier-jour-23h59m59]`, `test_date_fin_reportee_fait_revenir_reprendre` |
+
+### 19.3 Suite complète sur 09abeb1
+
+`.venv/bin/python -m pytest -rs` (arbre propre) : **3 785 exécutés, 3 770 réussis, 15 sautés, 0 échec** (14 : WebKit et Firefox indisponibles ; 1 : Caddy et son image indisponibles). Un test de plus qu'en R8d (le test de C1b). Les sautés ne sont pas comptés comme verts.
+
+### 19.4 Verdict
+
+**C1b (09abeb1) : acceptée. Sprint Évaluation (version 2) : accepté**, dernier commit vérifié **09abeb1**, à présenter à la validation du formateur. Pourquoi : les 7 points du périmètre v2, les règles métier de l'évaluation et les menaces M37 à M47 sont couverts (§18.8), la réserve de C1 et Q82 sont levées, et toutes les mutations jouées (16 en R8d, 3 ici) sont tuées.
+
+### 19.5 Reste hors sprint, avant la mise en ligne
+
+1. **M11 puis R8** (revue de sécurité de mise en ligne) : après « Reprendre M11 », en pause à la demande du formateur.
+2. **Base légale** du traitement à choisir et à inscrire au registre par le formateur (README section 9), émargement et évaluation.
+3. **Essais Safari (WebKit) et Firefox** en navigateur réel : non faits ici (14 sautés) ; sur le Mac ou un téléphone, en particulier le questionnaire à 320 px et les téléchargements.
+4. **Copie de la base du Mac** avant le premier lancement en schéma n° 5 (la migration n° 4 puis n° 5 s'applique au démarrage) ; copie à durée bornée, indiquée au registre.
+5. **Python 3.13 sur le Mac** : la suite n'a été jouée qu'ici (Linux, Python 3.13) ; installer et vérifier cette version sur le Mac avant le premier lancement.
