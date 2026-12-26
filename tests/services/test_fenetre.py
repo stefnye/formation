@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from app.modeles.demi_journees import DemiJournee
 from app.modeles.evaluations import Evaluation
 from app.modeles.formations import Formation
 from app.services import fenetre
@@ -148,106 +147,66 @@ def test_plage_assistee_exige_un_instant_avec_fuseau():
 JETON_EVALUATION = "j" * 43
 
 
-def _evaluation(close_le=None):
-    return Evaluation(1, JETON_EVALUATION, 1, close_le)
+def _evaluation(close_le=None, ouverte=True):
+    return Evaluation(1, JETON_EVALUATION, 1, close_le, ouverte)
 
 
 def _formation(date_fin="2027-01-12"):
     return Formation(1, "Formation", "2027-01-11", date_fin)
 
 
-def _demi_journee(jour="2027-01-12", heure="14:00", identifiant=1):
-    return DemiJournee(identifiant, 1, jour, "apres_midi", heure)
+def _ouverte(instant, evaluation=None, formation=None):
+    return fenetre.evaluation_ouverte(evaluation or _evaluation(), formation or _formation(), instant)
 
 
-def _ouverte(instant, evaluation=None, formation=None, derniere=None):
-    return fenetre.evaluation_ouverte(
-        evaluation or _evaluation(), formation or _formation(), derniere or _demi_journee(), instant
-    )
-
-
-def test_evaluation_ouverte_du_debut_de_la_derniere_demi_journee_a_la_fin_de_date_fin():
-    debut = datetime(2027, 1, 12, 13, 0, tzinfo=UTC)  # 14:00 Paris (UTC+1)
-    minuit = datetime(2027, 1, 12, 23, 0, tzinfo=UTC)  # 13/01 00:00 Paris
-    assert not _ouverte(debut - SECONDE)
-    assert _ouverte(debut)
+def test_evaluation_ouverte_jusqu_a_la_fin_de_date_fin():
+    minuit = datetime(2027, 1, 12, 23, 0, tzinfo=UTC)  # 13/01 00:00 Paris (UTC+1)
+    assert _ouverte(datetime(2027, 1, 11, 6, 0, tzinfo=UTC))
     assert _ouverte(minuit - SECONDE)  # date_fin 23:59:59 à Paris
     assert not _ouverte(minuit)
     assert not _ouverte(minuit + timedelta(days=30))
 
 
-def test_evaluation_ouverte_jusqu_a_date_fin_meme_apres_la_derniere_demi_journee():
+def test_evaluation_date_fin_reportee_reste_ouverte_jusqu_au_nouveau_dernier_jour():
     formation = _formation(date_fin="2027-01-15")
+    assert _ouverte(datetime(2027, 1, 12, 23, 0, tzinfo=UTC), formation=formation)
     assert _ouverte(datetime(2027, 1, 15, 22, 59, 59, tzinfo=UTC), formation=formation)
     assert not _ouverte(datetime(2027, 1, 15, 23, 0, tzinfo=UTC), formation=formation)
 
 
-def test_evaluation_close_fermee_meme_dans_la_fenetre():
+@pytest.mark.parametrize(
+    "evaluation",
+    [
+        _evaluation(ouverte=False),  # jamais ouverte ou suspendue
+        _evaluation(close_le=1, ouverte=False),
+        _evaluation(close_le=2_000_000_000, ouverte=True),  # close : un état, pas une borne (seconde protection)
+    ],
+    ids=["non-ouverte", "close", "close-marquee-ouverte"],
+)
+def test_evaluation_fermee_selon_son_etat(evaluation):
     instant = datetime(2027, 1, 12, 15, 0, tzinfo=UTC)
-    assert _ouverte(instant)
-    assert not _ouverte(instant, evaluation=_evaluation(close_le=int(instant.timestamp()) - 1))
-    # Close à un instant postérieur à `maintenant` : la clôture est un état, pas une borne.
-    assert not _ouverte(instant, evaluation=_evaluation(close_le=int(instant.timestamp()) + 3600))
+    assert _ouverte(instant)  # témoin
+    assert not _ouverte(instant, evaluation=evaluation)
 
 
-def test_evaluation_non_preparee_ou_sans_demi_journee_fermee():
-    instant = datetime(2027, 1, 12, 15, 0, tzinfo=UTC)
-    assert fenetre.evaluation_ouverte(None, _formation(), _demi_journee(), instant) is False
-    assert fenetre.evaluation_ouverte(_evaluation(), _formation(), None, instant) is False
+def test_evaluation_non_creee_fermee():
+    assert fenetre.evaluation_ouverte(None, _formation(), datetime(2027, 1, 12, 15, 0, tzinfo=UTC)) is False
 
 
 @pytest.mark.parametrize(
-    ("jour", "heure", "debut", "fin"),
+    ("jour", "fin"),
     [
-        # Été : Paris = UTC+2.
-        ("2027-07-13", "14:00", datetime(2027, 7, 13, 12, 0, tzinfo=UTC), datetime(2027, 7, 13, 22, 0, tzinfo=UTC)),
-        # Passage à l'heure d'été (28/03, 02:00 -> 03:00) : début en UTC+1, minuit suivant en UTC+2.
-        ("2027-03-28", "01:00", datetime(2027, 3, 28, 0, 0, tzinfo=UTC), datetime(2027, 3, 28, 22, 0, tzinfo=UTC)),
-        # Retour à l'heure d'hiver (31/10, journée de 25 h) : début en UTC+2, minuit suivant en UTC+1.
-        ("2027-10-31", "01:00", datetime(2027, 10, 30, 23, 0, tzinfo=UTC), datetime(2027, 10, 31, 23, 0, tzinfo=UTC)),
+        ("2027-07-13", datetime(2027, 7, 13, 22, 0, tzinfo=UTC)),  # été : Paris = UTC+2
+        ("2027-03-28", datetime(2027, 3, 28, 22, 0, tzinfo=UTC)),  # passage à l'heure d'été
+        ("2027-10-31", datetime(2027, 10, 31, 23, 0, tzinfo=UTC)),  # retour à l'heure d'hiver
     ],
 )
-def test_evaluation_ouverte_aux_changements_d_heure(jour, heure, debut, fin):
-    formation, derniere = _formation(date_fin=jour), _demi_journee(jour, heure)
-    ouvert = [
-        _ouverte(t, formation=formation, derniere=derniere)
-        for t in (debut - SECONDE, debut, fin - SECONDE, fin)
-    ]
-    assert ouvert == [False, True, True, False]
+def test_evaluation_ouverte_aux_changements_d_heure(jour, fin):
+    formation = _formation(date_fin=jour)
+    assert [_ouverte(t, formation=formation) for t in (fin - SECONDE, fin)] == [True, False]
 
 
-@pytest.mark.parametrize(
-    ("evaluation", "derniere"), [(_evaluation(), _demi_journee()), (None, None), (_evaluation(close_le=1), None)]
-)
-def test_evaluation_ouverte_exige_un_instant_avec_fuseau(evaluation, derniere):
+@pytest.mark.parametrize("evaluation", [_evaluation(), None, _evaluation(close_le=1, ouverte=False)])
+def test_evaluation_ouverte_exige_un_instant_avec_fuseau(evaluation):
     with pytest.raises(ValueError):
-        fenetre.evaluation_ouverte(evaluation, _formation(), derniere, datetime(2027, 1, 12, 15, 0))
-
-
-def test_derniere_demi_journee_par_le_debut_le_plus_tardif_quel_que_soit_l_ordre():
-    # L'identifiant et l'heure seule donneraient une autre réponse : la date prime.
-    matin_j2 = _demi_journee("2027-01-12", "09:00", identifiant=1)
-    soir_j1 = _demi_journee("2027-01-11", "18:00", identifiant=3)
-    matin_j1 = _demi_journee("2027-01-11", "09:00", identifiant=2)
-    for ordre in ([matin_j2, soir_j1, matin_j1], [matin_j1, soir_j1, matin_j2], [soir_j1, matin_j2, matin_j1]):
-        assert fenetre.derniere_demi_journee(ordre) is matin_j2
-    apres_midi_j2 = _demi_journee("2027-01-12", "14:00", identifiant=4)
-    # Même dernier jour, les deux ordres : `max` rend le premier ex aequo, un seul ordre ne prouve rien.
-    for ordre in (
-        [apres_midi_j2, matin_j2],
-        [matin_j2, apres_midi_j2],
-        [apres_midi_j2, soir_j1, matin_j2],
-        [matin_j2, soir_j1, apres_midi_j2],
-    ):
-        assert fenetre.derniere_demi_journee(ordre) is apres_midi_j2
-    assert fenetre.derniere_demi_journee([]) is None
-
-
-@pytest.mark.parametrize("apres_midi_en_premier", [True, False])
-def test_evaluation_fermee_au_debut_du_matin_du_dernier_jour_ouverte_a_celui_de_l_apres_midi(apres_midi_en_premier):
-    matin = _demi_journee("2027-01-12", "09:00", identifiant=1)
-    apres_midi = _demi_journee("2027-01-12", "14:00", identifiant=2)
-    liste = [apres_midi, matin] if apres_midi_en_premier else [matin, apres_midi]
-    derniere = fenetre.derniere_demi_journee(liste)
-    assert not _ouverte(datetime(2027, 1, 12, 8, 0, tzinfo=UTC), derniere=derniere)  # 09:00 Paris
-    assert _ouverte(datetime(2027, 1, 12, 13, 0, tzinfo=UTC), derniere=derniere)  # 14:00 Paris
+        fenetre.evaluation_ouverte(evaluation, _formation(), datetime(2027, 1, 12, 15, 0))

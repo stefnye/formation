@@ -7,11 +7,9 @@ le changement), converti en UTC. Seule définition de la fenêtre : affichage et
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 
 from app.horloge import FUSEAU
-from app.modeles.demi_journees import DemiJournee
 from app.modeles.evaluations import Evaluation
 from app.modeles.formations import Formation
 
@@ -51,15 +49,19 @@ def _jour(valeur: date | str) -> date:
     return date.fromisoformat(valeur) if isinstance(valeur, str) else valeur
 
 
+def _fin_du_jour(jour: date | str) -> datetime:
+    """Lendemain de `jour` à 00:00 Paris, en UTC."""
+    lendemain = _jour(jour) + timedelta(days=1)
+    return datetime.combine(lendemain, time(0, 0), tzinfo=FUSEAU).astimezone(timezone.utc)
+
+
 def plage_assistee(jour: date | str, heure_debut: str, date_fin: date | str) -> tuple[datetime, datetime]:
     """(début, fin) en UTC de la signature assistée : [début de la demi-journée, lendemain de `date_fin` 00:00 Paris[.
 
     Même `_debut_utc` que la fenêtre QR. Minuit existe toujours à Paris (les changements d'heure ont lieu la nuit,
     à 2 h ou 3 h).
     """
-    lendemain = _jour(date_fin) + timedelta(days=1)
-    fin = datetime.combine(lendemain, time(0, 0), tzinfo=FUSEAU).astimezone(timezone.utc)
-    return _debut_utc(jour, heure_debut), fin
+    return _debut_utc(jour, heure_debut), _fin_du_jour(date_fin)
 
 
 def plage_assistee_ouverte(
@@ -72,24 +74,13 @@ def plage_assistee_ouverte(
     return debut <= maintenant < fin
 
 
-def derniere_demi_journee(demi_journees: Iterable[DemiJournee]) -> DemiJournee | None:
-    """Celle dont le début est le plus tardif (même `_debut_utc`) ; `None` s'il n'y en a aucune."""
-    return max(demi_journees, key=lambda d: _debut_utc(d.date, d.heure_debut), default=None)
+def evaluation_ouverte(evaluation: Evaluation | None, formation: Formation, maintenant: datetime) -> bool:
+    """Évaluation ouverte par le formateur, non close, et `maintenant` avant le lendemain de `date_fin` 00:00 Paris.
 
-
-def evaluation_ouverte(
-    evaluation: Evaluation | None,
-    formation: Formation,
-    derniere_demi_journee: DemiJournee | None,
-    maintenant: datetime,
-) -> bool:
-    """Évaluation préparée, non close, et `maintenant` dans [début de la dernière demi-journée, lendemain de `date_fin` 00:00[.
-
-    Mêmes bornes que `plage_assistee` (M43) ; `maintenant` doit porter un fuseau.
+    La fin suit la `date_fin` courante (M43) ; `maintenant` doit porter un fuseau.
     """
     if maintenant.tzinfo is None:
         raise ValueError("L'instant comparé doit porter un fuseau horaire.")
-    if evaluation is None or evaluation.close_le is not None or derniere_demi_journee is None:
+    if evaluation is None or not evaluation.ouverte or evaluation.close_le is not None:
         return False
-    debut, fin = plage_assistee(derniere_demi_journee.date, derniere_demi_journee.heure_debut, formation.date_fin)
-    return debut <= maintenant < fin
+    return maintenant < _fin_du_jour(formation.date_fin)

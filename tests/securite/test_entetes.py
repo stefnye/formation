@@ -636,7 +636,8 @@ def _requete_valide(cible, configuration, connexion, donnees) -> tuple[str, list
         type_contenu = "application/x-www-form-urlencoded"
         return f"/e/{jeton}/candidats/{donnees.premier.id}", [f"Content-Type: {type_contenu}"], corps
     if cible == "evaluation":
-        jeton = evaluations.preparer(connexion, donnees.formation.id).jeton
+        evaluations.ouvrir(connexion, donnees.formation.id, datetime(2027, 1, 11, 12, 0, tzinfo=timezone.utc))
+        jeton = evaluations.lire_par_formation(connexion, donnees.formation.id).jeton
         champ = csrf.champ_evaluation(configuration.cle_secrete, jeton, int(horloge.maintenant().timestamp()) + 600)
         corps = urlencode({"csrf": champ, "candidat": donnees.premier.id, "satisfaction": "4"}).encode()
         return f"/ev/{jeton}", ["Content-Type: application/x-www-form-urlencoded"], corps

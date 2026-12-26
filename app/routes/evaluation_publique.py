@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app import db, horloge
-from app.modeles import candidats, demi_journees, evaluations, formations, parametres
+from app.modeles import candidats, evaluations, formations, parametres
 from app.routes import rendre
 from app.routes.public import jeton_valide  # même format (43 caractères URL-safe), même 404
 from app.securite import csrf
@@ -62,9 +62,8 @@ def _formation_ou_404(base: sqlite3.Connection, formation_id: int) -> formations
     return formation
 
 
-def _ouverte(base: sqlite3.Connection, trouvee: evaluations.Evaluation, formation: formations.Formation) -> bool:
-    derniere = fenetre.derniere_demi_journee(demi_journees.lister_par_formation(base, trouvee.formation_id))
-    return fenetre.evaluation_ouverte(trouvee, formation, derniere, horloge.maintenant())
+def _ouverte(trouvee: evaluations.Evaluation, formation: formations.Formation) -> bool:
+    return fenetre.evaluation_ouverte(trouvee, formation, horloge.maintenant())
 
 
 def _page_fermee(request: Request):
@@ -129,7 +128,7 @@ def _candidat_de_la_formation(base: sqlite3.Connection, formation_id: int, valeu
 def questionnaire(request: Request, jeton: str, base: sqlite3.Connection = Depends(db.obtenir_connexion)):
     trouvee = _evaluation_ou_404(base, jeton)
     formation = _formation_ou_404(base, trouvee.formation_id)
-    if not _ouverte(base, trouvee, formation):
+    if not _ouverte(trouvee, formation):
         return _page_fermee(request)
     return _page_questionnaire(request, base, jeton, formation)
 
@@ -147,7 +146,7 @@ def envoyer_reponse(
     # Ordre : jeton (404), fenêtre (403), champ signé, candidat, réponses, puis l'écriture dans le modèle.
     trouvee = _evaluation_ou_404(base, jeton)
     formation = _formation_ou_404(base, trouvee.formation_id)
-    if not _ouverte(base, trouvee, formation):
+    if not _ouverte(trouvee, formation):
         return _page_fermee(request)
 
     signes = _valeurs_du_champ(champs, csrf.CHAMP)

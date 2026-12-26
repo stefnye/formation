@@ -10,13 +10,15 @@ import io
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app import horloge
 from app.modeles import candidats, demi_journees, evaluations, formations, jetons_qr, parametres
 from app.routes import evaluation_publique
 from app.securite import csrf
@@ -160,7 +162,8 @@ def test_noms_echappes_et_formation_sans_candidat(ev, connexion):
     assert "<b>x" not in page.text.casefold() and "&lt;B&gt;X" in page.text
     autre = formations.creer(connexion, "Sans inscrit", date(2027, 1, 11), date(2027, 1, 12))
     demi_journees.creer(connexion, autre.id, date(2027, 1, 11), "matin", "09:00")
-    jeton = evaluations.preparer(connexion, autre.id).jeton
+    evaluations.ouvrir(connexion, autre.id, INSTANT_EVALUATION)
+    jeton = evaluations.lire_par_formation(connexion, autre.id).jeton
     vide = ev.get(jeton=jeton)
     assert vide.status_code == 200 and "Aucun candidat" in vide.text and "<form" not in vide.text
 
@@ -205,8 +208,9 @@ def test_les_routes_transmettent_l_evaluation_la_formation_et_l_heure_du_serveur
     assert ev.poster(ev.d.premier.id, champ, satisfaction="3").status_code == 303
     assert len(ev.ouverture.appels) == 2  # au GET et au POST
     for instant, appel in zip((INSTANT_EVALUATION, INSTANT_EVALUATION + SECONDE), ev.ouverture.appels, strict=True):
-        assert appel[0].formation_id == appel[1].id == ev.d.formation.id
-        assert appel[-1] == instant
+        trouvee, formation, recu = appel
+        assert trouvee.formation_id == formation.id == ev.d.formation.id
+        assert recu == instant
 
 
 def test_cloture_reelle_concurrente_403_rien_d_ecrit(ev, connexion, monkeypatch):
@@ -215,6 +219,85 @@ def test_cloture_reelle_concurrente_403_rien_d_ecrit(ev, connexion, monkeypatch)
     _entre_le_controle_et_l_ecriture(monkeypatch, lambda: evaluations.clore(connexion, ev.d.formation.id, 1))
     verifier_fermee(ev.poster(ev.d.premier.id, champ, **REPONSE_COMPLETE))
     assert sans_reponses(ev)
+
+
+def test_suspension_concurrente_403_rien_d_ecrit(ev, connexion, monkeypatch):
+    champ = ev.champ()
+    _entre_le_controle_et_l_ecriture(monkeypatch, lambda: evaluations.suspendre(connexion, ev.d.formation.id))
+    verifier_fermee(ev.poster(ev.d.premier.id, champ, **REPONSE_COMPLETE))
+    assert sans_reponses(ev)
+
+
+# --- Règle réelle d'ouverture, sans remplacement de `fenetre.evaluation_ouverte` (EV1c) ---------------------
+
+
+@pytest.fixture
+def reelle(client, connexion, configuration, donnees, horloge_figee, outils):
+    """Évaluation créée et fermée (jamais ouverte), règle d'ouverture réelle."""
+    horloge_figee(INSTANT_EVALUATION)
+    jeton = "f" * 43
+    connexion.execute(
+        "INSERT INTO evaluations (formation_id, jeton, version_questionnaire) VALUES (?, ?, 1)",
+        (donnees.formation.id, jeton),
+    )
+
+    def get():
+        return client.get(f"/ev/{jeton}", follow_redirects=False)
+
+    def poster():
+        """Envoi avec un champ signé valable à l'instant courant de l'horloge."""
+        champ = csrf.champ_evaluation(
+            configuration.cle_secrete, jeton, int(horloge.maintenant().timestamp()) + 600
+        )
+        formulaire = {"csrf": champ, "candidat": str(donnees.premier.id), "satisfaction": "4"}
+        return client.post(f"/ev/{jeton}", data=formulaire, follow_redirects=False)
+
+    def nombre():
+        return evaluations.nombre_reponses(connexion, donnees.formation.id)
+
+    return SimpleNamespace(get=get, poster=poster, nombre=nombre, d=donnees, horloge=horloge_figee)
+
+
+def _fermee_sans_rien_ecrire(reelle):
+    verifier_fermee(reelle.get())
+    verifier_fermee(reelle.poster())
+    assert reelle.nombre() == 0
+
+
+def test_jamais_ouverte_page_fermee_au_get_et_au_post(reelle):
+    _fermee_sans_rien_ecrire(reelle)
+
+
+def test_ouverte_suspendue_reprise_puis_close(reelle, connexion):
+    formation_id = reelle.d.formation.id
+    assert evaluations.ouvrir(connexion, formation_id, INSTANT_EVALUATION) is evaluations.ResultatOuverture.OUVERTE
+    assert reelle.get().status_code == 200
+    evaluations.suspendre(connexion, formation_id)
+    _fermee_sans_rien_ecrire(reelle)
+    evaluations.reprendre(connexion, formation_id, INSTANT_EVALUATION)
+    assert reelle.get().status_code == 200
+    assert reelle.poster().status_code == 303 and reelle.nombre() == 1
+    evaluations.clore(connexion, formation_id, 1)
+    verifier_fermee(reelle.get())
+    verifier_fermee(reelle.poster())
+    assert reelle.nombre() == 1
+
+
+def test_date_de_fin_reportee_reste_ouverte_et_ferme_au_nouveau_lendemain(reelle, connexion):
+    formation_id = reelle.d.formation.id  # du 11/01/2027 au 12/01/2027
+    evaluations.ouvrir(connexion, formation_id, INSTANT_EVALUATION)
+    lendemain = datetime(2027, 1, 12, 23, 0, tzinfo=timezone.utc)  # 13/01 00:00 Paris
+    reelle.horloge(lendemain)
+    _fermee_sans_rien_ecrire(reelle)
+    connexion.execute("UPDATE formations SET date_fin = '2027-01-15' WHERE id = ?", (formation_id,))
+    assert reelle.get().status_code == 200  # reste ouverte, sans nouvelle ouverture
+    reelle.horloge(datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc))
+    _fermee_sans_rien_ecrire(reelle)
+    reelle.horloge(datetime(2027, 1, 15, 22, 59, 59, tzinfo=timezone.utc))
+    assert reelle.poster().status_code == 303
+    evaluations.clore(connexion, formation_id, 1)
+    connexion.execute("UPDATE formations SET date_fin = '2027-01-20' WHERE id = ?", (formation_id,))
+    verifier_fermee(reelle.get())  # reportée après clôture : reste close
 
 
 def _entre_le_controle_et_l_ecriture(monkeypatch, action):

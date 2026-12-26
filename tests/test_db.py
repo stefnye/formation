@@ -58,7 +58,7 @@ def test_user_version(connexion):
 
 def test_valeur_de_la_version_du_schema_et_migrations_continues():
     # Valeur fixée ici : les autres tests suivent `db.VERSION_SCHEMA` et ne verraient pas un changement seul.
-    assert db.VERSION_SCHEMA == 4
+    assert db.VERSION_SCHEMA == 5
     assert sorted(db.MIGRATIONS) == list(range(2, db.VERSION_SCHEMA + 1))
 
 
@@ -301,8 +301,10 @@ def _base_v1(chemin, nom_formateur="Nom-Formateur-V1"):
 
 
 def _sql_normalise(sql):
-    """SQL de `sqlite_master` comparable d'un chemin à l'autre : sans `IF NOT EXISTS`, espaces réduits."""
-    return " ".join(re.sub(r"\bIF\s+NOT\s+EXISTS\b", " ", sql, flags=re.IGNORECASE).split())
+    """SQL de `sqlite_master` comparable d'un chemin à l'autre : sans `IF NOT EXISTS`, espaces réduits et ignorés
+    autour des parenthèses et des virgules (`ALTER TABLE ADD COLUMN` recolle la colonne avec une autre mise en page)."""
+    reduit = " ".join(re.sub(r"\bIF\s+NOT\s+EXISTS\b", " ", sql, flags=re.IGNORECASE).split())
+    return re.sub(r" ?([(),]) ?", r"\1", reduit)
 
 
 def _structure(c):
@@ -373,9 +375,15 @@ NOTES_1_5 = ("note_a", "note_b", "note_c", "note_d", "note_e", "note_f", "note_g
 NOTES_0_5 = ("note_h", "note_i", "note_j")
 SQL_PARTICIPATION = "INSERT INTO participations_evaluation (formation_id, candidat_id) VALUES (?, ?)"
 SQL_EVALUATION = "INSERT INTO evaluations (formation_id, jeton, version_questionnaire, close_le) VALUES (?, ?, ?, ?)"
+SQL_EVALUATION_OUVERTE = (
+    "INSERT INTO evaluations (formation_id, jeton, version_questionnaire, close_le, ouverte) VALUES (?, ?, ?, ?, ?)"
+)
 
 
 def _preparer_evaluation(c):
+    # 103 et 104 : sans candidat ni évaluation, pour les témoins admis de la colonne `ouverte`.
+    for f in (103, 104):
+        c.execute("INSERT INTO formations (id, nom, date_debut, date_fin) VALUES (?, 'E', '2026-01-05', '2026-01-09')", (f,))
     for f, cand in ((101, 201), (102, 202)):
         c.execute("INSERT INTO formations (id, nom, date_debut, date_fin) VALUES (?, 'E', '2026-01-05', '2026-01-09')", (f,))
         c.execute("INSERT INTO candidats (id, formation_id, nom, prenom) VALUES (?, ?, 'N', 'P')", (cand, f))
@@ -412,6 +420,11 @@ def _evaluations_invalides():
         (SQL_EVALUATION, (102, "k" * 43, 1, 0)),
         (SQL_EVALUATION, (102, "j" * 43, 1, None)),  # jeton déjà pris
         (SQL_EVALUATION, (101, "m" * 43, 1, None)),  # seconde évaluation de la formation
+        (SQL_EVALUATION_OUVERTE, (102, "n" * 43, 1, None, 2)),
+        (SQL_EVALUATION_OUVERTE, (102, "n" * 43, 1, None, -1)),
+        (SQL_EVALUATION_OUVERTE, (102, "n" * 43, 1, None, None)),
+        (SQL_EVALUATION_OUVERTE, (102, "n" * 43, 1, 1, 1)),  # close et ouverte
+        ("UPDATE evaluations SET ouverte = 1 WHERE formation_id = ?", (104,)),  # ouvrir une close (témoins ci-dessous)
         (SQL_PARTICIPATION, (101, 202)),  # candidat d'une autre formation
         (SQL_PARTICIPATION, (102, 202)),  # formation sans évaluation
         (SQL_PARTICIPATION, (101, 999)),
@@ -425,6 +438,8 @@ def _evaluations_invalides():
 def _evaluations_valides():
     cas = [
         (SQL_PARTICIPATION, (101, 201)),
+        (SQL_EVALUATION_OUVERTE, (103, "o" * 43, 1, None, 1)),  # ouverte, non close
+        (SQL_EVALUATION_OUVERTE, (104, "p" * 43, 1, 1, 0)),  # close, fermée
         _reponse(1, suite="oui", suite_precision="é" * 500),
         _reponse(2, suite="non", satisfaction=None),
         _reponse(3, satisfaction=None, remarques="é" * 2000),
@@ -451,14 +466,27 @@ def _base_v3(chemin):
     return c
 
 
-def _trois_bases(tmp_path):
+SCHEMA_V4 = Path(__file__).parent / "donnees" / "schema_v4.sql"  # copie exacte de `git show 45a9637:app/schema.sql`
+
+
+def _base_v4(chemin):
+    """Base telle qu'EV1 à EV3 l'ont créée (`user_version = 4`, sans la colonne `ouverte`)."""
+    c = db.connecter(chemin)
+    c.executescript(SCHEMA_V4.read_text(encoding="utf-8"))
+    c.execute("PRAGMA user_version = 4")
+    return c
+
+
+def _quatre_bases(tmp_path):
     neuve = db.connecter(tmp_path / "neuve.sqlite3")
     db.initialiser_schema(neuve)
     depuis_v1 = _base_v1(tmp_path / "v1.sqlite3")
     db.initialiser_schema(depuis_v1)
     depuis_v3 = _base_v3(tmp_path / "v3.sqlite3")
     db.initialiser_schema(depuis_v3)
-    return {"neuve": neuve, "depuis_v1": depuis_v1, "depuis_v3": depuis_v3}
+    depuis_v4 = _base_v4(tmp_path / "v4.sqlite3")
+    db.initialiser_schema(depuis_v4)
+    return {"neuve": neuve, "depuis_v1": depuis_v1, "depuis_v3": depuis_v3, "depuis_v4": depuis_v4}
 
 
 def _sql_des_tables_d_evaluation(c):
@@ -543,7 +571,7 @@ def test_migration_idempotente_et_donnees_des_autres_tables_conservees(tmp_path)
 
 
 def test_les_deux_chemins_aboutissent_au_meme_schema_et_aux_memes_contraintes(tmp_path):
-    bases = _trois_bases(tmp_path)
+    bases = _quatre_bases(tmp_path)
     neuve = bases["neuve"]
     for c in bases.values():
         assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
@@ -772,7 +800,7 @@ def test_le_fichier_de_reference_v3_est_bien_la_version_3(tmp_path):
     assert noms.isdisjoint(TABLES_EVALUATION)
 
 
-def test_migration_v3_vers_4_conserve_les_donnees_et_le_declencheur(tmp_path):
+def test_migration_v3_vers_version_courante_conserve_les_donnees_et_le_declencheur(tmp_path):
     c = _base_v3(tmp_path / "v3.sqlite3")
     f = _formation(c)
     cand = _candidat(c, f)
@@ -805,9 +833,46 @@ def test_echec_de_la_migration_4_annule_tout(tmp_path):
     assert noms.isdisjoint({"evaluations", "participations_evaluation"})
 
 
-@pytest.fixture(params=["neuve", "depuis_v1", "depuis_v3"])
+# --- Migration n° 5 : ouverture par le formateur (EV1c) -----------------------------------------------------
+
+
+def test_le_fichier_de_reference_v4_est_bien_la_version_4(tmp_path):
+    c = _base_v4(tmp_path / "v4.sqlite3")
+    colonnes = [r[1] for r in c.execute("PRAGMA table_xinfo(evaluations)")]
+    assert colonnes == ["formation_id", "jeton", "version_questionnaire", "close_le"]
+
+
+def test_migration_4_vers_5_conserve_evaluation_participation_et_reponse(tmp_path):
+    c = _base_v4(tmp_path / "v4.sqlite3")
+    _preparer_evaluation(c)
+    c.execute(SQL_EVALUATION, (102, "k" * 43, 1, 1_800_000_000))  # une évaluation close
+    c.execute(SQL_PARTICIPATION, (101, 201))
+    sql, params = _reponse(1, suite="oui", remarques="Texte-v4")
+    c.execute(sql, params)
+    tables = ("formations", "candidats", "participations_evaluation", "reponses_evaluation")
+    avant = {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in tables}
+    evaluations_avant = [tuple(r) for r in c.execute("SELECT * FROM evaluations ORDER BY formation_id")]
+    assert all(avant.values()) and len(evaluations_avant) == 2
+    db.initialiser_schema(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_SCHEMA
+    assert {t: [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in tables} == avant
+    apres = [tuple(r) for r in c.execute("SELECT * FROM evaluations ORDER BY formation_id")]
+    assert apres == [(*ligne, 0) for ligne in evaluations_avant]  # fermées (ouverte = 0), le reste inchangé
+    assert [r[1] for r in c.execute("PRAGMA table_xinfo(evaluations)")][-1] == "ouverte"
+
+
+def test_echec_de_la_migration_5_laisse_la_version_4(tmp_path):
+    c = _base_v4(tmp_path / "v4.sqlite3")
+    c.execute("ALTER TABLE evaluations ADD COLUMN ouverte TEXT")  # fait échouer le `ADD COLUMN` du script
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialiser_schema(c)
+    assert not c.in_transaction
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+
+
+@pytest.fixture(params=["neuve", "depuis_v1", "depuis_v3", "depuis_v4"])
 def base_evaluation(tmp_path, request):
-    c = _trois_bases(tmp_path)[request.param]
+    c = _quatre_bases(tmp_path)[request.param]
     _preparer_evaluation(c)
     return c
 

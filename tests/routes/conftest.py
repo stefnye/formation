@@ -39,9 +39,10 @@ def ouverture(monkeypatch):
 
 @pytest.fixture
 def ev(client, connexion, configuration, donnees, horloge_figee, outils, ouverture):
-    """Évaluation préparée et ouverte, horloge figée : jeton, aides GET et POST du questionnaire."""
+    """Évaluation ouverte par le formateur, horloge figée : jeton, aides GET et POST du questionnaire."""
     horloge_figee(INSTANT_EVALUATION)
-    jeton = evaluations.preparer(connexion, donnees.formation.id).jeton
+    evaluations.ouvrir(connexion, donnees.formation.id, INSTANT_EVALUATION)
+    jeton = evaluations.lire_par_formation(connexion, donnees.formation.id).jeton
 
     def get(chemin=None, jeton=jeton):
         return client.get(chemin or f"/ev/{jeton}", follow_redirects=False)

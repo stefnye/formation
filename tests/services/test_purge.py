@@ -612,10 +612,17 @@ def _reponse(etiquette: str) -> evaluations.ReponseEvaluation:
     )
 
 
+def _evaluation_ouverte(c, formation_id: int, date_fin: str):
+    """Évaluation ouverte le dernier jour de la formation."""
+    instant = datetime.fromisoformat(f"{date_fin}T12:00:00+00:00")
+    assert evaluations.ouvrir(c, formation_id, instant) is evaluations.ResultatOuverture.OUVERTE
+    return evaluations.lire_par_formation(c, formation_id)
+
+
 def _formation_evaluee(c, date_fin: str, nom: str, etiquette: str):
     """Formation avec émargements, évaluation préparée, une participation et une réponse (écrites par le modèle)."""
     ids = ajouter_formation(c, date_fin, nom)
-    evaluation = evaluations.preparer(c, ids["formation"])
+    evaluation = _evaluation_ouverte(c, ids["formation"], date_fin)
     resultat = evaluations.enregistrer_reponse(c, evaluation.jeton, ids["candidats"][0], _reponse(etiquette))
     assert resultat is evaluations.Resultat.ENREGISTREE
     return {**ids, "jeton": evaluation.jeton}
@@ -683,7 +690,7 @@ class TestEvaluation:
         ecrivain = db.connecter(chemin)
         ids = ajouter_formation(ecrivain, "2020-01-01", "Echue")
         parti = modele_candidats.creer(ecrivain, ids["formation"], "Parti", "Candidat")  # sans émargement
-        evaluation = evaluations.preparer(ecrivain, ids["formation"])
+        evaluation = _evaluation_ouverte(ecrivain, ids["formation"], "2020-01-01")
         resultat = evaluations.enregistrer_reponse(ecrivain, evaluation.jeton, parti.id, _reponse(ETIQUETTE_ECHUE))
         assert resultat is evaluations.Resultat.ENREGISTREE
         assert modele_candidats.supprimer(ecrivain, parti.id) is modele_candidats.Resultat.OK

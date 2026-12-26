@@ -11,9 +11,12 @@ from __future__ import annotations
 import secrets
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import Enum
 
 from app import db
+from app.horloge import FUSEAU
+from app.modeles import formations
 
 VERSION_QUESTIONNAIRE = 1
 
@@ -24,6 +27,7 @@ class Evaluation:
     jeton: str = field(repr=False)
     version_questionnaire: int
     close_le: int | None
+    ouverte: bool
 
 
 @dataclass(frozen=True)
@@ -59,16 +63,37 @@ class Resultat(Enum):
     CANDIDAT_INCONNU = "candidat_inconnu"
 
 
+class ResultatOuverture(Enum):
+    OUVERTE = "ouverte"
+    DEJA_OUVERTE = "deja_ouverte"
+    CLOSE = "close"
+    HORS_PERIODE = "hors_periode"
+    ABSENTE = "absente"  # formation inconnue
+
+
+class ResultatSuspension(Enum):
+    SUSPENDUE = "suspendue"
+    DEJA_SUSPENDUE = "deja_suspendue"  # fermée sans être close (suspendue ou jamais ouverte)
+    CLOSE = "close"
+    ABSENTE = "absente"  # aucune évaluation
+
+
 def _depuis_ligne(ligne: sqlite3.Row | None) -> Evaluation | None:
     if ligne is None:
         return None
-    return Evaluation(ligne["formation_id"], ligne["jeton"], ligne["version_questionnaire"], ligne["close_le"])
+    return Evaluation(
+        ligne["formation_id"],
+        ligne["jeton"],
+        ligne["version_questionnaire"],
+        ligne["close_le"],
+        bool(ligne["ouverte"]),
+    )
 
 
 def lire_par_formation(base: sqlite3.Connection, formation_id: int) -> Evaluation | None:
     return _depuis_ligne(
         base.execute(
-            "SELECT formation_id, jeton, version_questionnaire, close_le FROM evaluations WHERE formation_id = ?",
+            "SELECT formation_id, jeton, version_questionnaire, close_le, ouverte FROM evaluations WHERE formation_id = ?",
             (formation_id,),
         ).fetchone()
     )
@@ -77,24 +102,67 @@ def lire_par_formation(base: sqlite3.Connection, formation_id: int) -> Evaluatio
 def lire_par_jeton(base: sqlite3.Connection, jeton: str) -> Evaluation | None:
     return _depuis_ligne(
         base.execute(
-            "SELECT formation_id, jeton, version_questionnaire, close_le FROM evaluations WHERE jeton = ?",
+            "SELECT formation_id, jeton, version_questionnaire, close_le, ouverte FROM evaluations WHERE jeton = ?",
             (jeton,),
         ).fetchone()
     )
 
 
-def preparer(base: sqlite3.Connection, formation_id: int) -> Evaluation:
-    """Crée l'évaluation de la formation ; sans effet si elle existe (jeton conservé).
+def ouvrir(base: sqlite3.Connection, formation_id: int, instant: datetime) -> ResultatOuverture:
+    """Ouverture par le formateur, du premier au dernier jour de la formation (dates de Paris).
 
-    Une formation inconnue lève `IntegrityError` (clé étrangère).
+    Crée l'évaluation et son jeton au premier appel réussi ; le jeton est ensuite conservé. La formation est relue
+    et la période contrôlée sous le verrou d'écriture. Hors période, rien n'est écrit. Une évaluation close le reste.
+    `instant` doit porter un fuseau.
     """
+    if instant.tzinfo is None:
+        raise ValueError("L'instant comparé doit porter un fuseau horaire.")
+    jour = instant.astimezone(FUSEAU).date()
     with db.transaction(base):
+        formation = formations.lire(base, formation_id)
+        if formation is None:
+            return ResultatOuverture.ABSENTE
+        if not date.fromisoformat(formation.date_debut) <= jour <= date.fromisoformat(formation.date_fin):
+            existante = lire_par_formation(base, formation_id)
+            if existante is not None and existante.close_le is not None:
+                return ResultatOuverture.CLOSE
+            return ResultatOuverture.HORS_PERIODE
         base.execute(
             "INSERT INTO evaluations (formation_id, jeton, version_questionnaire) VALUES (?, ?, ?) "
             "ON CONFLICT (formation_id) DO NOTHING",
             (formation_id, secrets.token_urlsafe(32), VERSION_QUESTIONNAIRE),
         )
-        return lire_par_formation(base, formation_id)
+        curseur = base.execute(
+            "UPDATE evaluations SET ouverte = 1 WHERE formation_id = ? AND close_le IS NULL AND ouverte = 0",
+            (formation_id,),
+        )
+        if curseur.rowcount == 1:
+            return ResultatOuverture.OUVERTE
+        if lire_par_formation(base, formation_id).close_le is not None:
+            return ResultatOuverture.CLOSE
+        return ResultatOuverture.DEJA_OUVERTE
+
+
+def suspendre(base: sqlite3.Connection, formation_id: int) -> ResultatSuspension:
+    """Ferme l'accès sans clore (aucun résultat n'est montré) ; `reprendre` le rétablit."""
+    with db.transaction(base):
+        curseur = base.execute(
+            "UPDATE evaluations SET ouverte = 0 WHERE formation_id = ? AND close_le IS NULL AND ouverte = 1",
+            (formation_id,),
+        )
+        if curseur.rowcount == 1:
+            return ResultatSuspension.SUSPENDUE
+        evaluation = lire_par_formation(base, formation_id)
+        if evaluation is None:
+            return ResultatSuspension.ABSENTE
+        if evaluation.close_le is not None:
+            return ResultatSuspension.CLOSE
+        return ResultatSuspension.DEJA_SUSPENDUE
+
+
+def reprendre(base: sqlite3.Connection, formation_id: int, instant: datetime) -> ResultatOuverture:
+    """Reprise après une suspension : mêmes contrôles que l'ouverture (période, non close)."""
+    return ouvrir(base, formation_id, instant)
 
 
 def regenerer_jeton(base: sqlite3.Connection, formation_id: int) -> Evaluation | None:
@@ -111,7 +179,8 @@ def clore(base: sqlite3.Connection, formation_id: int, instant: int) -> Evaluati
     """Clôture définitive ; sans effet si déjà close (première date conservée), `None` si absente."""
     with db.transaction(base):
         base.execute(
-            "UPDATE evaluations SET close_le = ? WHERE formation_id = ? AND close_le IS NULL", (instant, formation_id)
+            "UPDATE evaluations SET close_le = ?, ouverte = 0 WHERE formation_id = ? AND close_le IS NULL",
+            (instant, formation_id),
         )
         return lire_par_formation(base, formation_id)
 
@@ -121,15 +190,15 @@ def enregistrer_reponse(
 ) -> Resultat:
     """Participation puis réponse, dans une seule transaction `BEGIN IMMEDIATE` (D4).
 
-    L'évaluation est relue par son jeton sous le verrou d'écriture : une clôture ou une régénération concurrente ne
-    laisse passer aucune réponse. La fenêtre horaire est vérifiée par l'appelant. Une violation de contrainte de la
+    L'évaluation est relue par son jeton sous le verrou d'écriture : une clôture, une suspension ou une régénération
+    concurrente ne laisse passer aucune réponse. La fin du dernier jour est vérifiée par l'appelant. Une violation de contrainte de la
     réponse est propagée et annule aussi la participation.
     """
     with db.transaction(base):
         evaluation = lire_par_jeton(base, jeton)
         if evaluation is None:
             return Resultat.JETON_INCONNU
-        if evaluation.close_le is not None:
+        if evaluation.close_le is not None or not evaluation.ouverte:
             return Resultat.FERMEE
         appartient = base.execute(
             "SELECT 1 FROM candidats WHERE id = ? AND formation_id = ?", (candidat_id, evaluation.formation_id)

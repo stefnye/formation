@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import Request
 
-VERSION_SCHEMA = 4
+VERSION_SCHEMA = 5
 SQLITE_MINIMALE = (3, 37, 0)  # tables STRICT
 _FICHIER_SCHEMA = Path(__file__).with_name("schema.sql")
 journal = logging.getLogger("emargement.db")
@@ -131,6 +131,9 @@ CREATE TABLE reponses_evaluation (
            OR remarques <> '')
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_reponses_evaluation_formation ON reponses_evaluation(formation_id, id);
+""",
+    5: """
+ALTER TABLE evaluations ADD COLUMN ouverte INTEGER NOT NULL DEFAULT 0 CHECK (ouverte IN (0, 1)) CHECK (close_le IS NULL OR ouverte = 0);
 """,
 }
 

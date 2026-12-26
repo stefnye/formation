@@ -352,7 +352,8 @@ def test_la_liste_publique_ne_depend_pas_de_la_session_du_formateur(scene):
 @pytest.fixture
 def evaluation_publique_ouverte(scene, connexion, monkeypatch):
     """Jeton d'évaluation de la formation ; ouverture fixée par le seul point d'entrée `fenetre.evaluation_ouverte`."""
-    etat = SimpleNamespace(ouverte=True, jeton=evaluations.preparer(connexion, scene.d.formation.id).jeton)
+    evaluations.ouvrir(connexion, scene.d.formation.id, datetime(2027, 1, 11, 12, 0, tzinfo=timezone.utc))
+    etat = SimpleNamespace(ouverte=True, jeton=evaluations.lire_par_formation(connexion, scene.d.formation.id).jeton)
     monkeypatch.setattr(fenetre, "evaluation_ouverte", lambda *a: etat.ouverte)
     return etat
 

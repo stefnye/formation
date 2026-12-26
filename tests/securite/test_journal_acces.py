@@ -122,7 +122,8 @@ def test_jeton_de_42_caracteres_masque_aussi(c, caplog):
 
 
 def test_ligne_d_acces_masque_le_jeton_d_evaluation(c, caplog, connexion, donnees):
-    jeton = evaluations.preparer(connexion, donnees.formation.id).jeton
+    evaluations.ouvrir(connexion, donnees.formation.id, datetime(2027, 1, 11, 12, 0, tzinfo=timezone.utc))
+    jeton = evaluations.lire_par_formation(connexion, donnees.formation.id).jeton
     for chemin in (f"/ev/{jeton}?jeton={jeton}", f"/ev/{jeton}/merci", "/ev/abc"):
         c.get(chemin)
     messages = [r.getMessage() for r in _lignes_acces(caplog)]

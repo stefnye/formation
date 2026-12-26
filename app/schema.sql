@@ -1,5 +1,5 @@
--- Schéma de la base (version 4). Voir docs/conception.md, sections 2.2, 2.3, 2.5 et 2.5 bis, et docs/evaluation.md 2.
--- Base neuve : ce fichier complet. Base en version 1, 2 ou 3 : scripts `MIGRATIONS` de app/db.py
+-- Schéma de la base (version 5). Voir docs/conception.md, sections 2.2, 2.3, 2.5 et 2.5 bis, et docs/evaluation.md 2.
+-- Base neuve : ce fichier complet. Base en version 1 à 4 : scripts `MIGRATIONS` de app/db.py
 -- (les deux chemins doivent aboutir au même schéma : tests/test_db.py).
 -- Appliqué par app/db.py dans une transaction ; idempotent (IF NOT EXISTS, INSERT OR IGNORE).
 
@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
     formation_id          INTEGER PRIMARY KEY REFERENCES formations(id) ON DELETE CASCADE,
     jeton                 TEXT NOT NULL UNIQUE CHECK (length(jeton) = 43),
     version_questionnaire INTEGER NOT NULL CHECK (version_questionnaire = 1),
-    close_le              INTEGER CHECK (close_le IS NULL OR close_le > 0)
+    close_le              INTEGER CHECK (close_le IS NULL OR close_le > 0),
+    ouverte               INTEGER NOT NULL DEFAULT 0 CHECK (ouverte IN (0, 1)) CHECK (close_le IS NULL OR ouverte = 0)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS participations_evaluation (
     formation_id INTEGER NOT NULL REFERENCES evaluations(formation_id) ON DELETE CASCADE,
