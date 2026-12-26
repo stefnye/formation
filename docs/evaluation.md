@@ -1162,3 +1162,86 @@ m8 + d4 et m9 + d5 montrent que chaque branche nouvelle du contrôle d'état est
 ### 17.4 Nombres
 
 `tests/securite/test_gabarits_formulaires.py` : 108 passés (105 en c069fbe, +3 tests). `tests/securite/` en `-rs` : 1025 passés, 0 sauté (la suite complète est laissée à R8d). ruff : aucun défaut sur le fichier ; les trois écarts de format signalés par `ruff format --diff` sont antérieurs à G3. Aucun fichier de `app/` modifié.
+
+## 18. Relecture R8d, fin du sprint (opus-architecte, 2026-12-26 ; EV4b = 2154800, H15b = bf4c59e, T13 = 2aa2e95, H15c = fc43ce1, C1 = 722b982, G3 = bb2dae6, LINT-4 = aaf0a49 ; dernier commit vérifié aaf0a49, aucun autre agent dans l'arbre)
+
+### 18.1 Méthode et nombres
+
+- Copies `…/scratchpad/r8d/copies/<id>` = `git archive aaf0a49` seul (tout le travail relu est commité) ; une copie fraîche par mutation, remplacement unique vérifié (arrêt sinon) ; `python -m pytest -rfEs` ; `app.__file__` contrôlé par un test ajouté à la commande même (`tests/test_zz_origine.py` de la copie), arrêt sinon. **Témoins d'abord** : `tests/routes/test_evaluation_formateur.py`, `tests/securite/test_gabarits_formulaires.py`, `tests/routes/test_kiosque.py`, `tests/test_main.py` : 360 réussis, 0 sauté ; `tests/e2e/test_evaluation_navigateur.py` : 10 réussis, 2 sautés (WebKit, Firefox : non verts).
+- Suite complète sur aaf0a49 (arbre propre, avant mes écritures dans `docs/`) : `.venv/bin/python -m pytest -rs` : **3 784 exécutés, 3 769 réussis, 15 sautés, 0 échec** (14 : WebKit et Firefox indisponibles, dont 2 de T13 ; 1 : Caddy et son image indisponibles). `-m navigateur -rs` : **87 exécutés, 73 réussis, 14 sautés, 0 échec** (Chromium seul a joué). Les sautés ne sont pas comptés comme verts.
+
+### 18.2 Mutations (16 jouées, 16 tuées par une assertion, aucune erreur de collecte)
+
+| Mutation | Tuée par |
+|---|---|
+| e1 `periode_passee` testé après « suspendue » (« Reprendre » après la fin) | `test_suspendue_devient_terminee_apres_le_dernier_jour[lendemain-0h]`, `test_date_fin_reportee_fait_revenir_reprendre` |
+| e2 jour calculé en UTC | 6 tests au lendemain 00:00 Paris (`test_terminee_sans_cloture…`, `test_jamais_ouverte_sans_bouton…`, `test_ouvrir_hors_periode_409…[lendemain]`, …) |
+| e3 `>=` au lieu de `>` sur `date_fin` | 5 tests au dernier jour 23:59:59 |
+| e4 jamais ouverte : toujours `non_ouverte` | 3 tests de route, `test_etats_de_la_page_49_alignes_sur_l_application`, la garde des actions |
+| e5 `date_fin` figée (report non relu) | `test_date_fin_reportee_fait_revenir_reprendre`, `test_jamais_ouverte_date_fin_reportee_fait_revenir_ouvrir` |
+| e6 phrase « La période d'ouverture est passée » retirée | `test_jamais_ouverte_sans_bouton_apres_le_dernier_jour[lendemain-0h]` |
+| e7 « Reprendre » rendu en `terminee` | 2 tests de route, garde des actions (G3) |
+| e8 « Clore » retiré en `terminee` | 2 tests de route, garde des actions (G3) |
+| e9 `terminee` renvoyé comme `close` (contenu après la fin, sans clôture) | 8 tests dont `test_aucun_contenu_avant_la_cloture_sur_aucune_reponse_du_formateur`, `test_export_avant_la_cloture_409_sans_lecture[terminee-*]` |
+| g3m1 action fautive dans « Ouvrir l'évaluation » seul ; g3m5 « Ouvrir » rendu en `periode_passee` ; g3n1 « Suspendre » et « Régénérer » absents en `a_venir` ; g3n2 « Clore » absent de la page réaffichée par un export refusé (409) | garde des actions (G3), chacune |
+| c1 règle `overflow-wrap` de C1 retirée | `test_synthese_320px_avec_une_adresse_web_en_remarque` (`scrollWidth = 356`, Chromium) |
+| t3 `attachment` → `inline` (export d'évaluation) | `test_telechargements_pdf_et_csv_apres_cloture_seulement` (en-tête reçu par Chromium) |
+
+Œil neuf sur G3 : g3n1 et g3n2 sont nouvelles (l'état `a_venir` et la page 409 ne sont distingués que par G3). La garde ne visite « terminée » qu'à partir d'une évaluation ouverte : e1 lui échappe, mais la route la couvre (le calcul de l'état n'est pas l'objet de la garde, qui contrôle les formulaires de chaque état). Accepté.
+
+### 18.3 Verdicts
+
+- **EV4b (2154800) : acceptée.** `_etat` conforme à Q81 ; « ouverte » n'a qu'une définition (`fenetre.evaluation_ouverte`) ; rien n'est enregistré, un report de `date_fin` fait revenir les états d'avant ; ouverture refusée côté serveur après la fin (409, rien d'écrit). Alias `_SEMAPHORE` retiré, `grep` vide.
+- **H15b (bf4c59e) : acceptée.** Tableau relevé dans le code, conditions et composants nommés ; rubrique du registre fidèle à la mention ; rappel de copie avant le schéma n° 5. Durée des exports d'évaluation : point 2 ci-dessous.
+- **T13 (2aa2e95) : acceptée.** Adresses lues sur la page du QR, jamais construites ; téléchargements contrôlés par l'en-tête reçu par le navigateur ; kiosque sans contenu ni téléchargement ; t3 tuée ici. Écart (essai jetable sous `tests/e2e/` un instant) : point 4.
+- **H15c (fc43ce1) : acceptée.** Les deux lignes d'après le dernier jour correspondent au gabarit et à `_etat` ; 403 du jeton de formulaire et 409 du CSV ajoutés.
+- **C1 (722b982) : acceptée, avec une réserve** (point 1). c1 tuée.
+- **G3 (bb2dae6, mon travail) : acceptée** (œil neuf ci-dessus).
+- **LINT-4 (aaf0a49) : acceptée.** `ruff check` sans défaut ; points de forme : point 3.
+- **Menaces touchées** (`docs/conception.md` §7, colonne « Test(s) associé(s) »), relues test par test : M37 à M47, **tous les tests cités retrouvés** dans la suite (recherche de chaque nom et de chaque fichier). Ajoutés : M43 (tests d'EV4b, garde G3, parcours T13 de la page fermée), M44 (parcours T13 du kiosque), M47 (G3, téléchargement T13 ; « T13 (attendu) » retiré). Aucun manquant.
+
+### 18.4 Décisions (une ligne de raison chacune)
+
+1. **C1, sélecteur `main > ul > li`** : trop large, **à remplacer par une classe** (fiche C1b, §18.6). Pourquoi : il touche aussi `.liste-noms` (liste publique et liste du kiosque, `ul` directement sous `main`) sans que personne l'ait choisi, et son commentaire « sans classe » est faux pour elles ; l'effet y est aujourd'hui bénin (un nom très long passe à la ligne), d'où l'acceptation de C1 en l'état. La cause est ma fiche (§16.11), qui limitait C1 à `style.css` : l'agent ne pouvait pas poser de classe.
+2. **H15b, durée des exports d'évaluation « au plus tard à la date de suppression de la formation »** : **acceptée**. Pourquoi : c'est la borne déjà retenue pour les feuilles PDF (accord du formateur, 2026-12-17), les exports ne contiennent que des données purgées à cette date, et le formateur reste libre d'indiquer une durée plus courte au registre ; la règle (durée bornée, indiquée au registre) est respectée. Rien de visible ne change : pas de question.
+3. **LINT-4** : (a) les deux `noqa: F401  (…)` de `tests/e2e/test_cloture_etape4_navigateur.py:20` et `:25` datent de 588a383 (2026-12-22), **antérieurs** à la règle des `noqa` (2026-12-23) et au sprint ; correction de forme dans C1b (deux lignes, commentaire seul). Pourquoi : la règle vaut pour tout `noqa` de `tests/`. (b) `ruff format --check` (97 fichiers) : **rien**, ni dans le sprint ni en tâche séparée pour l'instant. Pourquoi : aucune règle du projet n'exige ce format, le reformatage changerait 97 fichiers sans effet sur le comportement et entrerait en conflit avec toute tâche parallèle ; à reconsidérer seulement si le formateur le demande, dans une tâche seule, arbre sans autre agent.
+4. **T13, essai jetable un instant sous `tests/e2e/`** : **pas de règle nouvelle**. Pourquoi : la règle « Un essai jetable … jamais sous `tests/` » couvre déjà ce cas, l'écart est sans conséquence (rien de joué ni de commité depuis `tests/`) ; la méthode à rappeler dans les consignes de sonnet-testeur : un essai qui a besoin des fixtures e2e se joue dans une copie `git archive`, où `tests/` n'appartient qu'à la copie.
+5. **Lien « Afficher le QR code » dans l'état « Terminée »** (constaté à la relecture) : le lien reste proposé après le dernier jour alors que le QR ne mène qu'à la page fermée. Comportement visible : **Q82**, posée à part (§18.5). Pourquoi : même raisonnement que Q81 (un geste qui ne peut plus servir trompe), mais c'est au formateur de le dire.
+6. **Précision de règle de G3** (`docs/retours.md`, contrôle exact par état) : **reste à présenter** au formateur (§18.7).
+
+### 18.5 Question au formateur (posée à part, selon la règle « Une question au formateur qui fixe un comportement dans le temps … »)
+
+- **Q82 — Le lien du QR code après le dernier jour.** Exemple : formation du 11 au 12 janvier, évaluation restée ouverte ou suspendue. Le 13, votre page « Évaluation » affiche « Terminée », le bouton « Clore et voir les résultats » et encore le lien « Afficher le QR code » ; si vous projetez ce QR, les candidats qui le scannent voient « L'évaluation est fermée. Adressez-vous au formateur. ». **Recommandation : ne plus afficher le lien dans l'état « Terminée »** (il revient si vous reportez la date de fin). Rien d'autre ne change : ni les réponses, ni la clôture, ni ce que voient les candidats. Alternative : laisser le lien.
+
+### 18.6 Tâche corrective C1b (à présenter au formateur ; partie Q82 seulement si la recommandation est suivie)
+
+| Agent | Fichiers (et seulement eux) | Critère d'acceptation | Mutations (copie `git archive <ton commit>` hors dépôt, `python -m pytest -rfEs`, `app.__file__` relevé par la commande de test, témoin d'abord) |
+|---|---|---|---|
+| sonnet-developpeur | `app/static/css/style.css` (règle de C1 seulement), `app/templates/formateur/evaluation.html` (classe `textes-libres` sur le `ul` des textes libres ; si Q82 : condition du lien du QR), `tests/routes/test_evaluation_formateur.py` (si Q82), `tests/e2e/test_cloture_etape4_navigateur.py` (lignes 20 et 25 : `# noqa: F401 - fixtures importées : telephone` et `# noqa: F401 - fixtures : formateur, suivi`, rien d'autre). Gardes à **laisser passer sans modification** : `tests/securite/test_gabarits_formulaires.py` (aucun formulaire ni libellé d'état ne change), `tests/test_main.py`, `tests/e2e/test_evaluation_navigateur.py` (`test_synthese_320px_avec_une_adresse_web_en_remarque` doit rester vert). Avant de commencer : `grep -rn "main > ul\|textes-libres\|Afficher le QR code" app/ tests/` ; tout autre fichier : arrêt et signalement dans `docs/blocages.md` avant | (1) `main > ul > li` n'existe plus ; `.textes-libres li { overflow-wrap: anywhere; }` ; aucune autre liste ne reçoit la règle. (2) Si Q82 : état « Terminée » sans lien `…/evaluation/qr` ; « Suspendue » la veille à 23:59:59 avec le lien ; `date_fin` reportée → lien revenu ; la route du QR elle-même inchangée. (3) Les deux `noqa` au format `# noqa: CODE - raison` ; `ruff check` sans défaut. Suite complète `-rs` et `-m navigateur -rs` (exécutés, réussis, sautés) | k1 classe retirée du gabarit → test 320 px ; k2 ancien sélecteur rétabli et classe retirée → un test (gabarit ou CSS) qui dit que la règle ne vise que `.textes-libres` ; si Q82 : k3 lien rendu en « Terminée » ; k4 lien retiré aussi en « Suspendue » |
+
+### 18.7 Textes proposés pour `CLAUDE.md` (non ajoutés : accord du formateur requis)
+
+- **Périmètre v2, point 7** (correction de fait) : remplacer « 7. Migration n° 4 du schéma, atteinte par les deux chemins (base neuve, base n° 3). » par « 7. Migrations n° 4 (tables de l'évaluation) et n° 5 (une évaluation close n'est jamais ouverte) du schéma, atteintes par tous les chemins (base neuve, bases n° 1, 3 et 4). » Pourquoi : la base est en n° 5 depuis EV1c, et `tests/test_db.py` (`base_evaluation`) éprouve les quatre chemins.
+- **Précision de G3**, dans la règle « Une garde qui rend des pages à états … » : remplacer « avec un contrôle positif par état (les actions attendues sont présentes) » par « avec un contrôle par état des actions exactes (présentes, seules, une fois chacune), l'état rendu vérifié par son libellé, et les états visités confrontés à ceux que l'application définit ». Pourquoi : m4, m5 et m7 (§17.3) passaient le contrôle par inclusion.
+
+### 18.8 Bilan du sprint Évaluation
+
+**Périmètre v2** (`CLAUDE.md`), point par point :
+
+1. Questionnaire figé, version 1 : `app/services/evaluation.py`, `CHECK (version_questionnaire = 1)`. **Couvert.**
+2. Réponse non nominative : M39 (aucune colonne de candidat ni de date, `WITHOUT ROWID`, clé aléatoire, garde d'écriture). **Couvert.**
+3. QR d'évaluation propre à la formation : M45 (table et préfixe distincts, jeton de 256 bits, journal masqué). **Couvert.**
+4. Page « Évaluation », ouverture par le formateur, suspension, clôture, synthèse et fiches après clôture, suppression, exports PDF et CSV : EV4, EV4b, EV6, T13 (navigateur réel). **Couvert.**
+5. Mention propre à l'évaluation, en tête du questionnaire : `_mention_evaluation.html`, contrôlée par T13 à 320 px. **Couvert.**
+6. Purge : `tests/services/test_purge.py::TestEvaluation` (lignes et octets, fichier et WAL). **Couvert.**
+7. Migration : n° 4 **et n° 5**, quatre chemins ; texte de `CLAUDE.md` à corriger (§18.7).
+
+**Règles métier** : une réponse par candidat, non modifiable (M37) ; fermée tant que non ouverte, ouverture du premier au dernier jour, formation reportée fermée jusqu'au nouveau premier jour (Q79), suspension et reprise, fermeture à la fin du dernier jour, date de fin reportée, clôture définitive (M43, EV4b) ; contenu après clôture seulement, jamais la liste des répondants (M39, M46). **Conformes.**
+
+**Sécurité et RGPD de l'évaluation** : réponse acceptée seulement ouverte et non close, une fois (contrôles relus dans la transaction d'insertion) ; jeton distinct ; textes libres validés, échappés, neutralisés dans le PDF et le CSV (M40) ; CSRF des 5 POST (M47) ; kiosque (M44) ; données collectées limitées à la participation et aux réponses ; rubrique du registre (H15b). **Conformes**, M37 à M47 avec leurs tests retrouvés.
+
+**Reste avant la mise en ligne** (hors sprint) :
+- R8 (revue de sécurité de mise en ligne) après la reprise de M11, en pause à la demande du formateur.
+- Base légale du traitement à choisir et à inscrire au registre par le formateur (README section 9), pour l'émargement comme pour l'évaluation.
+- Essais en navigateur réel sous Safari (WebKit) et Firefox : non faits ici (14 sautés) ; à jouer sur le Mac ou sur un téléphone avant la mise en ligne, en particulier le questionnaire à 320 px et les téléchargements.
+- Q82 et C1b, si le formateur les accepte ; précisions de `CLAUDE.md` du §18.7.
