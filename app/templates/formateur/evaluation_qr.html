@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block titre %}QR code d'évaluation{% endblock %}
+{% block contenu %}
+<h1>{{ formation.nom }}</h1>
+<h2>Évaluation de la formation</h2>
+<p>Affichez cette page à l'écran : les candidats scannent le QR code avec leur téléphone. Le questionnaire n'est accessible que lorsque l'évaluation est ouverte.</p>
+<div class="qr"><img src="data:image/svg+xml;base64,{{ image }}" alt="QR code d'évaluation de la formation"></div>
+<p>Si le scan ne fonctionne pas, le candidat peut saisir cette adresse dans le navigateur de son téléphone :</p>
+<p class="qr-url">{{ url }}</p>
+<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}/evaluation">Retour à l'évaluation</a></p>
+{% endblock %}

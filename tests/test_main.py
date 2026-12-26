@@ -9,7 +9,7 @@ import sqlite3
 import textwrap
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 from fastapi import Depends, Request
@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app import db
 from app.config import Configuration, ErreurConfiguration
 from app.main import create_app
-from app.modeles import images_entete
+from app.modeles import evaluations, images_entete
 from app.securite.dependances import (
     formateur_ou_changement_mdp,
     formateur_requis,
@@ -109,6 +109,14 @@ ROUTES_ATTENDUES = {
     ("GET", "/ev/{jeton}"): ("Q", "émet le jeton signé"),
     ("POST", "/ev/{jeton}"): ("Q", "jeton signé (jeton d'évaluation + expiration)"),
     ("GET", "/ev/{jeton}/merci"): ("Q", None),
+    # Version 2 : évaluation côté formateur (49 à 54 et « suspendre »), tous réservés au formateur en mode normal.
+    ("GET", "/formateur/formations/{formation_id}/evaluation"): ("F", None),
+    ("POST", "/formateur/formations/{formation_id}/evaluation/ouvrir"): ("F", "synchroniseur"),
+    ("POST", "/formateur/formations/{formation_id}/evaluation/suspendre"): ("F", "synchroniseur"),
+    ("GET", "/formateur/formations/{formation_id}/evaluation/qr"): ("F", None),
+    ("POST", "/formateur/formations/{formation_id}/evaluation/qr/regenerer"): ("F", "synchroniseur"),
+    ("POST", "/formateur/formations/{formation_id}/evaluation/clore"): ("F", "synchroniseur"),
+    ("POST", "/formateur/formations/{formation_id}/evaluation/reponses/{reponse_id}/supprimer"): ("F", "synchroniseur"),
 }
 # Données de formulaire VALIDES de chaque POST de l'étape 3 (formation de la fixture `donnees` : 11 au 12/01/2027).
 # Toute route POST F ajoutée plus tard doit y figurer : les parcours génériques ci-dessous l'exigent.
@@ -134,14 +142,22 @@ DONNEES_POST = {
     # 43 : le fichier est joint par FICHIERS_POST (corps `multipart`) ; 44 : aucun champ hors `csrf`.
     "/formateur/parametres/images/{nature}": {},
     "/formateur/parametres/images/{nature}/supprimer": {},
+    # Évaluation (EV4).
+    "/formateur/formations/{formation_id}/evaluation/ouvrir": {},
+    "/formateur/formations/{formation_id}/evaluation/suspendre": {},
+    "/formateur/formations/{formation_id}/evaluation/qr/regenerer": {},
+    "/formateur/formations/{formation_id}/evaluation/clore": {"confirmation": "oui"},
+    "/formateur/formations/{formation_id}/evaluation/reponses/{reponse_id}/supprimer": {"confirmation": "oui"},
 }
 # Fichiers valides des POST `multipart` (un PNG de 100 x 50 : accepté par `valider`).
 FICHIERS_POST = {"/formateur/parametres/images/{nature}": {"fichier": ("logo.png", PNG_TEST, "image/png")}}
 INEXISTANT = 999999
 IDS_QUELCONQUES = {
-    "formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1, "nature": "logo"
+    "formation_id": 1, "demi_journee_id": 1, "candidat_id": 1, "emargement_id": 1, "nature": "logo",
+    "reponse_id": "a" * 32,
 }
-IDS_INEXISTANTS = dict.fromkeys(IDS_QUELCONQUES, INEXISTANT)
+# `reponse_id` garde un format valide (sinon 422 et non 404) : aucune réponse n'a cet identifiant.
+IDS_INEXISTANTS = {**dict.fromkeys(IDS_QUELCONQUES, INEXISTANT), "reponse_id": "f" * 32}
 TABLES_SURVEILLEES = (
     "formations", "demi_journees", "candidats", "jetons_qr", "emargements", "parametres", "images_entete",
     "evaluations", "participations_evaluation", "reponses_evaluation",
@@ -477,6 +493,7 @@ def ids_existants(donnees, emargement_id):
         "candidat_id": donnees.premier.id,
         "emargement_id": emargement_id,
         "nature": "logo",
+        "reponse_id": "a" * 32,
     }
 
 
@@ -484,6 +501,11 @@ def ids_existants(donnees, emargement_id):
 def emargement_id(donnees):
     """Un émargement existant du premier candidat (cible des routes 25 et 26 dans les parcours génériques)."""
     return donnees.emarger(donnees.premier.id, donnees.matin.id)
+
+
+def _evaluation_ouverte(connexion, donnees):
+    evaluations.ouvrir(connexion, donnees.formation.id, datetime(2027, 1, 11, 13, 0, tzinfo=timezone.utc))
+    assert evaluations.lire_par_formation(connexion, donnees.formation.id).ouverte
 
 
 def donnees_de(route, jeton):
@@ -531,6 +553,7 @@ def test_routes_f_fermees_hors_mode_normal(
 
 def test_routes_f_en_mode_normal_get(application, outils, client_dans_l_etat, donnees, emargement_id, connexion):
     images_entete.enregistrer(connexion, "logo", valider(PNG_TEST))  # la route 45 sert 200 seulement si l'image existe
+    _evaluation_ouverte(connexion, donnees)  # la route 51 sert 200 seulement si l'évaluation existe
     client, _ = client_dans_l_etat(application, "normal")
     avec_get = 0
     for route in routes_f(application, outils):
@@ -547,6 +570,7 @@ def test_csrf_generique_sur_chaque_post_f(application, outils, client_dans_l_eta
     client, jeton = client_dans_l_etat(application, "normal")
     autre, jeton_autre = client_dans_l_etat(application, "normal")
     assert jeton_autre != jeton
+    _evaluation_ouverte(connexion, donnees)  # sans le contrôle, suspendre, régénérer et clore écriraient
     avant = instantane(connexion)
     nombre = 0
     for route in routes_f(application, outils):

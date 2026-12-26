@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block titre %}Évaluation{% endblock %}
+{% block contenu %}
+<h1>{{ formation.nom }}</h1>
+<h2>Évaluation de la formation</h2>
+{% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
+
+<p><strong>État :
+{% if etat == "non_ouverte" %}Non ouverte
+{% elif etat == "suspendue" %}Suspendue
+{% elif etat == "ouverte" %}Ouverte
+{% elif etat == "a_venir" %}Ouverte, accessible aux candidats à partir du {{ debut }}
+{% elif etat == "terminee" %}Terminée
+{% else %}Close
+{% endif %}</strong></p>
+<p>Période d'ouverture : du {{ debut }} au {{ fin }}.</p>
+{% if existe %}<p>Réponses reçues : {{ nombre }}</p>{% endif %}
+
+{% if existe and etat != "close" %}
+<p><a href="/formateur/formations/{{ formation.id }}/evaluation/qr">Afficher le QR code</a></p>
+{% endif %}
+
+{% if etat in ("non_ouverte", "suspendue") %}
+<form method="post" action="/formateur/formations/{{ formation.id }}/evaluation/ouvrir">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">{{ "Reprendre" if existe else "Ouvrir l'évaluation" }}</button>
+</form>
+{% endif %}
+
+{% if etat in ("ouverte", "a_venir") %}
+<form method="post" action="/formateur/formations/{{ formation.id }}/evaluation/suspendre">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">Suspendre</button>
+</form>
+<form method="post" action="/formateur/formations/{{ formation.id }}/evaluation/qr/regenerer">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>Régénérez le QR code si l'adresse ou l'image a été diffusée en dehors de la salle. L'ancien QR code ne fonctionnera plus.</p>
+  <button type="submit" class="bouton-danger">Régénérer le QR</button>
+</form>
+{% endif %}
+
+{% if etat in ("ouverte", "a_venir", "suspendue", "terminee") %}
+<form method="post" action="/formateur/formations/{{ formation.id }}/evaluation/clore">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>La clôture est définitive : plus aucune réponse ne sera acceptée et l'évaluation ne pourra pas être rouverte. Les résultats ne sont visibles qu'ensuite.</p>
+  <label for="confirmation_cloture"><input type="checkbox" id="confirmation_cloture" name="confirmation" value="oui"> Je confirme la clôture définitive</label>
+  <button type="submit">Clore et voir les résultats</button>
+</form>
+{% endif %}
+
+{% if etat == "close" %}
+{% if peu_de_reponses %}<p class="bandeau-avertissement" role="status">{{ peu_de_reponses }}</p>{% endif %}
+
+<h2>Synthèse</h2>
+{% for bloc in blocs %}
+<h3>{{ bloc.titre }}</h3>
+{% for question in bloc.questions %}
+{% if question.libelle != bloc.titre %}<h4>{% if question.lettre %}{{ question.lettre }}. {% endif %}{{ question.libelle }}</h4>{% endif %}
+{% if question.choix %}
+{% set resultat = synthese.questions[question.code] %}
+<table class="synthese">
+  <thead><tr><th scope="col">Réponse</th><th scope="col">Nombre</th></tr></thead>
+  <tbody>
+    {% for choix in question.choix %}
+    <tr><td>{{ choix.libelle }}</td><td>{{ resultat.repartition[choix.valeur] }}</td></tr>
+    {% endfor %}
+    <tr><td>Sans réponse</td><td>{{ resultat.sans_reponse }}</td></tr>
+  </tbody>
+</table>
+{% if resultat.taux_satisfaction is not none %}
+<p>Taux de satisfaction : {{ "%.0f" | format(resultat.taux_satisfaction * 100) }} % des réponses exprimées ({{ resultat.exprimees }}) ; moyenne indicative : {{ ("%.1f" | format(resultat.moyenne)) | replace(".", ",") }} sur 5</p>
+{% endif %}
+{% else %}
+{% if synthese.textes[question.code] %}
+<ul>
+  {% for texte in synthese.textes[question.code] %}
+  <li>{% for ligne in texte.split("\n") %}{{ ligne }}{% if not loop.last %}<br>{% endif %}{% endfor %}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>Aucun texte</p>
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+
+<h2>Fiches des réponses</h2>
+{% for fiche in fiches %}
+<section class="fiche-reponse">
+  <h3>Fiche {{ loop.index }} sur {{ fiches | length }}</h3>
+  {% for libelle, texte in fiche.lignes %}
+  <p><strong>{{ libelle }}</strong> : {% for ligne in texte.split("\n") %}{{ ligne }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+  {% endfor %}
+  <form method="post" action="/formateur/formations/{{ formation.id }}/evaluation/reponses/{{ fiche.id }}/supprimer">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="confirmation_{{ loop.index }}"><input type="checkbox" id="confirmation_{{ loop.index }}" name="confirmation" value="oui"> Je confirme la suppression de cette réponse</label>
+    <button type="submit" class="bouton-danger">Supprimer cette réponse</button>
+  </form>
+</section>
+{% else %}
+<p class="message-info">Aucune réponse.</p>
+{% endfor %}
+{% endif %}
+
+<p class="actions"><a class="bouton-secondaire" href="/formateur/formations/{{ formation.id }}">Retour à la formation</a></p>
+{% endblock %}

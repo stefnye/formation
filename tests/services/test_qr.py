@@ -26,6 +26,11 @@ def test_jeton_43_caracteres_et_distincts():
     assert all(MOTIF.fullmatch(j) for j in jetons)
 
 
+def test_url_evaluation_chemin_distinct_de_l_emargement():
+    jeton = "B" * 43
+    assert qr.url_evaluation("https://ex.test", jeton) == f"https://ex.test/ev/{jeton}"
+
+
 def test_url_emargement():
     jeton = "A" * 43
     assert qr.url_emargement("https://emargement.example", jeton) == f"https://emargement.example/e/{jeton}"

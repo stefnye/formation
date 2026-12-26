@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.modeles import candidats, formations, parametres
+from app.modeles import candidats, evaluations, formations, parametres
 from app.securite import attente, limitation, mots_de_passe, sessions
 from tests.conftest import (
     AUTRE_PRENOM_CANDIDAT_TEST,
@@ -1203,3 +1203,75 @@ def test_le_cookie_d_appareil_ne_contourne_pas_le_kiosque(k, outils):
     assert reponse.status_code == 403 and not any(
         c.startswith("__Host-appareil") for c in reponse.headers.get_list("set-cookie")
     )
+
+
+# --- Évaluation (EV4, M44) : pages et actions fermées en kiosque et hors session ----------------------
+
+
+ROUTES_EVALUATION = (
+    ("GET", ""),
+    ("GET", "/qr"),
+    ("POST", "/ouvrir"),
+    ("POST", "/suspendre"),
+    ("POST", "/qr/regenerer"),
+    ("POST", "/clore"),
+    ("POST", "/reponses/" + "a" * 32 + "/supprimer"),
+)
+
+
+def _evaluation_ouverte(connexion, formation_id):
+    evaluations.ouvrir(connexion, formation_id, INSTANT)
+    assert evaluations.lire_par_formation(connexion, formation_id).ouverte
+
+
+def _etat_evaluation(connexion):
+    return {
+        table: [tuple(x) for x in connexion.execute(f"SELECT * FROM {table} ORDER BY 1, 2")]  # noms constants
+        for table in ("evaluations", "participations_evaluation", "reponses_evaluation")
+    }
+
+
+def test_evaluation_fermee_en_kiosque_rien_d_ecrit(k, connexion):
+    kiosque = k.demarrer()
+    _evaluation_ouverte(connexion, k.d.formation.id)
+    avant = _etat_evaluation(connexion)
+    base = f"/formateur/formations/{k.d.formation.id}/evaluation"
+    for methode, suffixe in ROUTES_EVALUATION:
+        if methode == "GET":
+            reponse = kiosque.client.get(base + suffixe, follow_redirects=False)
+            assert (reponse.status_code, reponse.headers["location"]) == (303, "/formateur/kiosque"), suffixe
+        else:
+            reponse = kiosque.client.post(
+                base + suffixe, data={"csrf": kiosque.csrf, "confirmation": "oui"}, follow_redirects=False
+            )
+            assert reponse.status_code == 403, suffixe
+    assert _etat_evaluation(connexion) == avant
+
+
+@pytest.mark.parametrize("cookie", [None, "invalide", "x" * 5000], ids=["expire", "invalide", "5000-caracteres"])
+def test_evaluation_cookie_expire_invalide_ou_demesure_puis_connexion_possible(
+    application, connexion, donnees, horloge_figee, client_dans_l_etat, outils, cookie
+):
+    """Non-blocage : session expirée, cookie invalide ou démesuré -> comportement normal, reconnexion possible."""
+    horloge_figee(INSTANT)
+    client, csrf = client_dans_l_etat(application, "normal")
+    _evaluation_ouverte(connexion, donnees.formation.id)
+    base = f"/formateur/formations/{donnees.formation.id}/evaluation"
+    assert client.get(base).status_code == 200
+    if cookie is None:
+        horloge_figee(INSTANT + timedelta(days=30))  # session expirée (inactivité)
+    else:
+        client.cookies.set(sessions.NOM_COOKIE, cookie, domain="testserver.local")
+    avant = _etat_evaluation(connexion)
+    for methode, suffixe in ROUTES_EVALUATION:
+        if methode == "GET":
+            reponse = client.get(base + suffixe, follow_redirects=False)
+            assert (reponse.status_code, reponse.headers["location"]) == (303, "/connexion"), suffixe
+        else:
+            reponse = client.post(base + suffixe, data={"csrf": csrf, "confirmation": "oui"}, follow_redirects=False)
+            assert reponse.status_code == 403, suffixe
+    assert _etat_evaluation(connexion) == avant
+    horloge_figee(INSTANT)
+    client.cookies.clear()
+    assert outils.se_connecter(client).headers["location"] == "/formateur"
+    assert client.get(base).status_code == 200

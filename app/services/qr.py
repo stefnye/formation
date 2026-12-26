@@ -19,6 +19,10 @@ def url_emargement(url_publique: str, jeton: str) -> str:
     return f"{url_publique}/e/{jeton}"
 
 
+def url_evaluation(url_publique: str, jeton: str) -> str:
+    return f"{url_publique}/ev/{jeton}"
+
+
 def svg(url: str) -> bytes:
     """QR code (correction d'erreur M, marge de 4 modules) en SVG : un seul tracé, sans script ni lien."""
     code = qrcode.QRCode(error_correction=ERROR_CORRECT_M, border=4)
