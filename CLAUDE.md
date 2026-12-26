@@ -35,7 +35,7 @@ Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évalu
 ## Règles métier
 - Un candidat ne peut émarger qu'une seule fois par demi-journée.
 - Un candidat ne répond qu'une fois au questionnaire d'évaluation de sa formation ; sa réponse n'est pas modifiable.
-- L'évaluation est fermée tant que le formateur ne l'a pas ouverte ; il l'ouvre lui-même, à tout moment de la formation ; un candidat qui scanne le QR avant l'ouverture voit que l'évaluation est fermée ; elle se ferme à la fin du dernier jour de la formation (date de fin reportée : elle reste ouverte jusqu'à la fin du nouveau dernier jour) ; le formateur peut la clore plus tôt, définitivement (accord du formateur, 2026-12-26).
+- L'évaluation est fermée tant que le formateur ne l'a pas ouverte ; il l'ouvre lui-même, à tout moment de la formation (du premier au dernier jour) ; il peut la suspendre et la reprendre autant de fois qu'il veut tant qu'elle n'est pas close, sans voir les réponses ; un candidat qui scanne le QR avant l'ouverture voit que l'évaluation est fermée ; elle se ferme à la fin du dernier jour de la formation (date de fin reportée : elle reste ouverte jusqu'à la fin du nouveau dernier jour) ; le formateur peut la clore plus tôt, définitivement (accord du formateur, 2026-12-26).
 - Le formateur ne voit le contenu des réponses qu'après la clôture, ni la liste de ceux qui ont répondu, à aucun moment (accord du formateur, 2026-12-25).
 - La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
 - Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée, prolongées d'une tolérance configurable (0 à 30 minutes, 0 par défaut). Après ce délai, il n'est plus accepté.
