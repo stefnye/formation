@@ -155,7 +155,7 @@ CREATE INDEX idx_reponses_evaluation_formation ON reponses_evaluation(formation_
 Décisions :
 - `evaluations` créée **à la première ouverture de la page Évaluation** par le formateur (POST avec CSRF « Préparer l'évaluation »), pas à la création de la formation.
   → Les formations existantes n'ont rien à migrer ; un GET ne crée rien (règle « modifications en POST »).
-- Fenêtre **non stockée** : calculée par une fonction unique `fenetre.evaluation_ouverte(evaluation, formation, derniere_demi_journee, maintenant)` = non close **et** `maintenant ∈ [début de la dernière demi-journée, lendemain de date_fin 00:00 Paris[` (bornes de Q58). Aucune demi-journée → fermée.
+- *(Révisé par EV0b, §11 : ouverture par le formateur, indicateur `ouverte`, migration n° 5.)* Fenêtre **non stockée** : calculée par une fonction unique `fenetre.evaluation_ouverte(evaluation, formation, derniere_demi_journee, maintenant)` = non close **et** `maintenant ∈ [début de la dernière demi-journée, lendemain de date_fin 00:00 Paris[` (bornes de Q58). Aucune demi-journée → fermée.
   → Même construction que `plage_assistee_ouverte` (5.2), déjà testée aux bornes ; rien à synchroniser si le formateur ajoute une demi-journée.
 - `close_le` : seule date stockée ; elle concerne la formation, pas une réponse.
   → Elle sert à figer l'état « clos » et à l'afficher ; elle ne permet aucun recoupement avec une réponse.
@@ -684,3 +684,79 @@ Suite de l'ordonnancement inchangée : **R8b** (EV2b, EV3, EV5), puis EV4 (Q74 r
 ### 10.7 Accord du formateur sur R8a2 (2026-12-26)
 
 Réponse du formateur : « Oui pour tout ». Q76 : les libellés des niveaux 2 à 4 des critères A à J sont « Pas satisfaisant », « Moyennement satisfaisant » et « Satisfaisant » (choix d'EV2 confirmé, `QUESTIONNAIRE_V1` inchangé). EV2b accordée. Lancement d'EV3, EV5 et EV2b en parallèle (consignes du §10.6).
+
+---
+
+## 11. Révision EV0b : ouverture par le formateur (opus-architecte, 2026-12-26, code de 45a9637)
+
+**Ce paragraphe remplace, pour l'ouverture et la fermeture, le §1.1 point 3, le §1.2 point 1, Q58 (§5), la décision « Fenêtre non stockée » du §2.2 et le §8.4 (`preparer`, `clore`).** Le reste du document est inchangé.
+
+### 11.1 Décisions du formateur (2026-12-26)
+
+- À la question « l'évaluation s'ouvre à l'heure de début de la dernière demi-journée… Deux autres choix : ouverture par toi, à la main (bouton « Ouvrir l'évaluation »…), ou ouverture plus tardive », réponse : « ouverture par moi », après « l'évaluation s'effectue qu'à la fin de la formation et non par demi/journée ».
+- Quand le bouton est proposé : « à tout moment de la formation ».
+- Une évaluation close peut-elle être rouverte : « oui » (**non appliqué**, voir §11.4 et Q77).
+- Candidat qui scanne avant l'ouverture : « que l'évaluation est fermée ».
+- Date de fin reportée alors que l'évaluation est ouverte : « ça reste ouvert ».
+
+### 11.2 Règle révisée (appliquée à `CLAUDE.md`, règles métier et périmètre v2 point 4, datée 2026-12-26)
+
+« L'évaluation est fermée tant que le formateur ne l'a pas ouverte ; il l'ouvre lui-même, à tout moment de la formation ; un candidat qui scanne le QR avant l'ouverture voit que l'évaluation est fermée ; elle se ferme à la fin du dernier jour de la formation (date de fin reportée : elle reste ouverte jusqu'à la fin du nouveau dernier jour) ; le formateur peut la clore plus tôt, définitivement. »
+→ « définitivement » est maintenu tant que Q77 n'est pas tranchée : la retirer changerait une garantie donnée aux candidats par la mention (§3.5) et les règles « contenu après clôture » et « liste de ceux qui ont répondu ». Aucune règle de sécurité de `CLAUDE.md` n'est modifiée (« une réponse d'évaluation n'est acceptée que si l'évaluation est ouverte et non close » reste exacte).
+
+### 11.3 Points précisés (décision d'Opus, une ligne de raison chacun)
+
+| Point | Décision | Pourquoi |
+|---|---|---|
+| Période du bouton « à tout moment de la formation » | Ouverture admise si `date_debut ≤ jour de Paris ≤ date_fin` ; avant le premier jour ou après le dernier → 409 avec message (« L'évaluation s'ouvre pendant la formation, du JJ/MM au JJ/MM. ») | Lecture littérale de « de la formation » ; une ouverture la veille servirait à des personnes absentes (M43). Question Q78 pour confirmation. |
+| Ouverture après la fin du dernier jour | Refusée (409) | La règle ferme l'évaluation à cette heure ; une ouverture serait aussitôt fermée. |
+| Contrôle de la période | Dans la transaction `BEGIN IMMEDIATE` du modèle (`ouvrir`), dates relues dans la transaction | Règle « Tout « vérifier puis écrire » de sécurité … est atomique » ; une seule définition (pas de copie en Python pour l'affichage : la page propose toujours le bouton tant que non close et affiche le refus). |
+| Candidat avant l'ouverture | Même page « Évaluation fermée » (403, sans noms ni nombre) que hors fenêtre ou close | Décision du formateur ; aucune nouvelle page, rien ne distingue « pas encore » de « plus » (pas d'information utile à un tiers). |
+| Fin de l'évaluation | Calculée, non stockée : lendemain de la `date_fin` **courante** 00:00 Paris (même borne que `plage_assistee`) | « ça reste ouvert » : un report prolonge jusqu'à la fin du nouveau dernier jour ; une date avancée (permise par D6 si les demi-journées restent dans les bornes) ferme à la fin du nouveau dernier jour. |
+| Report de `date_fin` sur une évaluation close | Reste close (`close_le` stocké) | Inchangé (D3, M43). |
+| Report après une fin atteinte sans clôture | L'évaluation redevient ouverte jusqu'à la nouvelle fin | Sans danger : le contenu n'est visible qu'après `close_le` (D3), donc rien n'a été lu. |
+| « Préparer » et « Ouvrir » | Fusionnés : la route 50 devient `POST …/evaluation/ouvrir` (crée l'évaluation et son jeton si besoin, puis l'ouvre) ; le QR est affiché dès que l'évaluation existe | Un bouton de moins, même nombre de routes ; un GET ne crée toujours rien. |
+| Ouvrir deux fois | Sans effet (`DEJA_OUVERTE`), aucune écriture | Double clic. |
+| Bouton « Clore et voir les résultats » (D3) | Maintenu : seul moyen de voir le contenu, proposé pendant l'ouverture et après la fin sans clôture ; clore une évaluation jamais ouverte est admis (aucune réponse) | La clôture reste l'acte qui rend le contenu visible ; elle est la protection de l'anonymat (§11.4). |
+| `derniere_demi_journee` (`app/services/fenetre.py`) | Retirée avec ses tests (EV1c), plus aucun appelant | Code mort une fois la fenêtre indépendante des demi-journées. |
+
+Vérification « aucun test ni menace ne suppose l'inverse du point 4 » (lecture de 45a9637 et des fichiers en cours d'EV3) : la fin de la fenêtre est déjà calculée sur la `date_fin` courante (`plage_assistee`) ; M43 ne prévoit que « `date_fin` reportée après clôture → toujours close », compatible ; `tests/services/test_fenetre.py::test_evaluation_ouverte_jusqu_a_date_fin_meme_apres_la_derniere_demi_journee` va dans le même sens. **Supposent l'ancienne règle** (ouverture par l'heure de la dernière demi-journée), donc à reprendre par EV1c : `test_evaluation_ouverte_du_debut_de_la_derniere_demi_journee_a_la_fin_de_date_fin`, `test_evaluation_ouverte_aux_changements_d_heure` (borne de début), les tests `derniere_demi_journee` (EV2b) et la ligne M43 du §7 (« avant la dernière demi-journée » : corrigée par EV0b).
+
+### 11.4 Réouverture après clôture (point 2) : analyse
+
+- **Risque.** La clôture est ce qui rend le contenu visible (règle « Le formateur ne voit le contenu des réponses qu'après la clôture »). Si l'on peut rouvrir après avoir lu, la suite « ouvrir → laisser répondre une personne → clore → lire » isole sa réponse : le nombre passe de n à n + 1 et la seule fiche nouvelle est la sienne. La mention promet que les réponses ne sont pas rattachées au nom ; ce serait faux en pratique, même sans intention, par exemple pour un retardataire qui répond seul.
+- **Formes examinées.**
+  1. Réouverture libre : risque entier, mention à réécrire. **Écartée** sauf acceptation explicite.
+  2. Réouverture tant que les résultats n'ont jamais été consultés : il faudrait enregistrer la consultation, donc qu'un GET écrive (règle « un GET n'écrit rien »), ou ne compter que les exports (la page suffit à lire). Fragile. **Écartée.**
+  3. Résultats visibles seulement si au moins 3 réponses nouvelles depuis la dernière lecture : il faut garder ce qui a été vu (instantané), et 3 réponses d'un groupe connu restent souvent reconnaissables (M46). **Écartée.**
+  4. **« Suspendre » et « Reprendre » pendant l'évaluation, puis une seule clôture définitive « Clore et voir les résultats »** : la pause ne montre rien (comme l'ouverture), le formateur peut couper l'accès (pause, faux départ, retardataires plus tard dans la journée) et le rouvrir autant de fois qu'il veut, jusqu'à la clôture ; après lecture, plus de réouverture. **Recommandée.** → Elle couvre les besoins probables derrière « oui » (clôture par erreur, laisser répondre un retardataire) sans jamais montrer de résultat partiel.
+- **Schéma compatible avec 4 et avec la règle actuelle** : un indicateur `ouverte` (0 ou 1), sans date, et `close_le` inchangé ; seule la forme 1 imposerait un `close_le` réversible et une nouvelle mention (pas avant la réponse à Q77).
+
+### 11.5 Questions au formateur
+
+- **Q77 — Rouvrir après avoir vu les résultats ?** Si vous rouvrez après avoir lu les résultats, puis refermez, la ou les réponses nouvelles sont les seules à apparaître : vous sauriez ce qu'a écrit la personne qui vient de répondre, alors que la mention lui promet le contraire. **Recommandation : un bouton « Suspendre » / « Reprendre » utilisable autant de fois que vous voulez pendant la formation, sans voir les résultats, puis un seul bouton « Clore et voir les résultats », définitif.** Alternative : réouverture libre après lecture, en sachant que l'anonymat n'est plus garanti (la mention d'information devra le dire).
+- **Q78 — Ouvrir avant le premier jour de la formation ?** **Recommandation : non**, ouverture possible du premier au dernier jour (dates de la formation) ; avant, le bouton répond « L'évaluation s'ouvre pendant la formation ». Alternative : à tout moment dès la création de la formation.
+
+### 11.6 Incidences sur ce qui est livré
+
+- **Schéma : migration n° 5, pas de modification de la n° 4 en place.** → L'état de la base du Mac ne peut pas être vérifié d'ici : EV1 (f3a7c70) est sur la branche depuis le 2026-12-25 et le formateur lance l'application depuis cette branche ; tout lancement réussi depuis a déjà appliqué la n° 4, et une n° 4 modifiée laisserait cette base en version 4 sans la colonne (`VERSION_SCHEMA` égal, aucune migration jouée, erreur à la première page d'évaluation). La n° 5 coûte une instruction et vaut pour tous les cas.
+  - `MIGRATIONS[5]` : `ALTER TABLE evaluations ADD COLUMN ouverte INTEGER NOT NULL DEFAULT 0 CHECK (ouverte IN (0, 1)) CHECK (close_le IS NULL OR ouverte = 0)` (essayé sous SQLite 3.53 : admis sur une table `STRICT`, contraintes contrôlées sur les lignes existantes, comme le garantit `SQLITE_MINIMALE` 3.37) ; `schema.sql` : même colonne, **en dernière position** de `evaluations` (l'ordre des colonnes de `_structure` doit être égal sur les trois chemins), en-tête « version 5 ».
+  - Pas de date d'ouverture : un indicateur suffit et n'ajoute aucune date (principe du §2.1 : seule `close_le` est datée).
+  - Une évaluation préparée en n° 4 passe fermée (`ouverte = 0`) : sans effet réel, aucune route n'en crée avant EV4.
+  - Base de référence n° 4 : `tests/donnees/schema_v4.sql`, copie exacte de `git show 45a9637:app/schema.sql` ; chemins comparés à la base neuve : 1 → 5, 3 → 5, 4 → 5.
+  - D6 (copie de la base avant le premier lancement) vaut aussi pour la n° 5.
+- **`app/modeles/evaluations.py`** : `Evaluation.ouverte: bool` (dernier champ) ; `ouvrir(base, formation_id, instant) -> ResultatOuverture` (`OUVERTE`, `DEJA_OUVERTE`, `CLOSE`, `HORS_PERIODE`, `ABSENTE`) dans une seule `db.transaction()` : formation relue, jour de Paris calculé depuis `instant` (`app.horloge.FUSEAU`) et comparé à `date_debut` et `date_fin` relues, insertion du jeton si absente, `UPDATE … SET ouverte = 1 WHERE formation_id = ? AND close_le IS NULL AND ouverte = 0` ; `clore` pose aussi `ouverte = 0` ; `enregistrer_reponse` refuse (`FERMEE`) si `ouverte = 0` **relu dans la transaction**, comme `close_le` ; `preparer` retiré (remplacé par `ouvrir`) ; `suspendre` et `reprendre` seulement si Q77 = recommandation (`reprendre` = `ouvrir`, même contrôle de période).
+- **`app/services/fenetre.py`** : `evaluation_ouverte(evaluation, formation, maintenant)` = évaluation présente, `ouverte`, `close_le` nul et `maintenant <` lendemain de `date_fin` 00:00 Paris ; `derniere_demi_journee` retirée. La route publique (`_ouverte` d'EV3) n'a plus à lire les demi-journées.
+- **Tests à reprendre** (relevé par recherche dans `tests/` sur 45a9637 et l'arbre d'EV3 et EV5, à refaire au lancement, règle « Une fiche qui change une valeur figée par des tests … ») : `tests/test_db.py` (valeur `VERSION_SCHEMA == 5`, chemins, insertions valides et invalides : `ouverte` 2, `ouverte = 1` avec `close_le`), `tests/modeles/test_evaluations.py` (EV1), `tests/services/test_fenetre.py` (EV2, EV2b), `tests/services/test_purge.py` (EV7, `preparer`), `tests/securite/test_limitation.py` (suit `VERSION_SCHEMA`, à relire), `tests/routes/conftest.py`, `tests/routes/test_evaluation_publique.py`, `tests/securite/test_entetes.py`, `tests/securite/test_journal_acces.py`, `tests/securite/test_identite_mention.py` (EV3, emploient `preparer` ou `Evaluation(`), `tests/services/test_evaluation.py` (EV5). Garde `tests/securite/test_evaluation_garde.py` : inchangée (les écritures restent dans le modèle).
+- **Routes** : route 50 renommée `ouvrir` (EV4) ; avec Q77 recommandée, une route de plus `POST …/evaluation/suspendre` (« Reprendre » = route 50) : `ROUTES_ATTENDUES` 55 après EV4, 57 après EV6 ; sans elle, 54 et 56 inchangés. Aucune route de réouverture après clôture (test de la liste, f-mutation existante).
+- **Menaces** (`docs/conception.md` §7, mises à jour par EV0b) : M43 (avant l'ouverture, ouverture concurrente d'une clôture, suspension), M47 (POST `ouvrir`, `suspendre`). M38, M39, M46 inchangées tant que Q77 suit la recommandation ; la forme 1 rouvrirait M39 et M46.
+
+### 11.7 Plan
+
+| Tâche | Agent | Fichiers (et seulement eux ; liste à confirmer par recherche au lancement) | Critère d'acceptation | Mutations | Dépend de |
+|---|---|---|---|---|---|
+| **EV1c** — Ouverture par le formateur : schéma n° 5, modèle, fenêtre, tests | sonnet-developpeur | `app/schema.sql`, `app/db.py`, `app/modeles/evaluations.py`, `app/services/fenetre.py`, `app/routes/evaluation_publique.py` (fonction `_ouverte` seulement), `tests/donnees/schema_v4.sql` (nouveau), `tests/test_db.py`, `tests/modeles/test_evaluations.py`, `tests/services/test_fenetre.py`, `tests/services/test_purge.py`, `tests/routes/conftest.py`, `tests/routes/test_evaluation_publique.py`, `tests/securite/test_entetes.py`, `tests/securite/test_journal_acces.py`, `tests/securite/test_identite_mention.py`, `tests/services/test_evaluation.py` | §11.6 ; tests : préparée ou jamais ouverte → GET et POST 403 page fermée sans noms ; `ouvrir` aux bornes (veille de `date_debut` 23:59:59 Paris → `HORS_PERIODE`, `date_debut` 00:00 → `OUVERTE`, `date_fin` 23:59:59 → `OUVERTE`, lendemain 00:00 → `HORS_PERIODE`, changement d'heure) ; ouvrir après `clore` → `CLOSE`, rien d'écrit (table entière) ; clôture ou suspension concurrente entre le contrôle de la route et l'insertion → `FERMEE`, rien d'écrit ; `date_fin` reportée pendant l'ouverture → toujours ouverte jusqu'au nouveau lendemain 00:00, reportée après clôture → close ; `CHECK` `ouverte` 2 et `ouverte = 1` avec `close_le` refusés sur les quatre bases ; migration 4 → 5 qui conserve évaluation, participation et réponse (`ouverte = 0`) ; `hygiene_sortie` ; suite complète `-rs` | o1 `ouverte` non relu dans `enregistrer_reponse` ; o2 `close_le IS NULL` retiré de l'`UPDATE` d'`ouvrir` ; o3 période contrôlée hors transaction (espion) ; o4 `<=` sur `date_fin` remplacé par `<` ; o5 `ouverte` ignoré par `evaluation_ouverte` ; o6 colonne non en dernière position dans `schema.sql` ; o7 `CHECK (close_le IS NULL OR ouverte = 0)` retiré d'un seul chemin ; o8 `clore` sans `ouverte = 0` | commits d'EV3 **et** d'EV5 (leurs tests emploient `preparer` et `Evaluation(`) ; **Q77, Q78** |
+| **R8b** — Relecture | opus-architecte | docs | EV2b, EV3, EV5, **EV1c**, mutations sur copie | — | EV1c |
+| **EV4** — Routes formateur | sonnet-developpeur | §6.2, plus : route 50 `ouvrir` (POST, CSRF, 409 avec message hors période ou close), `suspendre` si Q77 recommandée ; page : bouton « Ouvrir l'évaluation » tant que non close et non ouverte, « Suspendre » pendant l'ouverture, « Clore et voir les résultats » ; aucune route de réouverture après clôture | f1 à f7, plus f8 « ouvrir » sans CSRF, f9 « ouvrir » après clôture accepté | R8b |
+
+Ordonnancement : **EV3 ∥ EV5 (en cours, inchangés : ils gardent `fenetre.evaluation_ouverte` à quatre arguments)** → **EV1c seul** (il modifie des fichiers des deux) → **R8b** → EV4 → EV6 → R8c → H15b ∥ T13 → LINT-4 → R8. → Lancer EV1c pendant EV3 ou EV5 ferait écrire deux agents dans les mêmes fichiers de tests ; changer la signature d'`evaluation_ouverte` avant la fin d'EV3 casserait ses tests en cours.

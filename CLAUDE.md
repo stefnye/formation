@@ -25,7 +25,7 @@ Hors périmètre v1 : import CSV, multi-formateurs, signature électronique qual
 1. Un questionnaire de satisfaction par formation, figé sur le modèle du formateur, versionné (version 1).
 2. Réponse non nominative : le nom du candidat sert seulement à empêcher une seconde réponse ; il n'est jamais enregistré avec les réponses.
 3. Accès candidat par un QR d'évaluation propre à la formation (jeton distinct de ceux des demi-journées), affiché en salle par le formateur.
-4. Côté formateur : page « Évaluation » de la formation (QR, état ouvert ou clos, nombre de réponses), clôture, synthèse et réponses après clôture, suppression d'une réponse entière, export PDF (synthèse et fiches) et CSV.
+4. Côté formateur : page « Évaluation » de la formation (QR, état ouvert ou clos, nombre de réponses), ouverture (accord du formateur, 2026-12-26), clôture, synthèse et réponses après clôture, suppression d'une réponse entière, export PDF (synthèse et fiches) et CSV.
 5. Mention d'information propre à l'évaluation, sur la page du questionnaire.
 6. Purge : réponses et participations supprimées avec la formation, par la purge existante.
 7. Migration n° 4 du schéma, atteinte par les deux chemins (base neuve, base n° 3).
@@ -35,7 +35,7 @@ Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évalu
 ## Règles métier
 - Un candidat ne peut émarger qu'une seule fois par demi-journée.
 - Un candidat ne répond qu'une fois au questionnaire d'évaluation de sa formation ; sa réponse n'est pas modifiable.
-- L'évaluation est ouverte de l'heure de début de la dernière demi-journée jusqu'à la fin du dernier jour de la formation ; le formateur peut la clore plus tôt, définitivement.
+- L'évaluation est fermée tant que le formateur ne l'a pas ouverte ; il l'ouvre lui-même, à tout moment de la formation ; un candidat qui scanne le QR avant l'ouverture voit que l'évaluation est fermée ; elle se ferme à la fin du dernier jour de la formation (date de fin reportée : elle reste ouverte jusqu'à la fin du nouveau dernier jour) ; le formateur peut la clore plus tôt, définitivement (accord du formateur, 2026-12-26).
 - Le formateur ne voit le contenu des réponses qu'après la clôture, ni la liste de ceux qui ont répondu, à aucun moment (accord du formateur, 2026-12-25).
 - La présence est binaire : présent ou absent. Pas d'heure d'arrivée ou de départ.
 - Le QR code d'une demi-journée est valable 60 minutes à partir de l'heure de début de cette demi-journée, prolongées d'une tolérance configurable (0 à 30 minutes, 0 par défaut). Après ce délai, il n'est plus accepté.

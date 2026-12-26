@@ -533,3 +533,11 @@ Les entrées traitées par opus-architecte sont cochées ([x]) après mise à jo
 - [x] **Constat** (opus-architecte, R8a2, 2026-12-25, installation) : la trace de lancement du Mac (2026-12-25) montre un `.venv` en Python 3.14.4, alors que le README impose 3.13 (dépendances figées pour 3.13, règle « Un fichier de dépendances figées … est vérifié pour chaque plateforme d'installation que le README annonce »).
 - **Conséquence** : les mesures et la suite (3.13 dans le conteneur) ne valent pas pour l'installation réelle.
   - **Traité** (opus-architecte, R8a2) : signalé au formateur (`docs/evaluation.md` §10.2) : recréer le `.venv` en 3.13 avant M11. Pas de règle nouvelle.
+
+- [x] **Constat** (opus-architecte, EV0b, 2026-12-26, conception) : la règle d'ouverture de l'évaluation (Q58, acceptée dans le bloc « Oui aux recommandations » de Q56 à Q73) a été révisée par le formateur après EV1, EV2 et EV2b (« ouverture par moi ») ; à une question suivante (« Une évaluation close peut-elle être rouverte ? »), il a répondu « oui » sans que la conséquence sur l'anonymat promis par la mention lui ait été dite.
+- **Conséquence** : une migration de plus (n° 5), des tests d'EV1, EV2, EV2b et EV3 à reprendre (tâche EV1c) ; et une réponse qui, appliquée telle quelle, aurait rendu la mention d'information inexacte.
+  - **Traité** (opus-architecte, EV0b) : `docs/evaluation.md` §11 ; « oui » non appliqué, question Q77 qui explique le risque. Règle **L19** proposée ci-dessous.
+
+**Règle proposée par EV0b (2026-12-26), en attente de l'accord du formateur — non ajoutée :**
+
+- **L19** (section « Conventions de code », ou `docs/organisation.md`) : « Une question au formateur qui fixe un comportement dans le temps (ouverture, fermeture, délai) ou qui touche une garantie déjà promise (anonymat, mention, règle de sécurité) est posée à part, jamais dans une acceptation groupée, avec un exemple concret de ce qui se passera (« le dernier jour à 14 h, le questionnaire s'ouvre tout seul ») et, pour une garantie, la conséquence en mots simples. Une réponse qui contredit une règle acceptée n'est appliquée qu'après cette explication. → EV0b : Q58 révisée après trois tâches livrées ; « oui » à la réouverture sans le risque pour l'anonymat. »
