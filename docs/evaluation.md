@@ -680,3 +680,7 @@ Bilan : **36 tuées sur 38** (EV2 : 33 sur 34 ; EV7 : 3 sur 4) ; les deux surviv
 > **Contrôles avant de rendre** : suite complète `.venv/bin/python -m pytest -rs` (citer exécutés, réussis, sautés) ; mutations x1 à x5 du §8.5 et x6 (bandeau à `<=`), x7 (`id` ajouté aux fiches du PDF), sur copie hors dépôt vérifiée par `python -m pytest`, témoin d'abord, `-rfEs` : citer tuées et survivantes. Commit : `git add <tes fichiers>` puis `git commit -m "EV5 : exports PDF et CSV de l'évaluation (services)" -- <tes fichiers>`. Relecture : R8b.
 
 Suite de l'ordonnancement inchangée : **R8b** (EV2b, EV3, EV5), puis EV4 (Q74 réglée), EV6, R8c, H15b ∥ T13, LINT-4, R8 après M11.
+
+### 10.7 Accord du formateur sur R8a2 (2026-12-26)
+
+Réponse du formateur : « Oui pour tout ». Q76 : les libellés des niveaux 2 à 4 des critères A à J sont « Pas satisfaisant », « Moyennement satisfaisant » et « Satisfaisant » (choix d'EV2 confirmé, `QUESTIONNAIRE_V1` inchangé). EV2b accordée. Lancement d'EV3, EV5 et EV2b en parallèle (consignes du §10.6).
