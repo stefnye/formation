@@ -34,6 +34,7 @@
       <label><input type="radio" name="{{ question.code }}" value="{{ choix.valeur }}"{% if valeur == choix.valeur %} checked{% endif %}> {{ choix.libelle }}</label>
       {% endfor %}
     </div>
+    <button type="button" data-effacer hidden>Effacer</button>
     {% if erreurs.get(question.code) %}<p class="message-erreur" role="alert">{{ erreurs[question.code] }}</p>{% endif %}
   </fieldset>
   {% else %}
@@ -50,3 +51,4 @@
 </form>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="/static/js/evaluation.js" defer></script>{% endblock %}

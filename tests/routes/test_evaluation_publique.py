@@ -39,6 +39,9 @@ JETON_INCONNU = "Zz9" + "k" * 30 + "_-" + "Q" * 8  # 43 caractères URL-safe, ab
 LIBELLE_PREMIER = "TESTNOM-CANDIDAT P."
 LIBELLE_SECOND = "AUTRENOM-CANDIDAT A."
 GABARIT = Path(__file__).parents[2] / "app" / "templates" / "evaluation" / "questionnaire.html"
+SCRIPT = Path(__file__).parents[2] / "app" / "static" / "js" / "evaluation.js"
+BALISE_SCRIPT_ATTENDUE = '<script src="/static/js/evaluation.js" defer></script>'
+QUESTIONS_A_CHOIX = [q for q in QUESTIONS if q.choix]
 REPONSE_COMPLETE = {
     "suite": "oui",
     "suite_precision": PRECISION_TEST,
@@ -84,6 +87,11 @@ def controler_entetes(reponse):
     assert "set-cookie" not in reponse.headers
 
 
+def verifier_un_seul_script(page: str):
+    assert len(re.findall(r"<script\b", page, re.I)) == 1
+    assert page.count(BALISE_SCRIPT_ATTENDUE) == 1
+
+
 def poster_paires(ev, paires):
     return ev.client.post(
         f"/ev/{ev.jeton}",
@@ -100,7 +108,7 @@ def test_parcours_complet(ev, connexion, caplog):
     page = ev.get()
     assert page.status_code == 200
     controler_entetes(page)
-    assert "<script" not in page.text
+    verifier_un_seul_script(page.text)
     assert page.text.index("Ce questionnaire est facultatif") < page.text.index("<form")
     assert "Je suis :" in page.text and LIBELLE_PREMIER in page.text and LIBELLE_SECOND in page.text
     assert page.text.index(LIBELLE_SECOND) < page.text.index(LIBELLE_PREMIER)  # tri des listes publiques
@@ -166,6 +174,44 @@ def test_noms_echappes_et_formation_sans_candidat(ev, connexion):
     jeton = evaluations.lire_par_formation(connexion, autre.id).jeton
     vide = ev.get(jeton=jeton)
     assert vide.status_code == 200 and "Aucun candidat" in vide.text and "<form" not in vide.text
+
+
+# --- Bouton « Effacer » (Q80) ---------------------------------------------------------------------
+
+
+def test_un_bouton_effacer_masque_par_question_a_choix(ev):
+    page = ev.get().text
+    groupes = re.findall(r"<fieldset[^>]*>(.*?)</fieldset>", page, re.S)
+    assert QUESTIONS_A_CHOIX and len(groupes) == len(QUESTIONS_A_CHOIX) + 1
+    identite, questions = groupes[0], groupes[1:]
+    assert 'name="candidat"' in identite and "<button" not in identite
+    for question, groupe in zip(QUESTIONS_A_CHOIX, questions, strict=True):
+        assert f'name="{question.code}"' in groupe
+        (attributs,) = re.findall(r"<button\b([^>]*)>Effacer</button>", groupe)
+        assert set(attributs.split()) == {'type="button"', "data-effacer", "hidden"}
+    assert page.count("data-effacer") == len(QUESTIONS_A_CHOIX)
+
+
+def test_script_effacer_servi_et_coherent_avec_la_csp(ev):
+    page = ev.get()
+    directives = [d.strip() for d in page.headers["content-security-policy"].split(";")]
+    (script_src,) = [d for d in directives if d.startswith("script-src")]
+    assert script_src == "script-src 'self'"
+    assert "unsafe-inline" not in page.headers["content-security-policy"]
+    assert "unsafe-eval" not in page.headers["content-security-policy"]
+    verifier_un_seul_script(page.text)
+    script = ev.client.get("/static/js/evaluation.js")
+    assert script.status_code in (200, 304) and "javascript" in script.headers["content-type"]
+    assert script.content == SCRIPT.read_bytes()
+
+
+def test_envoi_sans_aucune_question_a_choix_accepte(ev, connexion):
+    """Sans JavaScript (ou après « Effacer » partout), aucun champ de question à choix n'est envoyé."""
+    envoi = ev.poster(ev.d.premier.id, ev.champ(), remarques=REMARQUE_TEST)
+    assert envoi.status_code == 303
+    (reponse,) = evaluations.lister_reponses(connexion, ev.d.formation.id)
+    assert reponse.remarques == REMARQUE_TEST
+    assert all(getattr(reponse, question.code) is None for question in QUESTIONS_A_CHOIX)
 
 
 # --- Ouverture et clôture (M43) -------------------------------------------------------------------
@@ -472,7 +518,8 @@ def test_texte_refuse_reaffiche_echappe_et_reponses_conservees(ev):
     )
     assert reponse.status_code == 400
     controler_entetes(reponse)
-    assert "&lt;script&gt;" in reponse.text and "<script" not in reponse.text
+    assert TEXTE_PIEGE_EVALUATION_TEST not in reponse.text and "&lt;script&gt;" in reponse.text
+    verifier_un_seul_script(reponse.text)
     assert contenu_zone(reponse.text, "remarques") == saisie
     assert contenu_zone(reponse.text, "suite_precision") == PRECISION_TEST
     assert valeurs_cochees(reponse.text) == {
