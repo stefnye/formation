@@ -1107,3 +1107,10 @@ Suite complète `.venv/bin/python -m pytest -rs` sur l'arbre : **3 761 exécuté
 - **Q81** (posée à part) : « « Terminée » + Clore » — recommandation suivie : après le dernier jour, une évaluation suspendue affiche « Terminée » avec seulement « Clore et voir les résultats » (« Reprendre » revient si la date de fin est reportée) ; jamais ouverte : « La période d'ouverture est passée », sans bouton. EV4b complète (boutons et retrait de l'alias).
 - **EV4b, H15b, T13** : lancement accordé, en parallèle.
 - **Deux précisions de règles** (routes GET à état ; pages à états) : acceptées, ajoutées à `CLAUDE.md`.
+
+### 16.11 Tâches correctives de fin de sprint (accord du formateur, 2026-12-26)
+
+- **C1** (haiku-assistant) : D-T13-1, `overflow-wrap: anywhere` sur les textes libres de la synthèse (`app/static/css/style.css`), retrait du `xfail(strict=True)` de `test_synthese_320px_avec_une_adresse_web_en_remarque` (`tests/e2e/test_evaluation_navigateur.py`).
+- **H15c** (haiku-assistant) : README, tableau 6.10 rejoué pour les états d'après le dernier jour (EV4b, 2154800), et lignes manquantes (403 du jeton de formulaire formateur, 409 export CSV avant clôture), chacune rejouée.
+- **G3** (opus-architecte) : garde des actions de formulaire rendue aussi dans les états « suspendue » et « non ouverte » (entrée EV4b de `docs/blocages.md`), contrôle positif par état.
+- Puis LINT-4 (haiku-lint), puis relecture R8d (opus-architecte : EV4b, H15b, T13, C1, H15c, G3).
