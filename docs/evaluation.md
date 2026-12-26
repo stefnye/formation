@@ -914,3 +914,46 @@ Ordonnancement révisé : **Q79, Q80** → **EV1d** (si Q79 suit la recommandati
 - **G2** : accordée, lancée en parallèle d'EV1d (fichier disjoint).
 - **Précisions de règles** (copies de mutation par `git archive` ; statut de chaque garde de routes) : acceptées, ajoutées à `CLAUDE.md`.
 - Ordre : EV1d ∥ G2, puis EV4 ∥ EV3b (fichiers à vérifier disjoints au lancement), puis EV6, puis R8c.
+
+## 14. Arbitrage du blocage EV3b : garde des scripts (opus-architecte, 2026-12-26, code de 2af3122)
+
+### 14.1 Décision
+
+- **Chemin : `app/static/js/evaluation.js`** (et non `app/static/evaluation.js` de la fiche 13.5). Pourquoi : `tests/securite/test_gabarits_formulaires.py` (`BLOC_SCRIPTS_AUTORISE`) n'admet que `/static/js/<nom>.js` ; c'est ma fiche qui était fausse.
+- **Brouillons de l'agent relus et acceptés tels quels** (`questionnaire.html`, `evaluation.js` de la proposition hors dépôt). Pourquoi : le script n'emploie que `querySelectorAll`, `closest`, `hidden`, `addEventListener`, `checked` ; ni `eval`, ni `innerHTML`, ni réseau, ni stockage ; aucun gestionnaire en ligne ; le bouton est `type="button"`, `hidden` (la feuille de style force `[hidden] { display: none !important }`), sans `name` (jamais envoyé), absent du groupe « Je suis : » ; sans JavaScript la page est celle d'avant.
+- **Garde appliquée par Opus** dans `tests/securite/test_gabarits_scripts.py` (test de sécurité), forme renforcée par rapport à la proposition. Pourquoi : la proposition ajoutait un test qui échoue tant que le script n'existe pas (la garde doit passer sur le dépôt actuel comme après EV3b) et ne contrôlait que ce seul nouveau script.
+
+### 14.2 Garde (`tests/securite/test_gabarits_scripts.py`)
+
+1. `SOURCES_PAR_GABARIT = {"evaluation/questionnaire.html": SOURCE_EVALUATION}` : une seule source admise par gabarit, `signature.js` partout ailleurs ; `fautes_gabarit(contenu, autorisee)` ; `source_autorisee(gabarit)` par chemin relatif (pas par nom de fichier). `test_gabarits_trouves` affirme que chaque clé existe (correspondance périmée refusée).
+2. `scripts_statiques(dossier)` : tout fichier `.js` ou `.mjs` sous `app/static/`, sous-dossiers compris, extension sans égard à la casse ; `test_scripts_sans_api_dangereuse_ni_reseau` applique les interdits JavaScript existants à **chacun** (le nouveau script est contrôlé sans être nommé ; un script posé hors de `js/` aussi).
+3. `sources_non_controlees(contenu, scripts)` et `test_toute_source_chargee_est_un_script_controle` : toute source chargée par un gabarit est un fichier de `scripts_statiques` (préfixe `/static/` exigé : une source relative à la page est refusée même si le nom coïncide).
+4. Témoins dans `test_detecteurs`, un par branche : `evaluation.js` admis sur le questionnaire, refusé ailleurs ; `signature.js` et une autre source refusés sur le questionnaire ; script en ligne et `onclick` refusés sur le questionnaire ; source absente, externe, relative refusées, chemin `..` résolu admis ; parcours d'un dossier temporaire (sous-dossier, `.JS`, `.mjs`, `.css`, `.js.txt`, dossier nommé `i.js`).
+
+### 14.3 Mutations (copie `git archive 2af3122` + garde, avec et sans les brouillons, hors dépôt ; `python -m pytest -rfEs` ; `app.__file__` contrôlé par un test passé à la même commande ; témoin d'abord)
+
+Témoins : sans brouillons 162 passés (garde + `test_gabarits_formulaires.py`) ; avec brouillons 164 passés, 0 sauté ; `tests/securite/` complet avec brouillons : 1010 passés. **17 mutations, 17 tuées, toutes par une assertion** (message lu) :
+
+| Mutation | Tuée par |
+|---|---|
+| g1 `autorisee` ignoré | `test_detecteurs`, `…gabarits[evaluation/questionnaire.html]` |
+| g2 toutes les sources admises partout | `test_detecteurs` (« evaluation.js admis hors du questionnaire ») |
+| g3 test des gabarits sans correspondance | `…gabarits[evaluation/questionnaire.html]` |
+| g4 clé par nom de fichier seul | `test_gabarits_trouves` |
+| g5 scripts contrôlés = `signature.js` seul | `test_toute_source_chargee…[evaluation/questionnaire.html]` |
+| g6a/b/c parcours limité à `js/`, extension sensible à la casse, `rglob("*.js")` | `test_detecteurs` |
+| g7 existence non contrôlée ; g8 préfixe non contrôlé | `test_detecteurs` |
+| a1 `innerHTML`, a2 `fetch` dans `evaluation.js` | `test_scripts_sans_api…[js/evaluation.js]` |
+| a3 `onclick` sur le bouton ; a4 questionnaire chargeant `signature.js` ; a5 script en ligne | `…gabarits[evaluation/questionnaire.html]` (a5 aussi `test_gabarits_formulaires.py`) |
+| a6 `public/signer.html` chargeant `evaluation.js` | trois tests de `signer.html` |
+| a7 `app/static/evaluation_bis.js` avec `eval` | `test_scripts_sans_api…[evaluation_bis.js]` |
+
+Limite connue : g3 et g5 ne sont tuées qu'une fois le questionnaire chargeant `evaluation.js` (après EV3b) ; sur le dépôt actuel, aucun gabarit n'emploie encore la correspondance.
+
+### 14.4 Fiche révisée d'EV3b (sonnet-developpeur ; reprend là où elle s'est arrêtée)
+
+- **Fichiers (et seulement eux)** : `app/templates/evaluation/questionnaire.html` et `app/static/js/evaluation.js` (nouveau) : reprendre les brouillons de la proposition tels quels ; `tests/routes/test_evaluation_publique.py`. **Garde déjà faite : ne pas modifier `tests/securite/test_gabarits_scripts.py`** ; `tests/securite/test_gabarits_formulaires.py` à laisser passer sans modification (son échec actuel sur la route 51 vient d'EV4, entrée de `docs/blocages.md` d'EV4, pas d'EV3b).
+- **Tests** (`test_evaluation_publique.py`) : remplacer les deux `"<script" not in …` (parcours, ligne ~103 ; M40, ligne ~475) : la page, en GET comme en 400, contient exactement une balise `<script`, et c'est `<script src="/static/js/evaluation.js" defer></script>` ; pour M40, le texte piège brut est absent et sa forme échappée présente. Nombre de boutons `data-effacer` = nombre de questions à choix du modèle (`evaluation.QUESTIONS` dont `choix` est non vide, compté par le code, pas recopié), chacun `type="button"` et `hidden`, sans `name` ; aucun dans le groupe « Je suis : ». `GET /static/js/evaluation.js` : 200 (ou 304), type `javascript`, corps identique au fichier ; CSP `script-src 'self'`, sans `unsafe-inline` ni `unsafe-eval`. Sans JavaScript (test hors navigateur) : un POST sans aucun champ d'une question à choix est accepté comme avant.
+- **Mutations** (copie `git archive <ton commit>` hors dépôt, `python -m pytest -rfEs`, `app.__file__` relevé par la commande de test, témoin d'abord) : b1 script en ligne ; b2 bouton `type="submit"` ; b3 `hidden` retiré ; b4 bouton ajouté au groupe « Je suis : » ; b5 bouton avec `name` ; b6 questionnaire chargeant `signature.js` ; b7 `innerHTML` dans `evaluation.js` (doit être tuée par la garde) ; pour chaque tuée, le test et le message.
+- **Navigateur** : formulaire touché, lancer `python3 -m pytest -m navigateur` et citer exécutés et sautés ; le parcours « cocher, Effacer, envoyer » en navigateur réel est ajouté par T13 (`tests/e2e/test_evaluation_navigateur.py`), pas par EV3b.
+- **Contrôles avant de rendre** : suite complète `-rs` (exécutés, réussis, sautés) ; tout point hors liste dans `docs/blocages.md` avant modification ; commit `git add <tes fichiers>` puis `git commit -m "EV3b : bouton Effacer du questionnaire" -- <tes fichiers>`. Parallèle à EV4 (fichiers disjoints). Relecture : R8c.
