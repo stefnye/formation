@@ -327,6 +327,64 @@ Chaque feuille indique la date et l'heure d'édition (« édité le … à … (
 
 **Limites.** Un export ne peut pas dépasser 5 000 lignes, c'est-à-dire le nombre de candidats multiplié par le nombre de demi-journées. Au-delà, l'application affiche « Export trop volumineux : exportez les demi-journées une par une. ». Pour une formation sans demi-journée, elle affiche « Aucune demi-journée : rien à exporter. ». Si un autre export est déjà en cours et ne se termine pas dans les 30 secondes, elle affiche « Service momentanément occupé : réessayez dans un instant. ».
 
+### 6.10 Évaluation de la formation
+
+L'évaluation de la formation (questionnaire de satisfaction) se gère sur la page « Évaluation » de la formation : lien « Évaluation » depuis la page de la formation. Elle affiche l'état, la période d'ouverture, le nombre de réponses et les boutons utiles. Les candidats répondent sur leur téléphone, après avoir scanné le QR code d'évaluation ; un candidat sans téléphone remplit le formulaire papier habituel, que l'application ne saisit pas (le formulaire papier est gardé hors de l'application).
+
+**Ouvrir.** Cliquer sur « Ouvrir l'évaluation ». L'ouverture se fait à la main, du premier au dernier jour de la formation (dates de la formation, heure de Paris) : en dehors de cette période, l'application refuse et affiche « L'évaluation s'ouvre pendant la formation, du JJ/MM au JJ/MM. ». Le QR code d'évaluation s'affiche ensuite avec « Afficher le QR code ». Le projeter ou l'imprimer en salle ; les candidats le scannent.
+
+**Pendant l'ouverture.** La page affiche seulement le nombre de réponses. Elle n'affiche jamais le contenu des réponses ni qui a répondu.
+
+**Suspendre et reprendre.** « Suspendre » ferme l'accès au questionnaire sans rien montrer ; « Reprendre » le rouvre. Ces deux gestes peuvent se répéter autant de fois que voulu, tant que l'évaluation n'est pas close.
+
+**Régénérer le QR code.** Si l'adresse ou l'image du QR code a circulé hors de la salle, cliquer sur « Régénérer le QR ». L'ancien QR code ne fonctionne plus dès la régénération ; les réponses déjà reçues ne sont pas touchées.
+
+**Fermeture automatique.** L'évaluation se ferme d'elle-même à la fin du dernier jour de la formation (à minuit, heure de Paris). Si la date de fin est reportée pendant qu'elle est ouverte, elle reste ouverte jusqu'à la fin du nouveau dernier jour. Si la formation entière est reportée, les candidats la voient fermée jusqu'au nouveau premier jour, à 0 h (heure de Paris).
+
+**Clore et voir les résultats.** La clôture est **définitive** : plus aucune réponse n'est acceptée, l'évaluation ne peut plus être rouverte, et les résultats ne deviennent visibles qu'à ce moment. Cocher la case de confirmation, puis cliquer sur « Clore et voir les résultats ». Ce bouton est proposé pendant l'ouverture, pendant une suspension et après le dernier jour.
+
+**Après le dernier jour.** Une évaluation suspendue au-delà du dernier jour affiche l'état « Terminée », avec seulement le bouton « Clore et voir les résultats » (« Reprendre » n'est plus proposé). Une évaluation qui n'a jamais été ouverte affiche « La période d'ouverture est passée », sans bouton.
+
+**Après la clôture.** La page affiche :
+
+- la synthèse des réponses (répartition par question à choix, taux de satisfaction et moyenne indicative, textes libres triés par ordre alphabétique) ;
+- un bandeau « Peu de réponses : leurs auteurs peuvent être reconnus. Utilisez ces résultats avec discrétion. » quand il y a moins de 3 réponses ;
+- une fiche par réponse, sans date ni heure, avec le bouton « Supprimer cette réponse » (case de confirmation). Supprimer une réponse ne permet pas au candidat de répondre à nouveau ;
+- les boutons « Télécharger les résultats (PDF) » et « Télécharger les résultats (CSV) ». Au-delà de 200 réponses, les fichiers ne sont pas produits : la page affiche « Export impossible au-delà de 200 réponses : consultez les résultats sur la page « Évaluation ». ».
+
+**Côté candidat.** Le candidat scanne le QR code, choisit son nom dans la liste « Je suis : », répond aux questions (toutes sont facultatives ; au moins une réponse est demandée), puis envoie. Le bouton « Effacer », sous chaque question à choix, retire la réponse choisie. La page « Merci, votre réponse est enregistrée. » confirme l'envoi. Une seule réponse est acceptée par candidat, et elle ne peut pas être modifiée. Le candidat qui scanne pendant une suspension, après le dernier jour ou après la clôture voit « L'évaluation est fermée. Adressez-vous au formateur. ». Le QR code ne s'affiche qu'après la première ouverture de l'évaluation.
+
+**Tableau des messages de l'évaluation.** Chaque message est relevé dans le code. La colonne « Composant » indique ce qui répond : le middleware (dans l'ordre où l'application les ajoute, du plus extérieur au plus intérieur : journal d'accès, en-têtes de sécurité, limites de taille et de délai, contrôle d'hôte), la route de l'application, ou le gabarit. Le frontal Caddy ne répond pas aux pages de l'évaluation, sauf ses propres pages de repli (section 10.9).
+
+| Code | Texte exact | Condition | Composant qui répond | Que faire |
+|---|---|---|---|---|
+| 404 | Page introuvable. | Jeton absent : ancien QR code (régénéré) ou adresse mal recopiée. | Route publique (jeton non reconnu) | Scanner le QR code affiché à l'écran, ou demander au formateur l'adresse du moment. |
+| 403 | L'évaluation est fermée. Adressez-vous au formateur. | Évaluation suspendue, dépassée (après le dernier jour) ou close. | Route publique, gabarit `evaluation/fermee.html` | Adressez-vous au formateur, qui peut reprendre l'évaluation. |
+| 403 | Accès refusé. | Champ de sécurité du formulaire falsifié ou venant d'une autre page. | Route publique | Scanner à nouveau le QR code, puis renvoyer le formulaire. |
+| 403 | Accès refusé. Si le problème persiste, prévenez le formateur. | Envoi (POST) depuis une autre adresse que celle de l'application. | Middleware en-têtes (avant l'application) | Ouvrir l'adresse de `url_publique` (section 10.9). |
+| 400 | Adresse non reconnue : « Cette adresse ne correspond pas à celle de l'application d'émargement. » | Adresse de la page qui n'est ni celle de `url_publique`, ni une origine supplémentaire. | Middleware contrôle d'hôte (après l'en-tête Origin) | Section 10.9, « Adresse non reconnue ». |
+| 413 | Requête trop volumineuse. | Corps de plus de 512 Kio (un formulaire normal n'approche pas cette taille). | Middleware en-têtes (avant l'application) | Revenir à la page précédente et réessayer ; si cela revient, prévenir le formateur. |
+| 408 | Délai dépassé. « La demande n'est pas arrivée en entier à temps : rien n'a été enregistré. Revenez à la page précédente et réessayez, de préférence avec une meilleure connexion. » | Corps non reçu en 12 secondes. | Middleware en-têtes (avant l'application) | Réessayer, de préférence sur une meilleure connexion. |
+| 400 | Requête invalide. | Envoi sans champ de sécurité, avec deux noms choisis, ou de plus de 1 000 champs. | Route publique | Scanner à nouveau le QR code, puis renvoyer le formulaire. |
+| 400 | La page a expiré : vos réponses sont conservées, renvoyez le formulaire. | Page restée ouverte plus de 2 heures. | Route publique, gabarit du questionnaire (réponses conservées) | Renvoyer le formulaire tel quel. |
+| 400 | Choisissez votre nom dans la liste | Aucun nom choisi, ou nom qui n'appartient pas à cette formation. | Route publique, gabarit du questionnaire (réponses conservées) | Choisir son nom sous « Je suis : », puis renvoyer. |
+| 400 | Répondez à au moins une question avant d'envoyer. | Aucune réponse. | Validation (`evaluation.py`), affichée par la route publique | Répondre à au moins une question. |
+| 400 | Corrigez les réponses signalées ci-dessous puis renvoyez le formulaire. Sous la question : « Choisissez l'une des réponses proposées. », ou « Raccourcissez ce texte : 500 ou 2 000 caractères au plus. ». | Réponse hors des choix proposés, ou texte trop long. | Validation (`evaluation.py`), affichée par la route publique | Corriger la question signalée ; les réponses déjà saisies sont conservées. |
+| 409 | Vous avez déjà répondu à cette évaluation : rien de plus n'a été enregistré. Si ce n'est pas vous, prévenez le formateur. | Ce candidat a déjà répondu. | Route publique, gabarit `evaluation/deja_repondu.html` | Rien à faire : la réponse précédente est conservée et ne se modifie pas. |
+| 409 | L'évaluation s'ouvre pendant la formation, du JJ/MM au JJ/MM. | « Ouvrir » ou « Reprendre » avant le premier jour ou après le dernier. | Route formateur (ouverture) | Ouvrir pendant les dates de la formation ; vérifier ces dates si elles sont fausses. |
+| 409 | L'évaluation est close : elle ne peut plus être rouverte. | « Ouvrir », « Reprendre » ou « Suspendre » après la clôture. | Route formateur (ouverture, suspension) | Rien à faire : la clôture est définitive. |
+| 409 | L'évaluation est close : le QR code ne se régénère plus. | « Régénérer le QR » après la clôture. | Route formateur (QR code) | Rien à faire : l'ancien QR code ne reçoit plus de réponse. |
+| 409 | Aucune évaluation à clore. | « Clore » pour une formation sans évaluation. | Route formateur (clôture) | Ouvrir d'abord l'évaluation si elle doit servir. |
+| 400 | Cochez la case pour confirmer la clôture. | Clôture sans case cochée. | Route formateur (clôture) | Cocher la case, puis « Clore et voir les résultats ». |
+| 400 | Cochez la case pour confirmer la suppression. | « Supprimer cette réponse » sans case cochée. | Route formateur (suppression) | Cocher la case, puis « Supprimer cette réponse ». |
+| 409 | Les réponses ne se suppriment qu'après la clôture. | Suppression d'une réponse avant la clôture. | Route formateur (suppression) | Clore d'abord : les réponses ne sont visibles qu'après la clôture. |
+| 409 | Les résultats ne s'exportent qu'après la clôture de l'évaluation. | Export PDF ou CSV avant la clôture. | Route formateur (exports) | Clore d'abord, puis exporter. |
+| 409 | Export impossible au-delà de 200 réponses : consultez les résultats sur la page « Évaluation ». | Plus de 200 réponses (PDF et CSV). | Route formateur (exports) | Consulter les résultats sur la page « Évaluation ». |
+| 503 | Service momentanément occupé : réessayez dans un instant. | Un autre export (émargement ou évaluation) n'a pas fini dans les 30 secondes. | Route formateur (exports, sémaphore commun) | Réessayer dans un instant. |
+| 404 | Page introuvable. | QR code demandé avant la première ouverture de l'évaluation. | Route formateur (QR code) | Ouvrir l'évaluation (« Ouvrir l'évaluation »), puis afficher le QR code. |
+
+Ordre des contrôles pour un envoi (POST) : le contrôle de l'en-tête Origin (403) passe avant la taille (413) et le délai (408), puis viennent le contrôle d'hôte (400) et l'application. Un envoi qui cumule une adresse et une origine étrangères reçoit donc le 403.
+
 ---
 
 ## 7. Lancer l'application
@@ -454,7 +512,7 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
 - Durée de conservation : 5 ans après la fin de la formation. La purge est faite par l'application elle-même, sans action du formateur :
   - elle a lieu au démarrage de l'application, puis chaque jour : l'application vérifie chaque heure, et la purge se fait au premier contrôle après minuit (heure de Paris) ;
   - une formation est supprimée le premier jour où sa date de fin a plus de 5 ans. Exemple : une formation finie le 28 février 2023 est supprimée le 1er mars 2028 ;
-  - avec elle sont supprimées ses demi-journées, ses QR codes, ses candidats, ses émargements et leurs signatures, ainsi que les sessions de signature assistée rattachées à ses demi-journées ; les sessions expirées et les tentatives de connexion de plus de 24 h sont aussi supprimées ;
+  - avec elle sont supprimées ses demi-journées, ses QR codes, ses candidats, ses émargements et leurs signatures, ainsi que les sessions de signature assistée rattachées à ses demi-journées, et son évaluation (participations et réponses) ; les sessions expirées et les tentatives de connexion de plus de 24 h sont aussi supprimées ;
   - les données supprimées sont effacées du fichier de la base, et non seulement retirées de l'écran. Si la base est occupée au moment de l'effacement, l'opération est reprise au contrôle suivant, et le journal l'indique ;
   - les paramètres, le logo, le cachet et le compte du formateur ne sont pas supprimés (ils peuvent être supprimés depuis les paramètres) ;
   - aucun réglage ne désactive ni ne retarde la purge ;
@@ -469,6 +527,17 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
   > Vos données personnelles : votre formateur, responsable du traitement, enregistre votre nom, votre prénom, votre signature, la date et l'heure de signature, votre présence et le mode d'émargement (QR code ou signature assistée). Ces éléments servent uniquement à justifier votre présence à la formation, y compris, le cas échéant, auprès de son financeur. Ils sont conservés 5 ans après la fin de la formation, puis supprimés. Pour demander à y accéder, à les faire rectifier ou effacer, ou à en limiter l'usage, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
 
 - Registre des traitements : y reporter les données ci-dessus, la durée de 5 ans et sa justification, ainsi que le texte de la mention ci-dessus. Y reporter aussi l'identité affichée aux candidats (nom du formateur et organisme, section 6.8) et le contact pour les données personnelles. Le logo, le cachet, le numéro de déclaration d'activité et le contact sont des données du responsable de traitement : ils ne sont pas purgés avec les formations et peuvent être supprimés depuis les paramètres. **La base légale est à choisir par le formateur** : elle n'est pas nommée dans la mention. Y mentionner aussi les empreintes techniques de connexion (adresse IP et identifiant, sous forme HMAC, conservées 24 h) et le nom du formateur figurant sur les feuilles. Y indiquer aussi la durée des copies : sauvegardes de l'hébergeur, données effacées des sauvegardes au plus tard 30 jours après leur suppression ; copie faite avant une mise à jour, supprimée dès que la nouvelle version fonctionne ; feuilles PDF, supprimées au plus tard à la date de suppression de leur formation.
+- Évaluation de la formation (rubrique « Évaluation » du registre des traitements) :
+  - finalité : évaluer la satisfaction des participants pour améliorer la formation et, le cas échéant, en justifier auprès d'un financeur ou d'un certificateur qualité ;
+  - catégories : la participation (le fait qu'un candidat a répondu) et les réponses au questionnaire, dont les textes libres ; la mention demande de ne pas y écrire de données personnelles, mais un texte libre peut en contenir malgré tout (nom d'un tiers, situation personnelle) ;
+  - non-rattachement : les réponses ne sont pas rattachées au nom du candidat ; le nom ne sert qu'à empêcher une seconde réponse, et la participation est enregistrée à part. Ce n'est pas un anonymat au sens du RGPD : dans un petit groupe, un texte ou une précision peut désigner son auteur ;
+  - durée : 5 ans après la fin de la formation, puis suppression automatique avec la formation (participations et réponses) ;
+  - destinataires : le formateur seul. Les PDF et CSV exportés sont des copies hors de l'application (voir « Rappel du registre ») ;
+  - base légale : à choisir par le formateur (voir `docs/evaluation.md`, §3.3).
+  - texte de la mention affichée en tête du questionnaire :
+
+  > Ce questionnaire est facultatif. Votre formateur, responsable du traitement, l'utilise pour évaluer et améliorer la formation et, le cas échéant, en rendre compte à son financeur ou à son certificateur qualité. Votre nom sert uniquement à vérifier que vous ne répondez qu'une fois : il n'est pas enregistré avec vos réponses, qui ne peuvent donc pas vous être restituées ni être modifiées après envoi. N'indiquez pas dans les zones de texte d'informations personnelles vous concernant ou concernant d'autres personnes. Les réponses sont conservées 5 ans après la fin de la formation, puis supprimées. Pour toute question ou pour exercer vos droits, adressez-vous au formateur. Vous pouvez aussi adresser une réclamation à la CNIL (cnil.fr).
+
 - Police des feuilles PDF : DejaVu Sans 2.37, fournie dans `app/polices/DejaVuSans.ttf`, avec sa licence dans `app/polices/LICENCE-DejaVu.txt` (licence libre : Bitstream Vera, DejaVu en domaine public). Elle couvre les lettres accentuées et les noms étrangers (par exemple « Łukasz »). Rien à installer.
 - Le dossier `data/` contient la base de données : limiter son accès et ne pas le partager. L'application le crée en droits 700 et ramène le fichier de base en 600.
 - Rappel du registre, pour chaque copie ou trace (hors code) :
@@ -477,6 +546,7 @@ Les secrets utilisés sont factices, aléatoires et jamais écrits dans le dép�
   - journaux et sauvegardes de l'hébergeur : durée à reporter d'après le contrat ; sauvegardes gardées 30 jours au plus ;
   - cookie d'appareil `__Host-appareil` : seul le SHA-256 du jeton est gardé en base, pendant 90 jours ;
   - copies hors application : feuilles PDF (supprimées au plus tard à la date de suppression de la formation), copies de `data/` ou du volume (30 jours au plus, section 10.11), copie avant mise à jour (supprimée dès que la nouvelle version fonctionne, section 11).
+  - résultats d'évaluation exportés (PDF et CSV, section 6.10) : copies hors application, supprimées au plus tard à la date de suppression automatique de la formation ; la purge de l'application ne les supprime pas.
 - Les PDF téléchargés (section 6.9) sont des copies hors de l'application : la purge automatique ne les supprime pas. Les ranger dans un seul dossier, hors des dossiers partagés ou synchronisés avec un espace public, et supprimer les feuilles d'une formation au plus tard à sa date de suppression automatique (affichée sur la page de la formation).
 - Copies que la purge n'atteint pas :
   - L'application ne fait elle-même aucune sauvegarde (version 1).
@@ -643,6 +713,8 @@ Avant de lancer une nouvelle version qui modifie la base :
 2. Copier le dossier `data/` dans un autre dossier. Il contient `emargement.sqlite3` et, s'ils existent, les fichiers `emargement.sqlite3-wal` et `emargement.sqlite3-shm` : la base est ouverte en mode WAL, il faut donc copier le dossier entier alors que l'application est arrêtée.
 3. Lancer la nouvelle version. La mise à jour de la base est automatique. Si elle échoue, la base reste dans son état précédent.
 
+Une version qui passe la base au schéma n° 5 (évaluation de la formation) demande cette copie avant son premier lancement, que la base soit en schéma n° 3 ou n° 4. Une version antérieure refuse ensuite la base, avec le message « La base est en version 5, plus récente que l'application (4). » : pour revenir en arrière, arrêter l'application, remettre la copie à la place de `data/`, puis relancer la version antérieure.
+
 La copie contient des données personnelles : la supprimer dès que la nouvelle version fonctionne (section 9).
 
 L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes de l'hébergeur sont gardées 30 jours au plus (sections 9 et 10).
@@ -654,6 +726,8 @@ L'application ne fait aucune sauvegarde (version 1). En ligne, les sauvegardes d
 3. Lancer : `docker compose up -d --build`.
 4. Vérifier : `docker compose ps -a` affiche `application` « healthy ».
 5. Supprimer la copie du volume dès que la nouvelle version fonctionne, et au plus tard 30 jours après sa création (section 9).
+
+Pour une version qui passe la base au schéma n° 5, la sauvegarde de l'étape 1 sert de copie avant lancement : la garder jusqu'à ce que la nouvelle version fonctionne, comme il est dit à la section 11.1.
 
 Ne pas utiliser `docker compose down -v` pendant une mise à jour (section 10.3).
 
