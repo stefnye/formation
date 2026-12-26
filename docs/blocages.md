@@ -244,3 +244,12 @@ Format d'une entrée :
 - **Choix provisoire, à confirmer** : alias gardé, commenté (écart à « rien d'autre », une ligne) ; `test_exports.py` non touché.
 - **Question précise** : garder l'alias, ou remplacer les quatre `_SEMAPHORE` de `test_exports.py` par `SEMAPHORE_EXPORT` et retirer l'alias ?
 - **Résolu par** : Opus (R8c, 2026-12-26, sur b3e78eb). Résolu par Opus : alias **retiré**. Les quatre occurrences de `tests/routes/test_exports.py` sont remplacées par `exports.SEMAPHORE_EXPORT` (Opus, R8c) ; la ligne `_SEMAPHORE = SEMAPHORE_EXPORT` de `app/routes/exports.py` est retirée par **sonnet-developpeur dans EV4b** (`docs/evaluation.md` §16.5), Opus ne modifiant pas `app/`. Aucun test d'identité : après le retrait, il n'y a plus qu'un nom. Pourquoi : deux noms pour un sémaphore de sécurité (M28) invitent à les désaligner ; mutation s2 (l'émargement passe par un `_SEMAPHORE` distinct) tuée par `test_semaphore_tenu_503_sans_lecture_ni_construction`, s1 (alias distinct mais inemployé) survit : l'alias est du code mort. L'agent a eu raison de signaler l'écart ; il devait l'écrire avant le renommage, ce qu'il a fait.
+
+## EV4b — garde des actions de formulaire : états « non ouverte » et « suspendue » non rendus (2026-12-26)
+
+- **Tâche** : EV4b (`docs/evaluation.md` §16.5), point hors liste, non bloquant. Fichier `tests/securite/test_gabarits_formulaires.py` **non modifié** ; signalé avant toute modification.
+- **Agent** : sonnet-developpeur (EV4b).
+- **Constat** : la règle « Une garde qui rend des pages à états … » demande chaque état qui affiche des formulaires différents. La garde rend la page 49 ouverte et close seulement ; le formulaire `…/evaluation/ouvrir` (états « non ouverte » et « suspendue ») n'y est pas contrôlé. Écart antérieur à EV4b : les états ajoutés ou modifiés par EV4b (« Terminée » : « Clore » seul, déjà contrôlé ; période passée : aucun formulaire) n'ajoutent aucune action.
+- **Essais** : (1) relevé des gardes (`grep -rn "outils.routes\|routes_f\|ids_existants" tests/`) ; (2) lecture de la garde : deux passages, ouverte puis close. L'action exacte `/ouvrir` de l'état suspendu est affirmée par `tests/routes/test_evaluation_formateur.py`.
+- **Erreur exacte** : aucune (suite verte), c'est un manque de couverture de la garde.
+- **Question précise** : faut-il ajouter à la garde un passage « suspendue » avec le contrôle positif de `…/evaluation/ouvrir` (test de sécurité : opus-architecte) ?

@@ -56,23 +56,26 @@ def _jour_mois(date_iso: str) -> str:
 
 
 def _etat(evaluation_lue: evaluations.Evaluation | None, formation: formations.Formation) -> str:
-    """`non_ouverte`, `suspendue`, `ouverte`, `a_venir` (ouverte avant le premier jour), `terminee` ou `close`.
+    """`non_ouverte`, `periode_passee` (jamais ouverte, après le dernier jour), `suspendue`, `ouverte`, `a_venir`
+    (ouverte avant le premier jour), `terminee` (non close, après le dernier jour) ou `close`.
 
-    La fenêtre est celle de `fenetre.evaluation_ouverte`, seule définition ; hors d'elle, la date du jour à Paris ne
-    sert qu'à dire de quel côté (avant le premier jour ou après le dernier).
+    La fenêtre est celle de `fenetre.evaluation_ouverte`, seule définition de l'état « ouverte » ; la date du jour à
+    Paris ne sert qu'à dire de quel côté de la période on est (Q81). Rien n'est enregistré : une date de fin reportée
+    fait revenir les états d'avant la fin.
     """
-    if evaluation_lue is None:
-        return "non_ouverte"
-    if evaluation_lue.close_le is not None:
+    if evaluation_lue is not None and evaluation_lue.close_le is not None:
         return "close"
+    maintenant = horloge.maintenant()
+    periode_passee = maintenant.astimezone(horloge.FUSEAU).date() > date.fromisoformat(formation.date_fin)
+    if evaluation_lue is None:
+        return "periode_passee" if periode_passee else "non_ouverte"
+    if periode_passee:
+        return "terminee"
     if not evaluation_lue.ouverte:
         return "suspendue"
-    maintenant = horloge.maintenant()
     if fenetre.evaluation_ouverte(evaluation_lue, formation, maintenant):
         return "ouverte"
-    if maintenant.astimezone(horloge.FUSEAU).date() < date.fromisoformat(formation.date_debut):
-        return "a_venir"
-    return "terminee"
+    return "a_venir"
 
 
 def _fiche(reponse: evaluations.ReponseEnregistree) -> list[tuple[str, str]]:

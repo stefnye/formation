@@ -6,7 +6,7 @@
 {% if erreur %}<div class="message-erreur" role="alert"><p>{{ erreur }}</p></div>{% endif %}
 
 <p><strong>État :
-{% if etat == "non_ouverte" %}Non ouverte
+{% if etat in ("non_ouverte", "periode_passee") %}Non ouverte
 {% elif etat == "suspendue" %}Suspendue
 {% elif etat == "ouverte" %}Ouverte
 {% elif etat == "a_venir" %}Ouverte, accessible aux candidats à partir du {{ debut }}
@@ -14,6 +14,7 @@
 {% else %}Close
 {% endif %}</strong></p>
 <p>Période d'ouverture : du {{ debut }} au {{ fin }}.</p>
+{% if etat == "periode_passee" %}<p>La période d'ouverture est passée : l'évaluation ne peut plus être ouverte.</p>{% endif %}
 {% if existe %}<p>Réponses reçues : {{ nombre }}</p>{% endif %}
 
 {% if existe and etat != "close" %}

@@ -40,6 +40,7 @@ MESSAGE_CLOSE = "L'évaluation est close : elle ne peut plus être rouverte."
 MESSAGE_HORS_PERIODE = "L'évaluation s'ouvre pendant la formation, du 11/01 au 12/01."
 CLORE = "Clore et voir les résultats"
 SUPPRIMER = "Supprimer cette réponse"
+MESSAGE_PERIODE_PASSEE = "La période d'ouverture est passée : l'évaluation ne peut plus être ouverte."
 # Aucun de ces textes ne doit paraître avant la clôture (M39) : textes libres et libellés des notes enregistrées.
 CONTENU = (REMARQUE_TEST, PRECISION_TEST, "Très satisfaisant", "Synthèse", "Fiche 1", "Taux de satisfaction")
 REPONSE = {
@@ -57,6 +58,10 @@ def principal(reponse) -> str:
 
 def boutons(reponse) -> list[str]:
     return [html.unescape(b) for b in re.findall(r"<button[^>]*>(.*?)</button>", principal(reponse), re.S)]
+
+
+def etat_affiche(reponse) -> str:
+    return " ".join(html.unescape(re.search(r"<strong>État :(.*?)</strong>", reponse.text, re.S).group(1)).split())
 
 
 def sans_contenu(reponse) -> None:
@@ -190,6 +195,76 @@ def test_terminee_sans_cloture_a_la_fin_du_dernier_jour(ev, instant, boutons_att
     sans_contenu(page)
 
 
+@pytest.mark.parametrize(
+    "instant, etat_attendu, boutons_attendus",
+    [
+        (AVANT_FORMATION, "Suspendue", ["Reprendre", CLORE]),
+        (FIN_FENETRE - SECONDE, "Suspendue", ["Reprendre", CLORE]),
+        (FIN_FENETRE, "Terminée", [CLORE]),
+    ],
+    ids=["veille-du-premier-jour", "dernier-jour-23h59m59", "lendemain-0h"],
+)
+def test_suspendue_devient_terminee_apres_le_dernier_jour(ev, instant, etat_attendu, boutons_attendus):
+    ev.ouvrir()
+    ev.repondre(ev.d.premier.id)
+    evaluations.suspendre(ev.connexion, ev.fid)
+    ev.reconnecter(instant)
+    page = ev.get()
+    assert boutons(page) == boutons_attendus
+    assert etat_affiche(page) == etat_attendu
+    assert (f'action="{ev.base}/ouvrir"' in page.text) == ("Reprendre" in boutons_attendus)
+    assert f'action="{ev.base}/clore"' in page.text
+    assert "Réponses reçues : 1" in texte(page)
+    sans_contenu(page)
+
+
+def test_terminee_apres_suspension_se_clot(ev):
+    ev.ouvrir()
+    ev.repondre(ev.d.premier.id)
+    evaluations.suspendre(ev.connexion, ev.fid)
+    ev.reconnecter(FIN_FENETRE)
+    assert ev.post("/clore", {"confirmation": "oui"}).status_code == 303
+    assert etat_affiche(ev.get()) == "Close"
+
+
+def test_date_fin_reportee_fait_revenir_reprendre(ev):
+    ev.ouvrir()
+    evaluations.suspendre(ev.connexion, ev.fid)
+    ev.reconnecter(FIN_FENETRE)
+    assert etat_affiche(ev.get()) == "Terminée"
+    deplacer_la_formation(ev, "2027-01-11", "2027-01-13")
+    page = ev.get()
+    assert etat_affiche(page) == "Suspendue"
+    assert boutons(page) == ["Reprendre", CLORE]
+    assert ev.post("/ouvrir").status_code == 303
+    assert etat_affiche(ev.get()) == "Ouverte"
+
+
+@pytest.mark.parametrize(
+    "instant, boutons_attendus",
+    [(AVANT_FORMATION, ["Ouvrir l'évaluation"]), (FIN_FENETRE - SECONDE, ["Ouvrir l'évaluation"]), (FIN_FENETRE, [])],
+    ids=["veille-du-premier-jour", "dernier-jour-23h59m59", "lendemain-0h"],
+)
+def test_jamais_ouverte_sans_bouton_apres_le_dernier_jour(ev, instant, boutons_attendus):
+    ev.reconnecter(instant)
+    page = ev.get()
+    assert page.status_code == 200
+    assert boutons(page) == boutons_attendus
+    assert etat_affiche(page) == "Non ouverte"
+    assert (MESSAGE_PERIODE_PASSEE in texte(page)) == (boutons_attendus == [])
+    assert (f'action="{ev.base}/' in page.text) == bool(boutons_attendus)  # aucun formulaire de l'évaluation
+    assert ev.etat()["evaluations"] == []
+
+
+def test_jamais_ouverte_date_fin_reportee_fait_revenir_ouvrir(ev):
+    ev.reconnecter(FIN_FENETRE)
+    assert boutons(ev.get()) == []
+    deplacer_la_formation(ev, "2027-01-11", "2027-01-13")
+    page = ev.get()
+    assert boutons(page) == ["Ouvrir l'évaluation"]
+    assert MESSAGE_PERIODE_PASSEE not in texte(page)
+
+
 def test_close_synthese_et_fiches_sans_bouton_d_ouverture(ev):
     ev.ouvrir()
     ev.repondre(ev.d.premier.id)
@@ -250,7 +325,7 @@ def test_ouvrir_hors_periode_409_et_rien_d_ecrit(ev, instant):
     reponse = ev.post("/ouvrir")
     assert reponse.status_code == 409
     assert MESSAGE_HORS_PERIODE in texte(reponse)
-    assert boutons(reponse) == ["Ouvrir l'évaluation"]
+    assert boutons(reponse) == (["Ouvrir l'évaluation"] if instant == AVANT_FORMATION else [])
     assert ev.etat() == avant and avant["evaluations"] == []
 
 

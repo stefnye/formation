@@ -31,7 +31,6 @@ routeur = APIRouter()
 
 ATTENTE_EXPORT_S = 30  # attente maximale du sémaphore (F14)
 SEMAPHORE_EXPORT = threading.BoundedSemaphore(1)  # un seul export à la fois (M28)
-_SEMAPHORE = SEMAPHORE_EXPORT  # ancien nom, encore employé par tests/routes/test_exports.py (docs/blocages.md, EV6)
 
 MESSAGE_AUCUNE_DEMI_JOURNEE = "Aucune demi-journée : rien à exporter."
 MESSAGE_TROP_VOLUMINEUX = "Export trop volumineux : exportez les demi-journées une par une."
