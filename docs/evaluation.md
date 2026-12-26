@@ -976,3 +976,7 @@ EV4 a commité pendant l'arbitrage (e373a63, fichiers identiques à la copie B p
 ### 15.3 Pour EV4
 
 `tests/securite/test_gabarits_formulaires.py` est fait : ne pas le modifier. `_evaluation_ouverte` reste dans `tests/test_main.py` pour ses propres tests ; la garde n'en dépend pas.
+
+### 15.9 Report d'EV3b vers T13 (session principale, 2026-12-26, EV3b = 85fae9b)
+
+La mutation « Effacer décoche tout le formulaire » n'est détectée que par l'essai jetable en navigateur. Le parcours permanent de T13 « cocher, Effacer, envoyer » vérifie que seules les cases du groupe du bouton sont décochées et que les autres réponses (dont « Je suis : ») restent cochées ; la mutation est rejouée sur ce parcours.
