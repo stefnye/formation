@@ -1101,3 +1101,9 @@ Ordonnancement : **Q81** (réponse du formateur) → **EV4b ∥ H15b ∥ T13** (
 ### 16.9 Nombres (état final : b3e78eb + R8c)
 
 Suite complète `.venv/bin/python -m pytest -rs` sur l'arbre : **3 761 exécutés, 3 748 réussis, 13 sautés, 0 échec** (sautés : Firefox et WebKit indisponibles, 12 ; Caddy et son image indisponibles, 1 ; aucun ne vise l'évaluation, Chromium a joué les tests navigateur). Les 13 sautés ne sont pas comptés comme verts. La garde des actions, rouge sur b3e78eb (blocage d'EV6), est verte.
+
+### 16.10 Réponses du formateur à R8c (2026-12-26)
+
+- **Q81** (posée à part) : « « Terminée » + Clore » — recommandation suivie : après le dernier jour, une évaluation suspendue affiche « Terminée » avec seulement « Clore et voir les résultats » (« Reprendre » revient si la date de fin est reportée) ; jamais ouverte : « La période d'ouverture est passée », sans bouton. EV4b complète (boutons et retrait de l'alias).
+- **EV4b, H15b, T13** : lancement accordé, en parallèle.
+- **Deux précisions de règles** (routes GET à état ; pages à états) : acceptées, ajoutées à `CLAUDE.md`.
