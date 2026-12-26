@@ -1,0 +1,52 @@
+{% extends "base_sans_navigation.html" %}
+{% block titre %}Évaluation de la formation{% endblock %}
+{% block contenu %}
+<h1>Évaluation de la formation</h1>
+{% include "_mention_evaluation.html" %}
+<h2>{{ formation.nom }}</h2>
+<p>Du {{ formation.date_debut | date_courte }} au {{ formation.date_fin | date_courte }}</p>
+{% if nom_formateur %}<p>Animé par : {{ nom_formateur }}</p>{% endif %}
+{% if organisme %}<p>{{ organisme }}</p>{% endif %}
+{% if not lignes %}
+<p class="message-info">Aucun candidat n'est inscrit à cette formation. Adressez-vous au formateur.</p>
+{% else %}
+{% if bandeau %}<p class="message-erreur" role="alert">{{ bandeau }}</p>{% endif %}
+<p>Toutes les questions sont facultatives ; répondez à au moins une.</p>
+<form method="post" action="/ev/{{ jeton }}" class="questionnaire">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset class="question">
+    <legend>Je suis :</legend>
+    {% for ligne in lignes %}
+    <label><input type="radio" name="candidat" value="{{ ligne.id }}" required{% if ligne.id == choisi %} checked{% endif %}> <span class="libelle-public">{{ ligne.libelle }}</span></label>
+    {% endfor %}
+  </fieldset>
+  {% for bloc in blocs %}
+  <h2 id="bloc-{{ loop.index }}">{{ bloc.titre }}</h2>
+  {% set numero = loop.index %}
+  {% for question in bloc.questions %}
+  {% set valeur = valeurs.get(question.code, "") %}
+  {% set sous_le_titre = question.libelle == bloc.titre %}
+  {% if question.choix %}
+  <fieldset class="question">
+    <legend>{% if question.lettre %}{{ question.lettre }}. {% endif %}{{ question.libelle }}</legend>
+    <div class="echelle">
+      {% for choix in question.choix %}
+      <label><input type="radio" name="{{ question.code }}" value="{{ choix.valeur }}"{% if valeur == choix.valeur %} checked{% endif %}> {{ choix.libelle }}</label>
+      {% endfor %}
+    </div>
+    {% if erreurs.get(question.code) %}<p class="message-erreur" role="alert">{{ erreurs[question.code] }}</p>{% endif %}
+  </fieldset>
+  {% else %}
+  <div class="question">
+    {% if not sous_le_titre %}<label for="champ-{{ question.code }}">{{ question.libelle }}</label>{% endif %}
+    <textarea id="champ-{{ question.code }}" name="{{ question.code }}" rows="4"{% if sous_le_titre %} aria-labelledby="bloc-{{ numero }}"{% endif %}>{{ "\n" }}{{ valeur }}</textarea>
+    <small>{{ question.longueur_max }} caractères au plus.</small>
+    {% if erreurs.get(question.code) %}<p class="message-erreur" role="alert">{{ erreurs[question.code] }}</p>{% endif %}
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% endfor %}
+  <button type="submit">Envoyer ma réponse</button>
+</form>
+{% endif %}
+{% endblock %}

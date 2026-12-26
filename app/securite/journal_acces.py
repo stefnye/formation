@@ -1,7 +1,8 @@
 """Journal d'accès applicatif (docs/conception.md 4.7, E21).
 
 Une ligne par requête : méthode, chemin masqué, statut, durée. Jamais l'IP, la chaîne de requête,
-les en-têtes ni le corps. Le jeton QR (`/e/{jeton}`) est un secret : masqué quelle que soit sa longueur.
+les en-têtes ni le corps. Le jeton QR (`/e/{jeton}`) et le jeton d'évaluation (`/ev/{jeton}`) sont des secrets :
+masqués quelle que soit leur longueur.
 
 Statut 499 (J1, convention « client parti avant la réponse ») : le client s'est déconnecté avant le début de la
 réponse. Sans lui, un flot de déconnexions remplirait le journal de faux 500 (ou 400 : FastAPI répond ainsi, dans le
@@ -35,6 +36,8 @@ def masquer_chemin(chemin: str) -> str:
     for i, segment in enumerate(segments):
         if i == 2 and segments[1] == "e" and segment:
             segments[i] = "***"  # jeton QR, même mal recopié, quelle que soit sa longueur
+        elif i == 2 and segments[1] == "ev" and segment:
+            segments[i] = "***"  # jeton d'évaluation, mêmes règles
         elif _SEGMENT_SECRET.fullmatch(segment):
             segments[i] = "***"
     masque = _CARACTERES_DE_CONTROLE.sub("?", "/".join(segments))

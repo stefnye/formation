@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import ClientDisconnect
 
 from app.main import create_app
-from app.modeles import jetons_qr
+from app.modeles import evaluations, jetons_qr
 from app.securite import journal_acces
 from app.securite.journal_acces import masquer_chemin
 from tests.conftest import IDENTIFIANT_TEST, MDP_INITIAL_TEST, URL_PUBLIQUE_TEST
@@ -35,6 +35,15 @@ assert len(J43) == 43
         ("/e/abc", "/e/***"),
         ("/e/", "/e/"),
         ("/e", "/e"),
+        (f"/ev/{J43}", "/ev/***"),
+        (f"/ev/{J43}/merci", "/ev/***/merci"),
+        (f"/ev/{J43[:42]}", "/ev/***"),
+        ("/ev/abc", "/ev/***"),
+        ("/ev/abc/merci", "/ev/***/merci"),
+        ("/ev/abc\nINFO faux 200", "/ev/***"),
+        ("/ev/", "/ev/"),
+        ("/ev", "/ev"),
+        ("/evx/abc", "/evx/abc"),
         ("/formateur/demi-journees/3/qr", "/formateur/demi-journees/3/qr"),
         ("/formateur/x/" + "a1_-" * 5, "/formateur/x/***"),
         ("/formateur/x/" + "a" * 19, "/formateur/x/" + "a" * 19),
@@ -110,6 +119,15 @@ def test_jeton_de_42_caracteres_masque_aussi(c, caplog):
     message = _lignes_acces(caplog)[0].getMessage()
     assert message.startswith("GET /e/*** 404 ")
     assert J43[:42] not in message
+
+
+def test_ligne_d_acces_masque_le_jeton_d_evaluation(c, caplog, connexion, donnees):
+    jeton = evaluations.preparer(connexion, donnees.formation.id).jeton
+    for chemin in (f"/ev/{jeton}?jeton={jeton}", f"/ev/{jeton}/merci", "/ev/abc"):
+        c.get(chemin)
+    messages = [r.getMessage() for r in _lignes_acces(caplog)]
+    assert [m.split()[1] for m in messages] == ["/ev/***", "/ev/***/merci", "/ev/***"]
+    assert all(jeton not in m and "abc" not in m and "?" not in m for m in messages)
 
 
 def test_chemin_formateur_inchange(c, caplog):

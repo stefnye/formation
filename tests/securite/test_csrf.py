@@ -296,3 +296,85 @@ def test_emargement_instant_naif_refuse():
     # témoin : le même instant avec fuseau est accepté, y compris hors UTC
     paris = MAINTENANT.astimezone(timezone(timedelta(hours=1)))
     assert _verif(_champ(), maintenant=paris) is csrf.Verification.VALIDE
+
+
+# --- jeton signé public de l'évaluation (D9) ---
+
+JETON_EVALUATION = "V" * 43
+EXPIRATION_EVALUATION = int((MAINTENANT + timedelta(hours=1)).timestamp())
+
+
+def _champ_evaluation(jeton=JETON_EVALUATION, expiration=EXPIRATION_EVALUATION, cle=CLE):
+    return csrf.champ_evaluation(cle, jeton, expiration)
+
+
+def _verif_evaluation(champ, jeton=JETON_EVALUATION, cle=CLE, maintenant=MAINTENANT):
+    return csrf.verifier_evaluation(cle, jeton, champ, maintenant)
+
+
+def test_evaluation_champ_valide_lie_au_jeton_et_a_la_cle():
+    champ = _champ_evaluation()
+    assert champ.startswith(f"{EXPIRATION_EVALUATION}.") and len(champ) == len(str(EXPIRATION_EVALUATION)) + 65
+    assert _verif_evaluation(champ) is csrf.Verification.VALIDE
+    assert _verif_evaluation(champ, jeton="W" * 43) is csrf.Verification.INVALIDE
+    assert _verif_evaluation(champ, cle=b"autre-cle-" * 4) is csrf.Verification.INVALIDE
+
+
+def test_evaluation_message_signe_exact():
+    bonne = csrf.empreinte_hmac(CLE, f"evaluation|{JETON_EVALUATION}|{EXPIRATION_EVALUATION}")
+    assert _champ_evaluation() == f"{EXPIRATION_EVALUATION}.{bonne}"
+    for contexte in ("emargement", "connexion"):
+        fausse = csrf.empreinte_hmac(CLE, f"{contexte}|{JETON_EVALUATION}|{EXPIRATION_EVALUATION}")
+        assert _verif_evaluation(f"{EXPIRATION_EVALUATION}.{fausse}") is csrf.Verification.INVALIDE
+
+
+def test_evaluation_et_emargement_non_interchangeables():
+    emargement = _champ(jeton=JETON_EVALUATION, expiration=EXPIRATION_EVALUATION)
+    assert _verif(emargement, jeton=JETON_EVALUATION) is csrf.Verification.VALIDE  # témoin
+    assert _verif_evaluation(emargement) is csrf.Verification.INVALIDE
+    assert _verif(_champ_evaluation(), jeton=JETON_EVALUATION) is csrf.Verification.INVALIDE
+    assert _verif_evaluation(csrf.champ_connexion(CLE, JETON_EVALUATION)) is csrf.Verification.INVALIDE
+    assert csrf.verifier_connexion(CLE, JETON_EVALUATION, _champ_evaluation()) is False
+
+
+def test_evaluation_expiration_modifiee_ou_expiree():
+    signature = _champ_evaluation().split(".")[1]
+    assert _verif_evaluation(f"{EXPIRATION_EVALUATION + 1}.{signature}") is csrf.Verification.INVALIDE
+    instant = int(MAINTENANT.timestamp())
+    assert _verif_evaluation(_champ_evaluation(expiration=instant)) is csrf.Verification.EXPIRE
+    assert _verif_evaluation(_champ_evaluation(expiration=instant + 1)) is csrf.Verification.VALIDE
+    assert _verif_evaluation(f"{instant - 10}." + "0" * 64) is csrf.Verification.INVALIDE  # jamais EXPIRE sans HMAC
+
+
+def test_evaluation_valeur_de_la_duree():
+    assert csrf.DUREE_CHAMP_EVALUATION == timedelta(hours=2)
+
+
+def test_evaluation_duree_reelle_sans_remplacement():
+    limite = int((MAINTENANT + timedelta(hours=2)).timestamp())
+    assert _verif_evaluation(_champ_evaluation(expiration=limite)) is csrf.Verification.VALIDE
+    assert _verif_evaluation(_champ_evaluation(expiration=limite + 1)) is csrf.Verification.INVALIDE
+
+
+@pytest.mark.parametrize(
+    "transformation",
+    [
+        lambda c: c + " ",
+        lambda c: " " + c,
+        lambda c: c + "\n",
+        lambda c: c.upper(),
+        lambda c: c.replace(".", ""),
+        lambda c: c[:-1],
+        lambda c: "123456789." + c.split(".")[1],
+        lambda c: "",
+    ],
+)
+def test_evaluation_format_altere(transformation):
+    assert _verif_evaluation(transformation(_champ_evaluation())) is csrf.Verification.INVALIDE
+
+
+def test_evaluation_champ_absent_et_instant_naif():
+    assert _verif_evaluation(None) is csrf.Verification.INVALIDE
+    assert _verif_evaluation(12345) is csrf.Verification.INVALIDE
+    with pytest.raises(ValueError):
+        _verif_evaluation("faux", maintenant=MAINTENANT.replace(tzinfo=None))

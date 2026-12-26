@@ -5,6 +5,8 @@
    + champ = HMAC(clé, contexte | valeur du cookie).
 3. Jeton signé public sans cookie, pour `/e/…` (E8) : champ = « expiration.HMAC(clé, emargement | jeton QR |
    candidat | expiration) », lié au jeton QR et au candidat, valable jusqu'à la fin de la fenêtre du QR.
+4. Jeton signé public de l'évaluation, pour `/ev/…` (D9) : « expiration.HMAC(clé, evaluation | jeton d'évaluation |
+   expiration) », lié au jeton d'évaluation seul (le candidat est choisi dans le formulaire), valable 2 h.
 """
 
 from __future__ import annotations
@@ -92,5 +94,35 @@ def verifier_emargement(
     if expiration <= instant:
         return Verification.EXPIRE
     if expiration > instant + DUREE_MAX_CHAMP_EMARGEMENT.total_seconds():
+        return Verification.INVALIDE
+    return Verification.VALIDE
+
+
+DUREE_CHAMP_EVALUATION = timedelta(hours=2)
+
+
+def _signature_evaluation(cle: bytes, jeton: str, expiration: int) -> str:
+    return empreinte_hmac(cle, f"evaluation|{jeton}|{expiration}")
+
+
+def champ_evaluation(cle: bytes, jeton: str, expiration: int) -> str:
+    """Champ caché du questionnaire ; `expiration` en secondes Unix."""
+    return f"{expiration}.{_signature_evaluation(cle, jeton, expiration)}"
+
+
+def verifier_evaluation(cle: bytes, jeton: str, champ: str | None, maintenant: datetime) -> Verification:
+    """Comme `verifier_emargement` : format strict, HMAC en temps constant, puis expiration d'un champ authentique."""
+    if maintenant.tzinfo is None:  # `timestamp()` d'un instant naïf prendrait l'heure locale
+        raise ValueError("instant sans fuseau horaire")
+    if not isinstance(champ, str) or _FORMAT_EMARGEMENT.fullmatch(champ) is None:
+        return Verification.INVALIDE
+    texte_expiration, _, _ = champ.partition(".")
+    expiration = int(texte_expiration)
+    if not egaux(champ, champ_evaluation(cle, jeton, expiration)):
+        return Verification.INVALIDE
+    instant = maintenant.timestamp()
+    if expiration <= instant:
+        return Verification.EXPIRE
+    if expiration > instant + DUREE_CHAMP_EVALUATION.total_seconds():
         return Verification.INVALIDE
     return Verification.VALIDE

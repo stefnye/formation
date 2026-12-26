@@ -17,9 +17,11 @@ from fastapi.testclient import TestClient
 from app import horloge
 from app.config import Configuration, ErreurConfiguration, charger_configuration
 from app.main import create_app
+from app.modeles import evaluations
 from app.securite import attente, csrf, entetes, sessions
 from app.securite.entetes import CSP, TAILLE_MAX_REQUETE, EntetesSecuriteMiddleware
 from app.securite.journal_acces import masquer_chemin
+from app.services import fenetre
 from tests.conftest import (
     CHAMP_SIGNATURE_TEST,
     FORMATION_JOURNAL_TEST,
@@ -43,6 +45,10 @@ def _app_avec_routes(configuration):
 
     @app.get("/e/essai")
     def essai_public():
+        return {"ok": True}
+
+    @app.get("/ev/essai")
+    def essai_evaluation():
         return {"ok": True}
 
     @app.get("/connexion")
@@ -118,13 +124,20 @@ def test_en_tetes_sur_reponse_404(c):
     assert r.headers["content-security-policy"] == CSP
 
 
-@pytest.mark.parametrize("chemin", ["/formateur/essai", "/e/essai", "/connexion"])
+@pytest.mark.parametrize("chemin", ["/formateur/essai", "/e/essai", "/ev/essai", "/connexion"])
 def test_no_store_sur_zones_sensibles(c, chemin):
     assert c.get(chemin).headers["cache-control"] == "no-store"
 
 
 def test_no_store_sur_404_du_prefixe_formateur(c):
     assert c.get("/formateur/inconnu").headers["cache-control"] == "no-store"
+
+
+def test_no_store_sur_404_et_403_de_l_evaluation(c):
+    absente = c.get("/ev/inconnu/autre")
+    refus = c.post("/ev/essai", content=b"x", headers={"origin": "http://pirate.example"})
+    assert (absente.status_code, refus.status_code) == (404, 403)
+    assert absente.headers["cache-control"] == refus.headers["cache-control"] == "no-store"
 
 
 def test_hsts_active_par_configuration(configuration):
@@ -448,6 +461,7 @@ ROUTES_A_FORMULAIRE = {
     "/formateur/parametres/images/logo": ("multipart", PAGE_413_IMAGE_REFERENCE),
     "/formateur/parametres/images/cachet": ("multipart", PAGE_413_IMAGE_REFERENCE),
     "/e/x/candidats/1": ("urlencode", PAGE_413_REFERENCE),
+    "/ev/x": ("urlencode", PAGE_413_REFERENCE),
 }
 
 
@@ -483,7 +497,10 @@ def _poster_chunked(client, chemin: str, type_contenu: str, corps: bytes):
 
 
 def _ecrit(connexion) -> list:
-    tables = ("parametres", "images_entete", "formations", "emargements")
+    tables = (
+        "parametres", "images_entete", "formations", "emargements",
+        "participations_evaluation", "reponses_evaluation",
+    )
     return [[tuple(ligne) for ligne in connexion.execute(f"SELECT * FROM {table}")] for table in tables]
 
 
@@ -576,7 +593,7 @@ PAGE_408_IMAGE_REFERENCE = PAGE_408_REFERENCE.replace(
     "</body>", '<p><a href="/formateur/parametres">Retour aux paramètres</a></p></body>'
 )
 HOTE_SERVI = URL_PUBLIQUE_TEST.split("//")[1]
-CIBLES_M17 = ["signature", "formations", "deconnexion", "logo"]
+CIBLES_M17 = ["signature", "evaluation", "formations", "deconnexion", "logo"]
 
 
 @pytest.fixture
@@ -618,6 +635,11 @@ def _requete_valide(cible, configuration, connexion, donnees) -> tuple[str, list
         corps = urlencode({"csrf": champ, "signature": CHAMP_SIGNATURE_TEST}).encode()
         type_contenu = "application/x-www-form-urlencoded"
         return f"/e/{jeton}/candidats/{donnees.premier.id}", [f"Content-Type: {type_contenu}"], corps
+    if cible == "evaluation":
+        jeton = evaluations.preparer(connexion, donnees.formation.id).jeton
+        champ = csrf.champ_evaluation(configuration.cle_secrete, jeton, int(horloge.maintenant().timestamp()) + 600)
+        corps = urlencode({"csrf": champ, "candidat": donnees.premier.id, "satisfaction": "4"}).encode()
+        return f"/ev/{jeton}", ["Content-Type: application/x-www-form-urlencoded"], corps
     connexion.execute("UPDATE formateur SET doit_changer_mdp = 0")
     jeton_session, session = sessions.creer(connexion, configuration, 1)
     champs = {"csrf": session.csrf}
@@ -702,6 +724,7 @@ def test_corps_trop_lent_408_rien_d_ecrit_puis_la_meme_demande_aboutit(
     serveur_reel, configuration, connexion, donnees, caplog, monkeypatch, cible, morceau
 ):
     monkeypatch.setattr(entetes, "DELAI_LECTURE_CORPS_S", 1.0)
+    monkeypatch.setattr(fenetre, "evaluation_ouverte", lambda *a: True)  # seul point d'entrée de l'ouverture
     chemin, en_tetes, corps = _requete_valide(cible, configuration, connexion, donnees)
     avant = _toute_la_base(connexion)
 

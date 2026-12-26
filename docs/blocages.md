@@ -192,3 +192,12 @@ Format d'une entrée :
 - **Erreur exacte** : sans objet.
 - **Question précise** : quelle tâche écrit ce test ?
 - **Résolu par** : Opus (R8a2, 2026-12-25, sur 1e5e4d7). Résolu par Opus : **EV3** l'écrit dans `tests/routes/test_evaluation_publique.py` (consigne `docs/evaluation.md` §10.6, point 8) ; colonne M40 du §7 de `docs/conception.md` mise à jour. EV3 retire aussi le champ du candidat et le jeton de formulaire, chacun présent exactement une fois, avant `evaluation.valider`. L'agent a eu raison de ne pas créer de gabarit ; il devait l'écrire ici avant de terminer.
+
+## EV3 — garde CSRF des routes POST : `tests/securite/test_dependances.py` hors liste (2026-12-26)
+
+- **Tâche** : EV3 (`docs/evaluation.md` §10.6). `tests/securite/test_dependances.py` n'est ni dans la liste d'EV3, ni relevé par sa recherche (qui visait le nombre de routes). Fichier **non modifié**.
+- **Essayé** : suite complète avec les routes d'EV3. La garde n'admet un POST sans `verifier_csrf` que sous `/e/`, avec un espion sur `csrf.verifier_emargement`.
+- **Erreur exacte** : `test_toute_route_post_verifie_le_csrf` : `assert ['/ev/{jeton}'] == []` ; `test_garde_csrf_fautes_et_temoins` : `assert ['/ev/{jeton}...on}/essai-nu'] == ['/e/{jeton}/essai-nu']` (la même cause). La suite reste donc rouge de ces deux tests.
+- **Proposition, essayée sur copie hors dépôt** (16 passés ; les deux tests échouent de nouveau si la route ne refuse plus un champ invalide) : dans `fautes_csrf`, une branche `/ev/` avec `_post_evaluation_sans_csrf_refuse` (espion sur `csrf.verifier_evaluation` qui doit recevoir la clé, le jeton du chemin et le champ vide ; `fenetre.evaluation_ouverte` forcée à vrai ; POST `csrf=""`, candidat et satisfaction valides → 403 et aucune ligne dans `reponses_evaluation`) ; `contexte_csrf` reçoit `jeton_evaluation` et `nb_reponses`. Ajouter aux témoins fautifs de `test_garde_csrf_fautes_et_temoins` un POST `/ev/` sans contrôle (règle « Chaque branche d'un détecteur … a un témoin fautif »).
+- **En attendant** : `tests/routes/test_evaluation_publique.py::test_le_post_appelle_la_verification_signee_avec_la_cle_et_le_jeton` fait le même contrôle d'espion pour la route réelle.
+- **Question à trancher** : qui modifie `tests/securite/test_dependances.py` (EV1c, ou une tâche courte avant), et la proposition ci-dessus convient-elle ?

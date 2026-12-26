@@ -72,7 +72,7 @@ class _RequeteTropVolumineuse(BaseException):
 
 
 def _sans_cache(chemin: str) -> bool:
-    return chemin in ("/connexion", "/formateur") or chemin.startswith(("/formateur/", "/e/"))
+    return chemin in ("/connexion", "/formateur") or chemin.startswith(("/formateur/", "/e/", "/ev/"))
 
 
 def _page_erreur(code: int, chemin: str) -> bytes:

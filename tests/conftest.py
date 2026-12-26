@@ -107,6 +107,7 @@ JETON_APPAREIL_FAUX_TEST = "jeton-appareil-inconnu-test"
 # Évaluation (version 2) : textes libres distinctifs, avec accents, jamais journalisés.
 REMARQUE_TEST = "Remarque-distinctive-évaluation : très bien, à refaire"
 PRECISION_TEST = "Précision-distinctive-évaluation : un module avancé"
+TEXTE_PIEGE_EVALUATION_TEST = "Saisie-piégée <script>alert(1)</script>"  # saisie hostile (M40), jamais journalisée
 # Texte qui ne doit jamais figurer dans un journal : valeurs de test, IP du client de test, empreintes.
 INTERDITS_DANS_LES_JOURNAUX = (
     IDENTIFIANT_TEST,
@@ -157,6 +158,7 @@ INTERDITS_DANS_LES_JOURNAUX = (
     "appareil:",  # préfixe des compteurs d'appareil (empreintes)
     REMARQUE_TEST,
     PRECISION_TEST,
+    TEXTE_PIEGE_EVALUATION_TEST,
 )
 # Format des jetons QR, de session et CSRF (secrets.token_urlsafe(32)) : aléatoires, donc détectés par motif (D20).
 MOTIF_JETON_43 = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")

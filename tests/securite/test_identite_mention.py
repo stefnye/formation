@@ -24,7 +24,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
-from app.modeles import jetons_qr
+from app.modeles import evaluations, jetons_qr
+from app.services import fenetre
 from tests.conftest import (
     CONTACT_DONNEES_TEST,
     NOM_FORMATEUR_ENTETE_TEST,
@@ -343,3 +344,37 @@ def test_la_liste_publique_ne_depend_pas_de_la_session_du_formateur(scene):
     reponse = anonyme.get(f"/e/{scene.jeton}")
     assert reponse.status_code == 200 and ORGANISME_ENTETE_TEST in reponse.text
     assert "set-cookie" not in reponse.headers
+
+
+# --- Page du questionnaire d'évaluation (version 2) : identité et contact sous sa mention ------------------------
+
+
+@pytest.fixture
+def evaluation_publique_ouverte(scene, connexion, monkeypatch):
+    """Jeton d'évaluation de la formation ; ouverture fixée par le seul point d'entrée `fenetre.evaluation_ouverte`."""
+    etat = SimpleNamespace(ouverte=True, jeton=evaluations.preparer(connexion, scene.d.formation.id).jeton)
+    monkeypatch.setattr(fenetre, "evaluation_ouverte", lambda *a: etat.ouverte)
+    return etat
+
+
+def test_identite_et_contact_sous_la_mention_de_l_evaluation(scene, evaluation_publique_ouverte):
+    scene.regler(NOM_FORMATEUR_ENTETE_TEST, "<b>Org</b>", CONTACT_DONNEES_TEST)
+    reponse = scene.public.get(f"/ev/{evaluation_publique_ouverte.jeton}")
+    assert reponse.status_code == 200
+    mention, responsable, contact = paragraphes(reponse.text)
+    assert mention.startswith("Ce questionnaire est facultatif.")
+    assert responsable == f"Responsable du traitement : {NOM_FORMATEUR_ENTETE_TEST}, &lt;b&gt;Org&lt;/b&gt;"
+    assert contact == f"Contact pour les données personnelles : {CONTACT_DONNEES_TEST}"
+    assert "<b>Org" not in reponse.text and liens(reponse.text) == 0
+
+
+def test_evaluation_fermee_ou_hors_questionnaire_sans_identite(scene, evaluation_publique_ouverte):
+    scene.regler(NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST, CONTACT_DONNEES_TEST)
+    jeton = evaluation_publique_ouverte.jeton
+    merci = scene.public.get(f"/ev/{jeton}/merci")
+    evaluation_publique_ouverte.ouverte = False
+    fermee = scene.public.get(f"/ev/{jeton}")
+    assert (merci.status_code, fermee.status_code) == (200, 403)
+    for reponse in (merci, fermee):
+        for donnee in (NOM_FORMATEUR_ENTETE_TEST, ORGANISME_ENTETE_TEST, CONTACT_DONNEES_TEST):
+            assert donnee not in reponse.text
