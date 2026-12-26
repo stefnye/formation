@@ -760,3 +760,9 @@ Vérification « aucun test ni menace ne suppose l'inverse du point 4 » (lectur
 | **EV4** — Routes formateur | sonnet-developpeur | §6.2, plus : route 50 `ouvrir` (POST, CSRF, 409 avec message hors période ou close), `suspendre` si Q77 recommandée ; page : bouton « Ouvrir l'évaluation » tant que non close et non ouverte, « Suspendre » pendant l'ouverture, « Clore et voir les résultats » ; aucune route de réouverture après clôture | f1 à f7, plus f8 « ouvrir » sans CSRF, f9 « ouvrir » après clôture accepté | R8b |
 
 Ordonnancement : **EV3 ∥ EV5 (en cours, inchangés : ils gardent `fenetre.evaluation_ouverte` à quatre arguments)** → **EV1c seul** (il modifie des fichiers des deux) → **R8b** → EV4 → EV6 → R8c → H15b ∥ T13 → LINT-4 → R8. → Lancer EV1c pendant EV3 ou EV5 ferait écrire deux agents dans les mêmes fichiers de tests ; changer la signature d'`evaluation_ouverte` avant la fin d'EV3 casserait ses tests en cours.
+
+### 11.8 Réponses du formateur à EV0b (2026-12-26)
+
+- **Q78** : « Non, du 1er au dernier jour » (recommandation suivie).
+- **L19** : acceptée, ajoutée à `CLAUDE.md`.
+- **Q77** : pas de choix entre les deux options ; réponse du formateur : « vu que l'évaluation se faisait sur papier, il n'y avait pas d'anonymat. les personnes mettaient leur nom et prénom sur la feuille ». Cette réponse remet en cause Q57 (réponse non nominative, acceptée le 2026-12-24) et les règles qui en découlent (périmètre v2 point 2, sécurité « aucune référence à un candidat », RGPD, mention). Rien n'est changé avant sa réponse à la question posée selon L19 (évaluation nominative ou non, avec exemple et conséquences). EV1c attend.
