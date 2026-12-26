@@ -1245,3 +1245,9 @@ m8 + d4 et m9 + d5 montrent que chaque branche nouvelle du contrôle d'état est
 - Base légale du traitement à choisir et à inscrire au registre par le formateur (README section 9), pour l'émargement comme pour l'évaluation.
 - Essais en navigateur réel sous Safari (WebKit) et Firefox : non faits ici (14 sautés) ; à jouer sur le Mac ou sur un téléphone avant la mise en ligne, en particulier le questionnaire à 320 px et les téléchargements.
 - Q82 et C1b, si le formateur les accepte ; précisions de `CLAUDE.md` du §18.7.
+
+### 18.9 Réponses du formateur à R8d (2026-12-26)
+
+- **Q82** (posée à part) : « Cacher le lien » — recommandation suivie : le lien « Afficher le QR code » n'est plus proposé dans l'état « Terminée » ; il revient si la date de fin est reportée.
+- **C1b** : lancement accordé (fiche §18.6, partie Q82 comprise).
+- **CLAUDE.md, périmètre v2 point 7** : texte corrigé (migrations n° 4 et n° 5, tous les chemins).

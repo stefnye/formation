@@ -28,7 +28,7 @@ Hors périmètre v1 : import CSV, multi-formateurs, signature électronique qual
 4. Côté formateur : page « Évaluation » de la formation (QR, état ouvert ou clos, nombre de réponses), ouverture (accord du formateur, 2026-12-26), clôture, synthèse et réponses après clôture, suppression d'une réponse entière, export PDF (synthèse et fiches) et CSV.
 5. Mention d'information propre à l'évaluation, sur la page du questionnaire.
 6. Purge : réponses et participations supprimées avec la formation, par la purge existante.
-7. Migration n° 4 du schéma, atteinte par les deux chemins (base neuve, base n° 3).
+7. Migrations n° 4 (tables de l'évaluation) et n° 5 (ouverture par le formateur) du schéma, atteintes par tous les chemins (base neuve, bases n° 1, 3 et 4) (accord du formateur, 2026-12-26).
 
 Hors périmètre v2 : évaluation à froid, envoi de courriels, kiosque d'évaluation, saisie des réponses papier par le formateur, questionnaire paramétrable.
 
